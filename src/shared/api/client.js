@@ -1,79 +1,42 @@
 /**
- * Minimal RESTAMP API client (Phase 2, discovery only).
- * Base URL from EXPO_PUBLIC_API_URL (LAN IP for Android, localhost for web/iOS sim).
- * fetch-based; no extra dependencies. No auth yet (public discovery endpoints need
- * none); an Authorization hook is reserved for the auth phase.
+ * Authoritative RESTAMP shared HTTP client.
  *
- * Environment rules (never edit per environment — use env files / dashboards):
- * - Local dev (`expo start`, `__DEV__ === true`) with no configured URL uses the
- *   local FastAPI backend at http://127.0.0.1:8000. Prefer setting
- *   EXPO_PUBLIC_API_URL in `.env.local` (gitignored) for LAN-device testing.
- * - Production (`expo export`, Vercel, EAS builds) with no configured URL uses
- *   the live RESTAMP API (https://api.restamp.in). Set EXPO_PUBLIC_API_URL in
- *   the Vercel / EAS environment to override.
- * - A configured URL always wins in both environments.
- * The base URL is fixed per app load: requests never silently switch between
- * local and production hosts after a failure.
+ * All base URL configuration comes from the centralized config module
+ * (`src/config/api.js`), which reads exclusively from `EXPO_PUBLIC_API_BASE_URL`.
  */
-const DEFAULT_LOCAL_API_URL = "http://127.0.0.1:8000";
-const DEFAULT_PROD_API_URL = "https://api.restamp.in";
+import {
+  API_BASE_URL,
+  API_CONFIG,
+  assertApiBaseUrl,
+  buildApiUrl,
+  isLocalHostUrl,
+  isPrivateLanHost,
+  isPrivateLanUrl,
+  isProductionSafeUrl,
+  parseHttpUrl,
+  resolveApiBaseUrl,
+  resolveApiConfig,
+  resolveMediaUrl,
+  trimTrailingSlashes,
+  validateApiConfig,
+} from "../../config/api.js";
 
-function trimTrailingSlashes(url) {
-  return String(url || "").trim().replace(/\/+$/, "");
-}
-
-/**
- * True for loopback hosts only (fails closed on malformed URLs).
- */
-export function isLocalHostUrl(url) {
-  try {
-    // Node keeps IPv6 brackets in hostname ("[::1]"); strip them first.
-    const host = new URL(String(url)).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    return host === "localhost" || host === "127.0.0.1" || host === "::1";
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Pure resolver (unit-testable): configured URL wins; otherwise development
- * targets the local backend and anything else targets production.
- */
-export function resolveApiBaseUrl({ envUrl, isDev } = {}) {
-  const configured = trimTrailingSlashes(envUrl);
-  if (configured) return configured;
-  if (isDev) return DEFAULT_LOCAL_API_URL;
-  return DEFAULT_PROD_API_URL;
-}
-
-function readEnvApiUrl() {
-  if (typeof process !== "undefined" && process.env) {
-    return process.env.EXPO_PUBLIC_API_URL;
-  }
-  return "";
-}
-
-function readIsDev() {
-  if (typeof __DEV__ !== "undefined") return !!__DEV__;
-  // Unknown runtime (e.g. plain node in tests): fail toward production so a
-  // production bundle can never accidentally target localhost.
-  return false;
-}
-
-export const API_BASE_URL = resolveApiBaseUrl({
-  envUrl: readEnvApiUrl(),
-  isDev: readIsDev(),
-});
-
-// Development safeguard: a production build must never talk to localhost.
-// This fires only when someone explicitly configures a loopback URL for a
-// production export (e.g. a stray Vercel env value) — not during local dev.
-if (!readIsDev() && isLocalHostUrl(API_BASE_URL)) {
-  console.error(
-    "[RESTAMP] Production build resolved the API to localhost. " +
-      "Set EXPO_PUBLIC_API_URL to the deployed backend URL."
-  );
-}
+export {
+  API_BASE_URL,
+  API_CONFIG,
+  assertApiBaseUrl,
+  buildApiUrl,
+  isLocalHostUrl,
+  isPrivateLanHost,
+  isPrivateLanUrl,
+  isProductionSafeUrl,
+  parseHttpUrl,
+  resolveApiBaseUrl,
+  resolveApiConfig,
+  resolveMediaUrl,
+  trimTrailingSlashes,
+  validateApiConfig,
+};
 
 export class ApiError extends Error {
   constructor(kind, status, detail, message) {
@@ -197,18 +160,25 @@ async function withGetRetry(run) {
   }
 }
 
+function resolveEndpointUrl(path, params) {
+  try {
+    return buildApiUrl(path, params);
+  } catch (e) {
+    throw new ApiError(
+      "config",
+      0,
+      e?.message,
+      e?.message || "EXPO_PUBLIC_API_BASE_URL is not configured."
+    );
+  }
+}
+
 export async function apiGet(path, params = {}) {
   return withGetRetry(() => apiGetOnce(path, params));
 }
 
 async function apiGetOnce(path, params = {}) {
-  const qs = Object.entries(params)
-    .filter(([, v]) => v !== undefined && v !== null && v !== "")
-    .map(
-      ([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`,
-    )
-    .join("&");
-  const url = `${API_BASE_URL}${path}${qs ? `?${qs}` : ""}`;
+  const url = resolveEndpointUrl(path, params);
   let response;
   try {
     response = await fetchWithTimeout(url, { headers: { Accept: "application/json" } });
@@ -231,6 +201,7 @@ async function apiGetOnce(path, params = {}) {
 export function describeLoadError(e, what = "data") {
   const kind = e && e.kind;
   const status = e && e.status;
+  if (kind === "config") return (e && e.message) || "Backend API URL is not configured.";
   if (kind === "offline") return `Couldn't load ${what}. Check your connection and try again.`;
   if (kind === "timeout") return `The server is taking too long to respond. It may be waking up — try again in a moment.`;
   if (kind === "login") return `Your session has expired. Please log in again.`;
@@ -292,26 +263,71 @@ async function authHeaders() {
   }
 }
 
-// Called once when an authenticated request is refused with 401: the stored
-// session token has expired or was revoked (production tokens last 30 min
-// and there is no refresh token). AuthContext registers it to end the stale
-// session so the app shows the real logged-out state instead of failing on
-// every protected request.
+// Called once when an authenticated request is refused with 401 and cannot be
+// refreshed: the stored session token has expired or was revoked. AuthContext
+// registers it to end the stale session (including clearing persistent storage)
+// so the app shows the real logged-out state instead of failing on every
+// protected request.
 let _onUnauthorized = null;
 export function setUnauthorizedHandler(fn) {
   _onUnauthorized = typeof fn === "function" ? fn : null;
 }
 
+// Optional single-flight refresh handler registered by AuthContext. When an
+// authenticated request returns 401, concurrent requests share one refresh
+// attempt and replay once if a new access token is issued.
+let _refreshSessionHandler = null;
+let _refreshInFlight = null;
+export function setRefreshSessionHandler(fn) {
+  _refreshSessionHandler = typeof fn === "function" ? fn : null;
+  if (!_refreshSessionHandler) _refreshInFlight = null;
+}
+
+function runSharedRefresh() {
+  if (!_refreshSessionHandler) {
+    return Promise.resolve({ ok: false, reason: "no_refresh_token" });
+  }
+  if (_refreshInFlight) return _refreshInFlight;
+  const p = Promise.resolve()
+    .then(() => _refreshSessionHandler())
+    .catch((error) => {
+      const transient =
+        !!error &&
+        (error.kind === "offline" ||
+          error.kind === "timeout" ||
+          (error.status >= 500 && error.status < 600));
+      return {
+        ok: false,
+        reason: transient ? "transient" : "error",
+        transient,
+        error,
+      };
+    })
+    .finally(() => {
+      if (_refreshInFlight === p) _refreshInFlight = null;
+    });
+  _refreshInFlight = p;
+  return p;
+}
+
+function isCredentialAuthEndpoint(url) {
+  return /\/auth\/(otp\/|google($|\?)|refresh($|\?)|logout($|\?))/.test(String(url || ""));
+}
+
 async function authedFetch(url, options = {}) {
+  const { _retriedAfterRefresh = false, isMultipart = false, ...fetchOptions } = options;
+  const hasExplicitAuth = Boolean(fetchOptions.headers && fetchOptions.headers.Authorization);
+  const defaultHeaders = isMultipart
+    ? { Accept: "application/json" }
+    : { Accept: "application/json", "Content-Type": "application/json" };
   const headers = {
-    Accept: "application/json",
-    "Content-Type": "application/json",
+    ...defaultHeaders,
     ...(await authHeaders()),
-    ...(options.headers || {}),
+    ...(fetchOptions.headers || {}),
   };
   let response;
   try {
-    response = await fetchWithTimeout(url, { ...options, headers });
+    response = await fetchWithTimeout(url, { ...fetchOptions, headers });
   } catch (e) {
     throw toNetworkError(e);
   }
@@ -319,12 +335,37 @@ async function authedFetch(url, options = {}) {
     if (response.status === 204) return null;
     return response.json();
   }
-  // Login / OTP endpoints answer 401 for a wrong code: never a session expiry.
-  if (response.status === 401 && headers.Authorization && !/\/auth\//.test(url) && _onUnauthorized) {
-    try {
-      _onUnauthorized();
-    } catch {
-      // the handler must never mask the original error
+  // Login / OTP / refresh / logout endpoints (or callers passing an explicit
+  // Authorization snapshot, such as post-logout push deactivation) handle 401
+  // locally instead of triggering auto-refresh or clearing the new session.
+  if (
+    response.status === 401 &&
+    headers.Authorization &&
+    !hasExplicitAuth &&
+    !isCredentialAuthEndpoint(url)
+  ) {
+    if (!_retriedAfterRefresh && _refreshSessionHandler) {
+      const refreshResult = await runSharedRefresh();
+      if (refreshResult && refreshResult.ok && refreshResult.accessToken) {
+        const nextHeaders = { ...(fetchOptions.headers || {}) };
+        delete nextHeaders.Authorization;
+        return authedFetch(url, {
+          ...fetchOptions,
+          isMultipart,
+          headers: nextHeaders,
+          _retriedAfterRefresh: true,
+        });
+      }
+      if (refreshResult && refreshResult.transient && refreshResult.error) {
+        throw refreshResult.error;
+      }
+    }
+    if (_onUnauthorized) {
+      try {
+        _onUnauthorized();
+      } catch {
+        // the handler must never mask the original error
+      }
     }
   }
   throw await toHttpError(response);
@@ -365,38 +406,44 @@ async function toHttpError(response) {
 }
 
 export async function apiPost(path, body, extraHeaders) {
-  return authedFetch(`${API_BASE_URL}${path}`, {
+  return authedFetch(resolveEndpointUrl(path), {
     method: "POST",
     headers: extraHeaders,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
 
-export async function apiDelete(path) {
-  return authedFetch(`${API_BASE_URL}${path}`, { method: "DELETE" });
+export async function apiUploadAuth(path, formData, extraHeaders) {
+  return authedFetch(resolveEndpointUrl(path), {
+    method: "POST",
+    isMultipart: true,
+    headers: extraHeaders,
+    body: formData,
+  });
+}
+
+export async function apiDelete(path, extraHeaders) {
+  return authedFetch(resolveEndpointUrl(path), {
+    method: "DELETE",
+    headers: extraHeaders,
+  });
 }
 
 export async function apiPutAuth(path, body) {
-  return authedFetch(`${API_BASE_URL}${path}`, {
+  return authedFetch(resolveEndpointUrl(path), {
     method: "PUT",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
 
 export async function apiPatchAuth(path, body) {
-  return authedFetch(`${API_BASE_URL}${path}`, {
+  return authedFetch(resolveEndpointUrl(path), {
     method: "PATCH",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
 
 export async function apiGetAuth(path, params = {}) {
-  const qs = Object.entries(params)
-    .filter(([, v]) => v !== undefined && v !== null && v !== "")
-    .map(
-      ([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`,
-    )
-    .join("&");
-  const url = `${API_BASE_URL}${path}${qs ? `?${qs}` : ""}`;
+  const url = resolveEndpointUrl(path, params);
   return withGetRetry(() => authedFetch(url, { method: "GET" }));
 }

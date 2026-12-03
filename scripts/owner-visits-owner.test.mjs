@@ -2,12 +2,12 @@
 // Run with: node scripts/owner-visits-owner.test.mjs  (plain node, no deps)
 // Covers: buyer names come only from chosen display names — a phone-shaped
 // value is never rendered ("Buyer #<id>" fallback); visit labels/colors come
-// from src/utils/visitStatus.js (incl. "Rescheduled") and no owner screen
-// renders the raw server status; rescheduling PATCHes explicit UTC
-// scheduled_at and carries `note` ONLY when the owner edited it (an emptied
-// note clears it; a pure time change never rewrites it); ScheduleVisitModal
-// is opened with toScheduleModalInitial on every reschedule path; the
-// server's 422 static text surfaces on failure; every change refetches.
+// from src/utils/visitStatus.js (incl. legacy "Rescheduled") and no owner
+// screen renders the raw server status; M6: visit PATCHes carry the status
+// only (rescheduling removed, D2), the owner modal is a new-proposal sheet
+// only, buttons are exactly the server `actions` flags (D1), refusals show
+// the server's text and re-read the visit, OwnerVisits pages through
+// /owner/visits (D6) and highlights a notification's visit (D5).
 //
 // Same tmp-copy harness as visit-status.test.mjs: src/api/*.js use
 // extensionless imports (Metro), so they are copied to tmp with extensions
@@ -16,6 +16,7 @@
 // is guarded by source-text assertions.
 process.env.TZ = "Asia/Kolkata";
 
+import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -25,7 +26,7 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
 const tmp = mkdtempSync(join(tmpdir(), "owner-visits-test-"));
 for (const d of ["api", "utils", "constants"]) mkdirSync(join(tmp, d));
-copyFileSync(join(SRC, "shared", "api", "client.js"), join(tmp, "api", "client.js"));
+stageApiClient(join(tmp, "api"));
 copyFileSync(join(SRC, "features", "buyer", "api", "buyerMode.js"), join(tmp, "api", "buyerMode.js"));
 copyFileSync(join(SRC, "features", "buyer", "api", "buyerModeCore.js"), join(tmp, "api", "buyerModeCore.js"));
 writeFileSync(
@@ -47,6 +48,8 @@ writeFileSync(
     .replace(/from "[^"]*colors(\.js)?"/g, 'from "../constants/colors.js"')
 );
 copyFileSync(join(SRC, "shared", "constants", "colors.js"), join(tmp, "constants", "colors.js"));
+// visits.js imports ../constants/features.js (PARTNER_LABEL): stage the real module.
+copyFileSync(join(SRC, "shared", "constants", "features.js"), join(tmp, "constants", "features.js"));
 writeFileSync(
   join(tmp, "utils", "ownerVisits.js"),
   readFileSync(join(SRC, "features", "owner", "utils", "ownerVisits.js"), "utf8")
@@ -154,44 +157,36 @@ const row = (extra = {}) => ({
       propertyLeadsSrc.includes("{leadVisitDisplay.label}: {leadVisit.date || \"Date unavailable\"}, {leadVisit.time || \"Time unavailable\"}")
   );
   check(
-    "V11 the lead detail badge uses the shared display state",
-    leadDetailSrc.includes("getVisitDisplay(ownerVisit, \"owner\")") &&
-      leadDetailSrc.includes("<StatusBadge\n                      status={visitDisplay.key}\n                      label={visitDisplay.label}\n                    />") &&
-      !leadDetailSrc.includes("VISIT {ownerVisit.serverStatus")
-  );
+    // Redesign: the status is shown as the shared label inside the "Visit" fact
+    // (actions live on the Visits screen); the raw server status is never printed.
+    "V11 the lead detail visit uses the shared display label",
+    leadDetailSrc.includes('getVisitDisplay(ownerVisit, "owner").label') &&
+      !leadDetailSrc.includes("VISIT {ownerVisit.serverStatus") &&
+      !leadDetailSrc.includes("{ownerVisit.serverStatus}")
+  )
 }
 
-// --- 3. Reschedule: explicit UTC + note only when edited --------------------------------
+// --- 3. Status-only PATCH (rescheduling removed, M6 D2) --------------------------------
 check(
-  "R1 a reschedule sends an explicit-UTC scheduled_at",
+  "R1 a time/note is never sent, even when passed (status only)",
   await attempt(async () => {
     sent.length = 0;
     respond = jsonOk();
-    await visits.updateOwnerVisit(7, { scheduledAtISO: "2030-12-31T05:00:00.000Z" });
+    await visits.updateOwnerVisit(7, { status: "REJECTED", scheduledAtISO: "2030-12-31T05:00:00.000Z", note: "x" });
     const patch = sent[sent.length - 1];
-    return (patch.method === "PATCH" &&
-      patch.url.endsWith("/owner/visits/7") &&
-      patch.body.scheduled_at === "2030-12-31T05:00:00.000Z" &&
-      patch.body.note === undefined);
+    return patch.method === "PATCH" && patch.url.endsWith("/owner/visits/7") && deepEq(patch.body, { status: "REJECTED" });
   })
 );
 check(
-  "R2 an edited note rides along with the new time",
+  "R2 a PATCH without a status is refused before any request",
   await attempt(async () => {
     sent.length = 0;
-    respond = jsonOk();
-    await visits.updateOwnerVisit(7, { scheduledAtISO: "2030-12-31T05:00:00.000Z", note: "Bring documents" });
-    return sent[sent.length - 1].body.note === "Bring documents";
-  })
-);
-check(
-  "R3 an emptied note is PATCHed as an empty string (server clears it)",
-  await attempt(async () => {
-    sent.length = 0;
-    respond = jsonOk();
-    await visits.updateOwnerVisit(7, { scheduledAtISO: "2030-12-31T05:00:00.000Z", note: "" });
-    const patch = sent[sent.length - 1];
-    return patch.body.scheduled_at === "2030-12-31T05:00:00.000Z" && patch.body.note === "";
+    try {
+      await visits.updateOwnerVisit(7, { scheduledAtISO: "2030-12-31T05:00:00.000Z" });
+      return false;
+    } catch {
+      return sent.length === 0;
+    }
   })
 );
 check(
@@ -206,49 +201,26 @@ check(
 {
   const picker = (await import(join(tmp, "api", "visits.js"))).toVisitPayload;
   check(
-    "R5 the modal's chosen slot converts to the same UTC instant (round-trip)",
-    (() => {
-      const chosen = picker({ date: "30 Dec 2030", time: "04:30 pm" }).scheduled_at;
-      return chosen === "2030-12-30T11:00:00.000Z";
-    })()
+    "R5 the modal's chosen slot converts to the same UTC instant (round-trip, new proposals)",
+    picker({ date: "30 Dec 2030", time: "04:30 pm" }).scheduled_at === "2030-12-30T11:00:00.000Z"
   );
   check(
-    "R6 every owner reschedule path compares notes and sends the field only when edited",
-    visitsScreenSrc.includes("String(data?.note ?? \"\") !== String(visit.note ?? \"\")") &&
-      visitsScreenSrc.includes("...(noteChanged ? { note: data?.note ?? \"\" } : {})") &&
-      leadDetailSrc.includes("String(visitData?.note ?? \"\") !== String(ownerVisit.note ?? \"\")") &&
-      leadDetailSrc.includes("...(noteChanged ? { note: visitData?.note ?? \"\" } : {})") &&
-      leadsScreenSrc.includes("String(visitData?.note ?? \"\") !== String(existingVisit.note ?? \"\")") &&
-      leadsScreenSrc.includes("...(noteChanged ? { note: visitData?.note ?? \"\" } : {})") &&
-      propertyLeadsSrc.includes("String(visitDetails?.note ?? \"\") !== String(existingVisit.note ?? \"\")") &&
-      propertyLeadsSrc.includes("...(noteChanged ? { note: visitDetails?.note ?? \"\" } : {})")
-  );
-  check(
-    "R7 every owner reschedule path converts the picked slot through toVisitPayload (explicit UTC)",
-    visitsScreenSrc.includes("toVisitPayload({ date: data?.date || data?.fullDate, time: data?.time }).scheduled_at") &&
-      leadDetailSrc.includes("toVisitPayload({\n            date: visitData?.date || visitData?.fullDate,") &&
-      leadsScreenSrc.includes("toVisitPayload({") &&
-      propertyLeadsSrc.includes("toVisitPayload({")
+    "R6 no owner screen sends a time on an existing visit",
+    [visitsScreenSrc, leadDetailSrc, leadsScreenSrc, propertyLeadsSrc].every((t) => !t.includes("scheduledAtISO") && !t.includes("noteChanged"))
   );
 }
 
-// --- 4. ScheduleVisitModal opens pre-filled on every reschedule path -------------------
+// --- 4. The owner modal is a NEW proposal only -------------------------------------------
 {
-  const withTime = visits.toScheduleModalInitial(visits.toUiVisit(row()));
-  check("M1 initial values come from the visit itself", withTime.initialDate instanceof Date && withTime.initialDate.toISOString() === "2030-12-30T11:00:00.000Z" && withTime.initialTime === "04:30 pm" && withTime.initialNote === "Gate 2");
+  check("M1 the reschedule prefill helper no longer exists", visits.toScheduleModalInitial === undefined);
   check(
-    "M2 the visits screen spreads toScheduleModalInitial (no hard-coded defaults left)",
-    visitsScreenSrc.includes("{...toScheduleModalInitial(rescheduleVisit || {})}") &&
-      !visitsScreenSrc.includes("initialTime={rescheduleVisit?.time || \"10:00 am\"}") &&
-      !visitsScreenSrc.includes("new Date(rescheduleVisit.scheduledAt)")
+    "M2 the visits screen has no schedule/reschedule modal at all",
+    !visitsScreenSrc.includes("ScheduleVisitModal") && !visitsScreenSrc.includes("rescheduleVisit")
   );
   check(
-    "M3 the owner modal wrapper accepts a visit and feeds the shared initial values",
-    ownerSiteVisitModalSrc.includes("visit = null,") &&
-      ownerSiteVisitModalSrc.includes("const initial = visit ? toScheduleModalInitial(visit) : {};") &&
-      ownerSiteVisitModalSrc.includes("initialDate={initial.initialDate}") &&
-      ownerSiteVisitModalSrc.includes("initialTime={initial.initialTime}") &&
-      ownerSiteVisitModalSrc.includes("initialNote={initial.initialNote}")
+    "M3 the owner modal wrapper takes no existing visit",
+    !ownerSiteVisitModalSrc.includes("visit = null,") && !ownerSiteVisitModalSrc.includes("toScheduleModalInitial") &&
+      !ownerSiteVisitModalSrc.includes("initialDate={")
   );
   check(
     "M4 the wrapper only feeds the shared note field and a real locale",
@@ -257,19 +229,21 @@ check(
       !ownerSiteVisitModalSrc.includes("preferredLocality")
   );
   check(
-    "M5 every open of the wrapper passes the buyer's own visit (reschedule prefill)",
-    leadDetailSrc.includes("visit={ownerVisitIsOpen ? ownerVisit : null}") &&
-      /visit=\{\n\s*activeVisitByBuyer\.get\(Number\(selectedLeadForVisit\.buyer_user_id\)\) \|\| null\n\s*\}/.test(leadsScreenSrc) &&
-      /visit=\{\n\s*activeVisitByBuyer\.get\(Number\(selectedLeadForVisit\.buyer_user_id\)\) \|\| null\n\s*\}/.test(propertyLeadsSrc)
+    "M5 no screen passes an existing visit to the wrapper (D3: no second proposal while open)",
+    [leadDetailSrc, leadsScreenSrc, propertyLeadsSrc].every((t) => !/visit=\{/.test(t)) &&
+      leadDetailSrc.includes("visible={showVisitModal && !ownerVisitIsOpen}") &&
+      [leadsScreenSrc, propertyLeadsSrc].every((t) => t.includes("if (lead && activeVisitByBuyer.get(Number(lead.buyer_user_id))) {"))
   );
   check(
-    "M6 reschedule modals remount per visit so stale pre-fill cannot leak",
-    ownerSiteVisitModalSrc.includes("lead={lead}") && visitsScreenSrc.includes("key={rescheduleVisit ? `visit-${rescheduleVisit.id}-${rescheduleVisit.scheduledAt}` : \"none\"}") &&
-      leadDetailSrc.includes("key={ownerVisit && ownerVisitIsOpen ? `visit-${ownerVisit.id}-${ownerVisit.scheduledAt}` : \"new\"}")
+    "M6 lead screens offer Propose only when no visit is open and the visit state is known",
+    leadsScreenSrc.includes("{leadVisit || visitsLoading ? null : visitsError ? (") &&
+      propertyLeadsSrc.includes('{leadVisit || visitsState === "loading" ? null : visitsState === "error" ? (') &&
+      !leadsScreenSrc.includes('"Update Visit"') && !propertyLeadsSrc.includes('"Update Visit"') && !leadDetailSrc.includes('"Update Visit"')
   );
   check(
-    "M7 the visit row's own note is what the screens compare against",
-    visits.toUiVisit(row()).note === "Gate 2" && visits.toUiVisit(row({ note: null })).note === ""
+    "M7 lead screens read every page of the listing's visits (an open visit is never missed)",
+    [leadDetailSrc, leadsScreenSrc, propertyLeadsSrc].every((t) => t.includes("fetchAllOwnerVisits({ propertyListingId:")) &&
+      [leadDetailSrc, leadsScreenSrc, propertyLeadsSrc].every((t) => t.includes("isOpenVisitStatus("))
   );
 }
 
@@ -282,13 +256,22 @@ check(
     return e;
   };
   check(
-    "E1 a 422's static server text is shown verbatim",
+    "E1 a proposal's 422 static server text is shown verbatim",
     (() => {
-      const copy = ownerVisitUtils.ownerVisitErrorMessage(err({ status: 422, detail: "Only buyer may reschedule a REQUESTED visit" }), "reschedule");
-      return copy.title === "Couldn't reschedule visit" && copy.message === "Only buyer may reschedule a REQUESTED visit";
+      const copy = ownerVisitUtils.ownerVisitErrorMessage(err({ status: 422, detail: "Visit already open" }), "propose");
+      return copy.title === "Couldn't propose visit" && copy.message === "Visit already open";
     })()
   );
-  check("E2 a 422 without a detail keeps an honest generic fallback", ownerVisitUtils.ownerVisitErrorMessage(err({ status: 422 }), "reschedule").message === "This visit may have changed. Refresh and try again.");
+  check(
+    "E2 a refused status change keeps the server's text and says the visit was refreshed",
+    (() => {
+      const a = ownerVisitUtils.ownerVisitErrorMessage(err({ status: 422, detail: "Invalid status transition" }), "reject");
+      const b = ownerVisitUtils.ownerVisitErrorMessage(err({ status: 422 }), "confirm");
+      const c = ownerVisitUtils.ownerVisitErrorMessage(err({ status: 422, detail: "Invalid request" }), "cancel");
+      return a.title === "Couldn't reject visit" && a.message.startsWith("Invalid status transition") && /refreshed/.test(a.message) &&
+        /refreshed/.test(b.message) && !c.message.includes("Invalid request");
+    })()
+  );
   check(
     "E3 403/401/404 keep their dedicated copy",
     ownerVisitUtils.ownerVisitErrorMessage(err({ status: 403 })).title === "Owner Mode Required" &&
@@ -298,19 +281,20 @@ check(
   check(
     "E4 every visit-changing owner path shows the served copy through ownerVisitErrorMessage",
     visitsScreenSrc.includes("const copy = ownerVisitErrorMessage(error, action);") &&
-      visitsScreenSrc.includes("const copy = ownerVisitErrorMessage(error, \"reschedule\");") &&
-      leadDetailSrc.includes("const copy = ownerVisitErrorMessage(error, ownerVisitIsOpen ? \"reschedule\" : \"propose\");") &&
-      leadsScreenSrc.includes("const copy = ownerVisitErrorMessage(error, existingVisit ? \"reschedule\" : \"propose\");") &&
-      propertyLeadsSrc.includes("const copy = ownerVisitErrorMessage(error, existingVisit ? \"reschedule\" : \"propose\");") &&
+      leadDetailSrc.includes("const copy = ownerVisitErrorMessage(error, action);") &&
+      leadDetailSrc.includes("const copy = ownerVisitErrorMessage(error, \"propose\");") &&
+      leadsScreenSrc.includes("const copy = ownerVisitErrorMessage(error, \"propose\");") &&
+      propertyLeadsSrc.includes("const copy = ownerVisitErrorMessage(error, \"propose\");") &&
       [visitsScreenSrc, leadDetailSrc, leadsScreenSrc, propertyLeadsSrc].every((s) => s.includes("Alert.alert(copy.title, copy.message);"))
   );
 }
 
 // --- 6. Refetch + card facts ------------------------------------------------------------
 check(
-  "F1 every visit mutation on the visits screen refetches the server list",
-  visitsScreenSrc.includes("await loadVisits();") &&
-    (visitsScreenSrc.match(/await loadVisits\(\);/g) || []).length >= 2 &&
+  "F1 a change shows the server's row; a refusal re-reads that visit; pull-to-refresh reloads",
+  visitsScreenSrc.includes("setVisits((current) => replaceVisit(current, visit.id, toUiVisit(row)));") &&
+    visitsScreenSrc.includes("await refreshVisit(visit.id);") &&
+    visitsScreenSrc.includes("const row = await fetchOwnerVisit(visitId);") &&
     visitsScreenSrc.includes("onRefresh={() => loadVisits(true)}")
 );
 check(
@@ -327,18 +311,32 @@ check(
     visitsScreenSrc.includes("{visit.note}</Text>")
 );
 check(
-  "F4 actions follow the server status, never a display label",
-  visitsScreenSrc.includes("const actions = ownerVisitActions(visit.serverStatus);") &&
-    visitsScreenSrc.includes('confirmStatus(visit, "CONFIRMED", "confirm")') &&
-    visitsScreenSrc.includes('confirmStatus(visit, "COMPLETED", "complete")') &&
-    visitsScreenSrc.includes('confirmStatus(visit, "DECLINED", "decline")') &&
-    visitsScreenSrc.includes('confirmStatus(visit, "CANCELLED", "cancel")') &&
-    visitsScreenSrc.includes('await updateOwnerVisit(visit.id, { status });')
+  "F4 actions follow the server flags only (M6 D1), each sending its one status",
+  visitsScreenSrc.includes("const actions = ownerVisitActions(visit);") &&
+    !visitsScreenSrc.includes("ownerVisitActions(visit.serverStatus)") &&
+    visitsScreenSrc.includes("const status = VISIT_ACTION_STATUS[action];") &&
+    visitsScreenSrc.includes("!ownerVisitActions(visit)[action]") &&
+    ['{actions.confirm && button("confirm"', '{actions.reject && button("reject"', '{actions.decline && button("decline"',
+      '{actions.cancel && button("cancel"', '{actions.complete && button("complete"'].every((t) => visitsScreenSrc.includes(t)) &&
+    visitsScreenSrc.includes("const row = await updateOwnerVisit(visit.id, { status });") &&
+    leadDetailSrc.includes(".filter(([action]) => ownerVisitButtons[action])")
 );
 check(
-  "F5 one action at a time (busy guard blocks a second concurrent PATCH)",
-  visitsScreenSrc.includes("if (typeof visit?.id !== \"number\" || busyVisitId !== null) return;") &&
-    visitsScreenSrc.includes("disabled={busyVisitId !== null}")
+  "F5 one action at a time (synchronous in-flight ref + disabled buttons)",
+  visitsScreenSrc.includes("if (inFlight.current) return;") && visitsScreenSrc.includes("inFlight.current = true;") &&
+    visitsScreenSrc.includes("inFlight.current = false;") && visitsScreenSrc.includes("disabled={busy}") &&
+    leadDetailSrc.includes("visitInFlight.current = true;")
+);
+check(
+  "F8 D6: the visits screen pages through /owner/visits and merges without duplicates",
+  visitsScreenSrc.includes("fetchOwnerVisits({ page: page + 1, pageSize: OWNER_VISITS_PAGE_SIZE })") &&
+    visitsScreenSrc.includes("mergeVisitPages(current,") && visitsScreenSrc.includes("hasMoreOwnerVisits(visits.length, total)")
+);
+check(
+  "F9 D5: a notification's visit id is highlighted, pinned first, fetched alone when off-page",
+  visitsScreenSrc.includes("highlightVisitId(route?.params?.visitId)") &&
+    visitsScreenSrc.includes("pinHighlightedVisit(") && visitsScreenSrc.includes("styles.cardHighlighted") &&
+    visitsScreenSrc.includes("fetchOwnerVisit(id).then(")
 );
 check(
   "F6 proposals go through toVisitPayload's rules via the shared helper",

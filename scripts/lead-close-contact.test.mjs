@@ -14,6 +14,7 @@
 //
 // src/ is copied to a tmp dir as an ES module tree so pure modules import
 // for real; React screens are guarded by source-text assertions.
+process.env.EXPO_PUBLIC_API_BASE_URL ??= "https://api.example.invalid";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -25,6 +26,13 @@ const src = (p) => readFileSync(join(SRC, p), "utf8");
 const tmp = mkdtempSync(join(tmpdir(), "lead-close-contact-test-"));
 cpSync(SRC, join(tmp, "src"), { recursive: true });
 writeFileSync(join(tmp, "package.json"), '{"type":"module"}');
+// shared/api/users.js imports Alert from the react-native package, which plain node
+// cannot load; point that one import at a one-line stub (all app modules stay real).
+writeFileSync(join(tmp, "rn-stub.js"), "export const Alert = { alert() {} };\n");
+{
+  const usersPath = join(tmp, "src", "shared", "api", "users.js");
+  writeFileSync(usersPath, readFileSync(usersPath, "utf8").replace('from "react-native"', 'from "../../../rn-stub.js"'));
+}
 const statusPath = join(tmp, "src", "shared", "utils", "visitStatus.js");
 writeFileSync(statusPath, readFileSync(statusPath, "utf8").replace('from "../constants/colors"', 'from "../constants/colors.js"'));
 const load = (rel) => import(pathToFileURL(join(tmp, "src", rel)).href);
@@ -156,15 +164,18 @@ check(
 const { isLeadClosed, isClosedLeadError, ownerVisitActions, leadVisitBlockedReason, ownerVisitErrorMessage } = ownerVisits;
 check("L1 closed status is recognised in either casing", isLeadClosed({ status: "closed" }) && isLeadClosed({ status: "CLOSED" }) &&
   !isLeadClosed({ status: "new" }) && !isLeadClosed({ status: "contacted" }) && !isLeadClosed(null));
-const none = { confirm: false, decline: false, reschedule: false, complete: false, cancel: false };
+const none = { confirm: false, reject: false, decline: false, cancel: false, complete: false };
+const allFlags = { confirm: true, reject: true, decline: true, cancel: true, complete: true };
 check(
-  "L2 a closed lead's visit has no actions in any status",
-  ["REQUESTED", "PROPOSED", "CONFIRMED", "CANCELLED"].every(
-    (st) => JSON.stringify(ownerVisitActions(st, { leadClosed: true })) === JSON.stringify(none)
+  "L2 a closed lead's visit has no actions, whatever the flags or status",
+  ["PENDING", "REQUESTED", "PROPOSED", "CONFIRMED", "CANCELLED"].every(
+    (st) => JSON.stringify(ownerVisitActions({ serverStatus: st, actions: allFlags }, { leadClosed: true })) === JSON.stringify(none)
   )
 );
-check("L3 open leads keep their existing actions", ownerVisitActions("REQUESTED").confirm && ownerVisitActions("CONFIRMED").complete &&
-  ownerVisitActions("PROPOSED", { leadClosed: false }).reschedule);
+check("L3 open leads show exactly the server's flags (M6 D1)",
+  ownerVisitActions({ serverStatus: "PENDING", actions: { ...none, confirm: true, reject: true } }).reject &&
+    ownerVisitActions({ serverStatus: "CONFIRMED", actions: { ...none, complete: true } }, { leadClosed: false }).complete &&
+    !ownerVisitActions({ serverStatus: "CONFIRMED", actions: none }).complete);
 check(
   "L4 every outcome blocks a new proposal, even on a live listing",
   ["Rented", "Sold", "Leased", "Not Converted"].every((o) =>
@@ -178,21 +189,25 @@ check("L5 server refusals on closed records are recognised",
     !isClosedLeadError({ status: 422, detail: "Invalid request" }) && !isClosedLeadError({ status: 404, detail: "Lead is closed" }));
 check("L6 owner visit errors explain the closure", /lead has been closed/.test(ownerVisitErrorMessage(closedErr, "reschedule").message));
 
+// Redesigned lead detail (fc9f54a): same intent, current markup.
 check(
-  "L7 lead details: no Update Site Visit / Close Lead on a closed lead, outcome shown instead",
-  /\{leadClosed \? \(\s*<View style=\{styles\.bottomButtonsRow\}>\s*<Text style=\{styles\.closedLeadTitle\}>/.test(detailSrc) &&
-    detailSrc.includes("Lead closed{lead.closedOutcome ? ` · ${lead.closedOutcome}` : \"\"}")
-);
+  "L7 lead details: no Propose/Update Visit or Close Lead on a closed lead, outcome shown instead",
+  /\{leadClosed \? \(\s*<View style=\{styles\.rClosedWrap\}>\s*<Text style=\{styles\.closedLeadTitle\}>/.test(detailSrc) &&
+    detailSrc.includes("Lead closed{lead.closedOutcome ? ` · ${lead.closedOutcome}` : \"\"}") &&
+    detailSrc.indexOf("{leadClosed ? (") < detailSrc.indexOf('title="Close Lead"')
+)
 check(
-  "L8 lead details: every visit action is gated by the closed lead",
-  (detailSrc.match(/ownerVisitActions\(ownerVisit\.serverStatus, \{ leadClosed \}\)/g) || []).length === 5 &&
+  // Visit actions now live on the Visits screen; in lead detail every visit
+  // change (status or schedule) still refuses a closed lead before any call.
+  "L8 lead details: every visit change is gated by the closed lead",
+  /const applyVisitAction = async \(action\) => \{\s*const status = VISIT_ACTION_STATUS\[action\];\s*if \(!ownerVisit \|\| typeof ownerVisit\.id !== "number" \|\| !status \|\| leadClosed\) return;/.test(detailSrc) &&
     !/ownerVisitActions\(ownerVisit\.serverStatus\)/.test(detailSrc)
-);
+)
 check(
   "L9 lead details: a stale visit sheet can't submit and is dismissed when the lead closes",
   /const handleScheduleVisit = async \(visitData\) => \{\s*if \(leadClosed\) \{\s*setShowVisitModal\(false\);\s*return;/.test(detailSrc) &&
     /useEffect\(\(\) => \{\s*if \(leadClosed\) setShowVisitModal\(false\);/.test(detailSrc) &&
-    /visitBusy \|\| leadClosed\) return;/.test(detailSrc)
+    /!status \|\| leadClosed\) return;/.test(detailSrc)
 );
 check(
   "L10 lead details: after a close, the lead and its (now cancelled) visit are reloaded",
@@ -224,7 +239,8 @@ for (const [name, s] of [["Buyer Leads", leadsSrc], ["Property Leads", propLeads
   );
 }
 const visitsSrc = src("features/owner/screens/OwnerVisitsScreen.js");
-check("L16 Owner Visits reloads after a closed-lead refusal", (visitsSrc.match(/if \(isClosedLeadError\(error\)\) loadVisits\(\);/g) || []).length === 2);
+check("L16 Owner Visits re-reads the visit after any refusal (incl. a closed lead)",
+  /const copy = ownerVisitErrorMessage\(error, action\);[\s\S]{0,400}await refreshVisit\(visit\.id\);/.test(visitsSrc));
 
 // --- V: buyer side ---------------------------------------------------------------------
 check("V1 buyer recognises the closed-lead refusal", visitStatus.isVisitLeadClosedError(closedErr) &&
@@ -235,12 +251,13 @@ check("V2 buyer copy says the enquiry was closed and the visit cancelled",
 check("V3 a cancelled visit is shown as Cancelled", visitStatus.getVisitDisplay({ serverStatus: "CANCELLED" }, "buyer").label === "Cancelled");
 const savedSrc = src("features/buyer/screens/SavedScreen.js");
 const modalSrc = src("features/buyer/components/PropertyDetailModal.js");
-check("V4 Activity: cancel, confirm/decline and reschedule handle the closed lead", (savedSrc.match(/if \(isVisitLeadClosedError\(e\)\)/g) || []).length === 3);
-check("V5 property detail: respond, cancel and request handle the closed lead", (modalSrc.match(/if \(isVisitLeadClosedError\(e\)\)/g) || []).length === 3);
+check("V4 Activity: the single visit-action path handles the closed lead", (savedSrc.match(/if \(isVisitLeadClosedError\(e\)\)/g) || []).length === 1 &&
+  savedSrc.includes("const submitBuyerVisitAction = (visit, action) => {"));
+check("V5 property detail: the visit action and the new request handle the closed lead", (modalSrc.match(/if \(isVisitLeadClosedError\(e\)\)/g) || []).length === 2);
 check(
-  "V6 Activity offers no buttons on cancelled visits (only open statuses have actions)",
-  /selectedVisitForDetails\.serverStatus === "PROPOSED" && \(/.test(savedSrc) &&
-    /\(selectedVisitForDetails\.serverStatus === "REQUESTED" \|\|\s*selectedVisitForDetails\.serverStatus === "CONFIRMED"\) && \(/.test(savedSrc)
+  "V6 Activity buttons come only from the server flags (a cancelled visit has none)",
+  savedSrc.includes("buyerVisitButtons(selectedVisitForDetails).map(") &&
+    !/selectedVisitForDetails\.serverStatus === "(PROPOSED|REQUESTED|CONFIRMED)"/.test(savedSrc)
 );
 
 if (failures) {

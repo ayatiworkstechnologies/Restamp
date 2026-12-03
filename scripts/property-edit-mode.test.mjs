@@ -17,14 +17,16 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
 const OWNER_API = join(ROOT, "..", "src", "features", "owner", "api");
 const tmp = mkdtempSync(join(tmpdir(), "edit-mode-test-"));
+stageRoleDeps(tmp);
 copyFileSync(join(OWNER_API, "owner.js"), join(tmp, "owner.js"));
-copyFileSync(join(SHARED_API, "client.js"), join(tmp, "client.js"));
+stageApiClient(tmp);
 copyFileSync(join(SHARED_API, "mappers.js"), join(tmp, "mappers.js"));
 writeFileSync(
   join(tmp, "owner.js"),
@@ -32,9 +34,11 @@ writeFileSync(
     .replace(/from "[^"]*client(\.js)?"/g, 'from "./client.js"')
     .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
 );
+applyRoleImports(tmp, ["owner.js"]);
 const {
   resolveEditingListingId, buildPayload, buildUpdatePayload, toEditForm,
   headerExitAction, isLocalPhotoUri, syncIdSetWithPhotos,
+  isValidIndianPincode, requireIndianPincode, INDIAN_PINCODE_ERROR,
   isValidChennaiPincode, requireChennaiPincode,
   CHENNAI_PINCODE_MIN, CHENNAI_PINCODE_MAX, CHENNAI_PINCODE_ERROR,
   isValidOwnerEmail, normalizeOwnerEmail, OWNER_EMAIL_ERROR,
@@ -127,6 +131,14 @@ check("U9 buildPayload resale nulls terms",
   buildPayload(rentForm({ lookingTo: "Resale" })).rent_terms === null);
 check("U10 buildPayload rent keeps terms",
   buildPayload(rentForm()).rent_terms !== null);
+check("U11 carpetArea maps to area_value separately from built_up_area",
+  buildPayload(rentForm()).area_value === 1200
+  && buildPayload(rentForm()).built_up_area === 1380
+  && buildUpdatePayload(rentForm()).area_value === 1200
+  && buildUpdatePayload(rentForm()).built_up_area === 1380);
+check("U12 omitted builtUpArea keeps built_up_area null",
+  buildPayload(rentForm({ builtUpArea: null })).area_value === 1200
+  && buildPayload(rentForm({ builtUpArea: null })).built_up_area === null);
 
 // --- 4. toEditForm full hydration ---
 function rentDetail(over = {}) {
@@ -198,8 +210,8 @@ const resaleForm = toEditForm(rentDetail({
   price_period: "TOTAL", bedrooms: 4, rent_terms: null,
 }));
 check("F9 resale lookingTo+price+villa", resaleForm.lookingTo === "Resale"
-  && resaleForm.monthlyRent === "9000000" && resaleForm.propertyType === "Villa"
-  && resaleForm.securityDeposit === "" && resaleForm.availableFrom === "Immediately");
+  && resaleForm.monthlyRent === "9000000" && resaleForm.propertyType === "Home / Villa"
+  && resaleForm.securityDeposit === "" && resaleForm.availableFrom === "");
 const buyForm = toEditForm(rentDetail({ transaction_type: "BUY" }));
 check("F10 buy lookingTo", buyForm.lookingTo === "New");
 const commForm = toEditForm(rentDetail({ property_type: "COMMERCIAL" }));
@@ -236,31 +248,34 @@ const blankPayload = buildPayload(rentForm({ contact: { phone: "", email: "" } }
 check("C1 blank contact -> null (never demo)", blankPayload.contact_phone === null
   && blankPayload.contact_email === null);
 
-// --- 7. Chennai pincode range rule (single shared helper) ---
-check("R0 constants", CHENNAI_PINCODE_MIN === 600001 && CHENNAI_PINCODE_MAX === 600118
-  && CHENNAI_PINCODE_ERROR === "Please enter a valid pincode between 600001 and 600118.");
-for (const pin of ["600001", "600089", "600118", "600040"]) {
-  check(`R1 accept ${pin}`, isValidChennaiPincode(pin) === true);
+// --- 7. Pan-India pincode validation rule (single shared helper) ---
+check("R0 constants", INDIAN_PINCODE_ERROR === "Please enter a valid 6-digit Indian pincode."
+  && CHENNAI_PINCODE_ERROR === INDIAN_PINCODE_ERROR
+  && CHENNAI_PINCODE_MIN === 600001 && CHENNAI_PINCODE_MAX === 600118);
+for (const pin of ["600001", "600089", "600118", "600040", "600119", "641001", "560038", "110001", "400001"]) {
+  check(`R1 accept ${pin}`, isValidIndianPincode(pin) === true && isValidChennaiPincode(pin) === true);
 }
-for (const pin of ["600000", "600119", "600500", "560038", "60001", "6000118",
+for (const pin of ["000001", "012345", "60001", "6000118",
                    "abcdef", "", "      ", null, undefined]) {
-  check(`R2 reject ${JSON.stringify(pin)}`, isValidChennaiPincode(pin) === false);
+  check(`R2 reject ${JSON.stringify(pin)}`, isValidIndianPincode(pin) === false && isValidChennaiPincode(pin) === false);
 }
-check("R3 trimmed string preserved", requireChennaiPincode(" 600089 ") === "600089");
-check("R4 missing -> null", requireChennaiPincode("") === null
-  && requireChennaiPincode("   ") === null);
-for (const pin of ["600000", "600119", "abcdef"]) {
+check("R3 trimmed string preserved", requireIndianPincode(" 600089 ") === "600089"
+  && requireChennaiPincode(" 560038 ") === "560038");
+check("R4 missing -> null", requireIndianPincode("") === null
+  && requireIndianPincode("   ") === null);
+for (const pin of ["000001", "012345", "abcdef"]) {
   let msg = null;
-  try { requireChennaiPincode(pin); } catch (e) { msg = e.message; }
-  check(`R5 throw ${pin}`, msg === CHENNAI_PINCODE_ERROR, msg);
+  try { requireIndianPincode(pin); } catch (e) { msg = e.message; }
+  check(`R5 throw ${pin}`, msg === INDIAN_PINCODE_ERROR, msg);
 }
-check("R6 add payload accepts boundary",
+check("R6 add payload accepts Pan-India pincodes",
   buildPayload(rentForm({ pincode: "600001" })).pincode === "600001"
-  && buildPayload(rentForm({ pincode: "600118" })).pincode === "600118");
-for (const pin of ["600000", "600119", "600500", "abcdef", ""]) {
+  && buildPayload(rentForm({ pincode: "641001", city: "Coimbatore", state: "Tamil Nadu" })).pincode === "641001"
+  && buildPayload(rentForm({ pincode: "560038", city: "Bengaluru", state: "Karnataka" })).pincode === "560038");
+for (const pin of ["000001", "012345", "12345", "abcdef", ""]) {
   let msg = null;
   try { buildUpdatePayload(rentForm({ pincode: pin })); } catch (e) { msg = e.message; }
-  check(`R7 update payload rejects ${JSON.stringify(pin)}`, msg === CHENNAI_PINCODE_ERROR, msg);
+  check(`R7 update payload rejects ${JSON.stringify(pin)}`, msg === INDIAN_PINCODE_ERROR, msg);
 }
 
 // --- 8. Owner email is optional (blank/whitespace -> null, valid kept,
@@ -457,11 +472,11 @@ const addScreenSrc = readFileSync(
     fnStart !== -1 && navCall !== -1 && clearCall !== -1 && clearCall < navCall);
 }
 
-// --- 14. Unfinished-edit resume + draft-save feedback (regression review) ---
-// G1: the Add tab must carry no tabPress listener/reset — a bare tab press
-// supplies no params, so any listener that resets would discard a paused
-// mid-edit. Scoped to the Add Tab.Screen block only, so unrelated future
-// listeners elsewhere never trip this guard.
+// --- 14. Bottom Add-tab fresh reset + draft-save feedback (regression review) ---
+// G1: tapping the bottom "+" (Add New) tab MUST always start a fresh New Property
+// flow via freshAddParams() (never reopening an exited/existing saved draft).
+// Note: OwnerNavigator hides the tab bar while Add is open, so paused in-screen
+// work cannot hit tabPress; tabPress only fires when re-entering from another tab.
 const ownerNavSrc = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "..", "src", "features", "owner", "navigation", "OwnerNavigator.js"),
   "utf8"
@@ -470,12 +485,11 @@ const ownerNavSrc = readFileSync(
   const addStart = ownerNavSrc.indexOf('name="Add"');
   const nextScreen = ownerNavSrc.indexOf("<Tab.Screen", addStart + 1);
   const addBlock = ownerNavSrc.slice(addStart, nextScreen === -1 ? undefined : nextScreen);
-  check("G1 no Add-tab press reset (paused edits resume)",
+  check("G1 Add-tab press resets to fresh New Property via freshAddParams",
     addStart !== -1 &&
-      !addBlock.includes("tabPress") &&
-      !addBlock.includes("listeners") &&
-      !addBlock.includes("resetForm") &&
-      !addBlock.includes("setParams"));
+      addBlock.includes("tabPress") &&
+      addBlock.includes("e.preventDefault()") &&
+      addBlock.includes('navigation.navigate("Add", freshAddParams())'));
 }
 // G2: draft-save feedback already exists as button state (no toast required):
 // saving state, saved/disabled state, and a visible failure alert.

@@ -88,7 +88,8 @@ function harness(confirmAnswer) {
   check(
     "A9 App.js installs it on web only",
     (app.includes('import { installWebAlert } from "./src/utils/webAlert";') ||
-      app.includes('import { installWebAlert } from "./src/shared/utils/webAlert";')) &&
+      app.includes('import { installWebAlert } from "./src/shared/utils/webAlert";') ||
+      app.includes('import { installWebAlert } from "./src/shared/utils/webAlert.js";')) &&
       /if \(Platform\.OS === "web" && typeof window !== "undefined"\) \{\n  installWebAlert\(Alert, window\);/.test(app)
   );
 }

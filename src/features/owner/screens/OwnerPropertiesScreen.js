@@ -27,7 +27,7 @@ import {
 import COLORS from "../../../shared/constants/colors.js";
 import { useOwner, selectOwnerScopedProperties } from "../context/OwnerContext.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
-import { fetchAllOwnerListings, toOwnerProperty, fetchDrafts, deleteDraft, freshAddParams, verifyListing, publishListing, archiveListing, updateListingStatus, deleteOwnerListing } from "../api/owner.js";
+import { fetchAllOwnerListings, toOwnerProperty, fetchDrafts, deleteDraft, freshAddParams, draftResumeParams, editListingParams, verifyListing, publishListing, archiveListing, updateListingStatus, deleteOwnerListing } from "../api/owner.js";
 import { resetToLogin } from "../../../shared/navigation/navRef.js";
 import RestampLogo from "../../../shared/components/RestampLogo.js";
 import OwnerHeader from "../components/OwnerHeader.js";
@@ -263,7 +263,7 @@ export default function OwnerPropertiesScreen({ route, navigation, headerAccesso
   };
 
   const handleEditProperty = (property) => {
-    navigation.navigate("Add", { editingProperty: property });
+    navigation.navigate("Add", editListingParams(property, 1));
   };
 
   const handlePauseListing = (property) => {
@@ -505,17 +505,11 @@ export default function OwnerPropertiesScreen({ route, navigation, headerAccesso
 
   const handleContinueDraft = (property) => {
     const draft = serverDrafts.find((d) => d.id === property.draftId);
-    navigation.navigate("Add", {
-      draftId: property.draftId,
-      ...(draft ? { draft } : {}),
-    });
+    navigation.navigate("Add", draftResumeParams(property.draftId, draft || null));
   };
 
   const handleResubmit = (property) => {
-    navigation.navigate("Add", {
-      editingProperty: property,
-      initialStep: 5, // Jump to media/documents to fix issues
-    });
+    navigation.navigate("Add", editListingParams(property, 5));
   };
 
   return (

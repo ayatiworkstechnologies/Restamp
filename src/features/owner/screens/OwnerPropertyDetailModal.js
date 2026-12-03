@@ -36,7 +36,9 @@ import {
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import StatusBadge from "../components/StatusBadge.js";
+import { formatBhkChip } from "../api/owner.js";
 import PropertyGalleryModal from "../../buyer/components/PropertyGalleryModal.js";
+import PropertyLocationSection from "../../buyer/components/PropertyLocationSection.js";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const HERO_HEIGHT = 340;
@@ -89,7 +91,11 @@ export default function OwnerPropertyDetailModal({
     extrapolate: "clamp",
   });
 
-  const typeLabel = property.propertyType
+  const typeLabel = property.propertySubtype
+    ? property.propertySubtype
+    : property.propertyType === "HOUSE" || property.propertyType === "VILLA"
+    ? "Home / Villa"
+    : property.propertyType
     ? String(property.propertyType).charAt(0) + String(property.propertyType).slice(1).toLowerCase().replace(/_/g, " ")
     : null;
 
@@ -110,6 +116,7 @@ export default function OwnerPropertyDetailModal({
       icon: Layers,
     },
     { label: "Facing Direction", value: property.facing, icon: ArrowUpDown },
+    { label: "RERA Registration", value: property.reraLabel, icon: ArrowUpDown },
     { label: "Property Age", value: property.propertyAge, icon: Calendar },
     {
       label: "Parking",
@@ -125,7 +132,7 @@ export default function OwnerPropertyDetailModal({
   ].filter((item) => item.value);
 
   const metaString = [
-    property.bhk && property.bhk !== "N/A" ? `${property.bhk} BHK` : null,
+    formatBhkChip(property.bhk),
     property.propertyType,
     property.category,
   ]
@@ -395,6 +402,20 @@ export default function OwnerPropertyDetailModal({
                 />
               )}
             </View>
+          </View>
+
+          {/* Location — the owner's saved exact pin. Legacy listings without
+              one show an honest "not set" note (no map, no crash). */}
+          <View style={styles.divider} />
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Location</Text>
+            <PropertyLocationSection
+              title={null}
+              location={property.location || property.propertyLocation || null}
+              address={property.address || [property.locality, property.city].filter(Boolean).join(", ")}
+              isGuest={false}
+              emptyMessage="No map location saved for this property yet. Add it from Edit Property."
+            />
           </View>
 
           {/* Documents */}

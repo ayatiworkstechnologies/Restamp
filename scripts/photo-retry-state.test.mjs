@@ -9,14 +9,16 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
 const OWNER_API = join(ROOT, "..", "src", "features", "owner", "api");
 const tmp = mkdtempSync(join(tmpdir(), "retry-test-"));
+stageRoleDeps(tmp);
 copyFileSync(join(OWNER_API, "owner.js"), join(tmp, "owner.js"));
-copyFileSync(join(SHARED_API, "client.js"), join(tmp, "client.js"));
+stageApiClient(tmp);
 copyFileSync(join(SHARED_API, "mappers.js"), join(tmp, "mappers.js"));
 writeFileSync(
   join(tmp, "owner.js"),
@@ -24,6 +26,7 @@ writeFileSync(
     .replace(/from "[^"]*client(\.js)?"/g, 'from "./client.js"')
     .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
 );
+applyRoleImports(tmp, ["owner.js"]);
 const { isLocalPhotoUri, syncIdSetWithPhotos, pendingLocalPhotos, normalizeUploadFile, MAX_UPLOAD_BYTES, toUploadableFile } = await import(
   join(tmp, "owner.js")
 );

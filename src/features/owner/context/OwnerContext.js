@@ -1,19 +1,33 @@
-import React, { createContext, useContext, useEffect, useState, useMemo, useRef } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState, useMemo, useRef } from "react";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import { shouldResetAccountScope, selectOwnerScopedProperties } from "../../auth/session.js";
-import { fetchOwnerPlan, fetchDealerPlan, fetchCapabilities } from "../../../shared/api/ownerPlans.js";
+import {
+  fetchOwnerPlanStrict,
+  fetchBrokerPlanStrict,
+  fetchDealerPurchasedLocations,
+  fetchCapabilities,
+} from "../../../shared/api/ownerPlans.js";
 import { DEALER_PLANS_LIST } from "../../dealer/data/dealerPlans.js";
 import { OWNER_PLANS_LIST } from "../data/ownerPlans.js";
+import { isIsoExpired } from "../utils/profilePlans.js";
 
 // Server owner plan -> the subscription shape the Owner screens use.
 function subscriptionFromServer(server) {
-  const local = [...OWNER_PLANS_LIST, ...DEALER_PLANS_LIST].find((p) => p.id === server.plan_id);
+  const local = [...OWNER_PLANS_LIST, ...DEALER_PLANS_LIST].find(
+    (p) => p.id === server.plan_id || p.code === server.plan_code
+  );
+  const serverPaise = server.total_price_paise ?? server.price_paise;
+  const serverPrice =
+    typeof serverPaise === "number" && serverPaise >= 0
+      ? `₹${Math.round(serverPaise / 100).toLocaleString("en-IN")}`
+      : null;
   const fmt = (iso) =>
     iso ? new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : null;
   const end = server.end_date ? new Date(server.end_date) : null;
   const daysRemaining = end ? Math.max(0, Math.ceil((end.getTime() - Date.now()) / 86400000)) : null;
   return {
     id: server.plan_id,
+    code: server.plan_code || server.plan_id,
     name: server.name,
     planName: server.name,
     validity: `${server.duration_days} Days`,
@@ -21,16 +35,22 @@ function subscriptionFromServer(server) {
     listingLimit: server.listing_limit == null ? Infinity : server.listing_limit,
     // Dealer plans: the chosen Sales Hub areas; trial = Sales Hub only.
     pincodes: Array.isArray(server.pincodes) ? server.pincodes : [],
+    groupIds: Array.isArray(server.group_ids) ? server.group_ids : [],
+    pinCount: typeof server.pin_count === "number" ? server.pin_count : null,
     isTrial: !!server.is_trial,
-    usedListings: 0,
-    price: local?.price || null,
-    amountPaid: local?.price || null,
+    usedListings: typeof server.listings_used === "number" ? server.listings_used : 0,
+    listingsRemaining: typeof server.listings_remaining === "number" ? server.listings_remaining : null,
+    price: serverPrice || local?.price || null,
+    amountPaid: serverPrice || local?.price || null,
     active: true,
     hasPurchased: true,
-    simulated: true,
+    simulated: !(server.transaction_id && !String(server.transaction_id).startsWith("SIM-")),
     status: "Active",
     startDate: fmt(server.start_date),
     expiryDate: fmt(server.end_date),
+    startDateIso: server.start_date || null,
+    endDateIso: server.end_date || null,
+    txnId: server.transaction_id || null,
     serverSaved: true,
     category: "Residential",
   };
@@ -135,26 +155,99 @@ export function OwnerProvider({ children }) {
     setSubscription(INITIAL_SUBSCRIPTION);
   }, [authUserId]);
 
-  // Load the saved owner plan from the server whenever the account changes,
-  // so a purchase survives logout, restart and switching roles.
+  // Load the saved owner & dealer plans from the server whenever the account
+  // changes or refreshPlans() runs, tracking explicit loading vs error states
+  // so UI never flashes incorrect cross-sell suggestions or false empty claims.
   const [ownerPlanLoaded, setOwnerPlanLoaded] = useState(false);
-  // Dealer plan. A Dealer account may also add an Owner plan (My
-  // Properties); an Owner account cannot become a Dealer.
+  const [ownerPlanStatus, setOwnerPlanStatus] = useState("loading");
   const [dealerSubscription, setDealerSubscription] = useState(null);
+  const [dealerPlanStatus, setDealerPlanStatus] = useState("loading");
+  const [dealerPurchased, setDealerPurchased] = useState(null);
+  const [dealerPurchasedStatus, setDealerPurchasedStatus] = useState("loading");
   const [capabilities, setCapabilities] = useState(null);
   const [plansVersion, setPlansVersion] = useState(0);
-  const refreshPlans = () => setPlansVersion((v) => v + 1);
+  const lastFetchedUserRef = useRef(null);
+  const refreshPlans = useCallback(() => setPlansVersion((v) => v + 1), []);
+
   useEffect(() => {
     let alive = true;
-    setDealerSubscription(null);
-    setCapabilities(null);
-    if (authUserId == null) return undefined;
-    fetchDealerPlan().then((server) => {
-      if (alive && server) setDealerSubscription(subscriptionFromServer(server));
-    });
+    const accountChanged = lastFetchedUserRef.current !== authUserId;
+    lastFetchedUserRef.current = authUserId;
+
+    if (authUserId == null) {
+      setOwnerPlanLoaded(false);
+      setOwnerPlanStatus("ready");
+      setDealerSubscription(null);
+      setDealerPlanStatus("ready");
+      setDealerPurchased(null);
+      setDealerPurchasedStatus("ready");
+      setCapabilities(null);
+      return undefined;
+    }
+
+    if (accountChanged) {
+      setOwnerPlanLoaded(false);
+      setOwnerPlanStatus("loading");
+      setDealerSubscription(null);
+      setDealerPlanStatus("loading");
+      setDealerPurchased(null);
+      setDealerPurchasedStatus("loading");
+      setCapabilities(null);
+    } else {
+      setOwnerPlanStatus((s) => (s === "error" ? "loading" : s));
+      setDealerPlanStatus((s) => (s === "error" ? "loading" : s));
+      setDealerPurchasedStatus((s) => (s === "error" ? "loading" : s));
+    }
+
+    fetchOwnerPlanStrict()
+      .then(({ ownerPlan }) => {
+        if (!alive) return;
+        if (ownerPlan) {
+          setSubscription((prev) => ({
+            ...subscriptionFromServer(ownerPlan),
+            usedListings:
+              typeof ownerPlan.listings_used === "number"
+                ? ownerPlan.listings_used
+                : prev?.usedListings || 0,
+          }));
+        } else {
+          setSubscription(INITIAL_SUBSCRIPTION);
+        }
+        setOwnerPlanLoaded(true);
+        setOwnerPlanStatus("ready");
+      })
+      .catch(() => {
+        if (!alive) return;
+        setOwnerPlanLoaded(true);
+        setOwnerPlanStatus("error");
+      });
+
+    fetchBrokerPlanStrict()
+      .then((server) => {
+        if (!alive) return;
+        setDealerSubscription(server ? subscriptionFromServer(server) : null);
+        setDealerPlanStatus("ready");
+      })
+      .catch(() => {
+        if (!alive) return;
+        setDealerPlanStatus("error");
+      });
+
+    fetchDealerPurchasedLocations()
+      .then((resp) => {
+        if (!alive) return;
+        setDealerPurchased(resp);
+        setDealerPurchasedStatus("ready");
+      })
+      .catch(() => {
+        if (!alive) return;
+        setDealerPurchasedStatus("error");
+      });
+
     fetchCapabilities().then((caps) => {
       if (alive) setCapabilities(caps);
     });
+
     return () => {
       alive = false;
     };
@@ -163,6 +256,7 @@ export function OwnerProvider({ children }) {
   const activateDealerSubscription = (plan) => {
     const days = parseInt(String(plan?.validity || "30"), 10) || 30;
     const now = new Date();
+    const expiryObj = new Date(now.getTime() + days * 86400000);
     const fmt = (d) => d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
     recordPayment("dealer", plan, plan?.amountPaid || plan?.price);
     setDealerSubscription({
@@ -180,28 +274,12 @@ export function OwnerProvider({ children }) {
       simulated: true,
       status: "Active",
       startDate: fmt(now),
-      expiryDate: fmt(new Date(now.getTime() + days * 86400000)),
+      expiryDate: fmt(expiryObj),
+      endDateIso: expiryObj.toISOString(),
       txnId: plan?.txnId || null,
     });
+    setDealerPlanStatus("ready");
   };
-  useEffect(() => {
-    let alive = true;
-    setOwnerPlanLoaded(false);
-    if (authUserId == null) return undefined;
-    fetchOwnerPlan().then((server) => {
-      if (!alive) return;
-      if (server) {
-        setSubscription((prev) => ({
-          ...subscriptionFromServer(server),
-          usedListings: prev?.usedListings || 0,
-        }));
-      }
-      setOwnerPlanLoaded(true);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [authUserId, plansVersion]);
 
   // NOTE: drafts are server-backed (src/api/owner.js draft helpers +
   // listing_drafts table). The old in-memory rentDraft system was removed so
@@ -307,8 +385,26 @@ export function OwnerProvider({ children }) {
   // closing_reason (contract §G) — never a local-only flip, and it never
   // touches any listing status.
 
-  const hasOwnerPlan = !!(subscription && subscription.hasPurchased && subscription.active);
-  const hasDealerPlan = !!(dealerSubscription && dealerSubscription.active);
+  const hasOwnerPlan = !!(
+    subscription &&
+    subscription.hasPurchased &&
+    subscription.active &&
+    !isIsoExpired(subscription.endDateIso)
+  );
+  const hasDealerPinActive = Array.isArray(dealerPurchased?.active)
+    ? dealerPurchased.active.some((item) => !isIsoExpired(item?.expires_at))
+    : null;
+  const hasDealerPlan =
+    hasDealerPinActive !== null
+      ? hasDealerPinActive || !!(dealerSubscription && dealerSubscription.isTrial && dealerSubscription.active && !isIsoExpired(dealerSubscription.endDateIso))
+      : !!(dealerSubscription && dealerSubscription.active && !isIsoExpired(dealerSubscription.endDateIso));
+  const remainingOwnerCredits = !hasOwnerPlan
+    ? 0
+    : subscription.listingLimit === Infinity || subscription.listingLimit == null
+    ? null
+    : Math.max(0, Number(subscription.listingLimit) - Number(subscription.usedListings || 0));
+  // Active Owner plans with remaining posting credits block buying another Owner plan.
+  const canPurchaseOwnerPlan = !hasOwnerPlan || (remainingOwnerCredits !== null && remainingOwnerCredits <= 0);
   // Dealers post with a PAID dealer plan (the backend refuses a trial).
   const dealerCanPost = hasDealerPlan && !dealerSubscription?.isTrial;
   const posterType = capabilities?.poster_type ?? null; // "OWNER" | "BROKER" | null
@@ -316,8 +412,14 @@ export function OwnerProvider({ children }) {
   const contextValue = useMemo(() => ({
     subscription,
     hasOwnerPlan,
+    canPurchaseOwnerPlan,
+    remainingOwnerCredits,
     ownerPlanLoaded,
+    ownerPlanStatus,
     dealerSubscription,
+    dealerPlanStatus,
+    dealerPurchased,
+    dealerPurchasedStatus,
     hasDealerPlan,
     dealerCanPost,
     posterType,
@@ -342,11 +444,15 @@ export function OwnerProvider({ children }) {
   }), [
     subscription,
     dealerSubscription,
+    dealerPurchased,
     hasDealerPlan,
     dealerCanPost,
     posterType,
     hasOwnerPlan,
     ownerPlanLoaded,
+    ownerPlanStatus,
+    dealerPlanStatus,
+    dealerPurchasedStatus,
     ownerProfile,
     authUserId,
     properties,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import * as ImagePicker from "expo-image-picker";
 import {
   View,
@@ -11,6 +11,7 @@ import {
   Platform,
   Modal,
   TextInput,
+  Keyboard,
 } from "react-native";
 import { ScrollView } from "../../../shared/components/KeyboardSafe.js";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -52,12 +53,40 @@ import {
 import COLORS from "../../../shared/constants/colors.js";
 import { useOwner } from "../context/OwnerContext.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
-import { createOwnerListing, updateOwnerListing, buildUpdatePayload, resolveEditingListingId, toEditForm, headerExitAction, isValidChennaiPincode, CHENNAI_PINCODE_ERROR, isValidOwnerEmail, OWNER_EMAIL_ERROR, freshAddParams, fetchOwnerListing, submitListing, isLocalPhotoUri, uploadListingPhoto, createDraft, updateDraft, fetchDraft, deleteDraft, syncIdSetWithPhotos, pendingLocalPhotos } from "../api/owner.js";
+import { createOwnerListing, updateOwnerListing, buildUpdatePayload, resolveEditingListingId, resolveAddPropertyMode, toEditForm, headerExitAction, isValidIndianPincode, INDIAN_PINCODE_ERROR, isValidOwnerEmail, OWNER_EMAIL_ERROR, freshAddParams, fetchOwnerListing, submitListing, isLocalPhotoUri, uploadListingPhoto, createDraft, updateDraft, fetchDraft, deleteDraft, syncIdSetWithPhotos, pendingLocalPhotos, MAX_AREA_SQFT, MAX_TOTAL_FLOORS, MAX_PRICE_RUPEES, parseOwnerNumeric, isValidOwnerPhone, orderPhotosWithCoverFirst, normalizeUploadFile, completeListingPhotos, isPhotosIncompleteError, photosExpectedFor, formatBhkChip } from "../api/owner.js";
+import { reraError, reraDisplay } from "../../../shared/utils/reraCore.js";
+import { applyPickedPlaceToFormState, matchState } from "../utils/locationCascade.js";
+import { getNativePhotoFs } from "../utils/expoPhotoFs.js";
+import {
+  persistPickedPhotoUri,
+  verifyOrRecoverUploadUri,
+  cleanupManagedPhotoUri,
+  reconcileFailedIdsAfterRetry,
+  shouldBypassSubscriptionGate,
+  retryLog,
+  retryLocalError,
+  describePhotoUri,
+} from "../utils/photoUploadStorage.js";
+import LocationAutocompleteFields from "../components/LocationAutocompleteFields.js";
+import ReraSection from "../components/ReraSection.js";
+import { fetchIndianStates } from "../../../shared/api/locations.js";
+import { scrollScrollViewToTop } from "../utils/addPropertyScroll.js";
 import StepIndicator from "../components/StepIndicator.js";
+import LocationPickerModal from "../components/LocationPickerModal.js";
+import PropertyLocationMap from "../../../shared/components/PropertyLocationMap";
+import {
+  normalizeLocation,
+  isCompleteLocation,
+  formatCoordinates,
+  locationErrorMessage,
+  locationFromListing,
+  LOCATION_REQUIRED_MESSAGE,
+} from "../../../shared/utils/propertyLocationCore.js";
 import FormInput from "../components/FormInput.js";
 import SelectionChip from "../components/SelectionChip.js";
 import ConfirmationModal from "../components/ConfirmationModal.js";
 import PropertyGalleryModal from "../../buyer/components/PropertyGalleryModal.js";
+import SafeImage from "../../../shared/components/SafeImage.js";
 
 const RENT_STEPS = [
   { step: 1, label: "Basic", fullLabel: "Add Property" },
@@ -71,16 +100,19 @@ const RENT_STEPS = [
 
 const RESIDENTIAL_TYPES = [
   "Apartment",
-  "Home",
-  "Villa",
+  "Home / Villa",
   "Builder Floor",
   "Plot",
   "Land",
   "Studio Apartment",
 ];
 
-// Plot and Land have no bedrooms/BHK.
-const isLandType = (type) => type === "Plot" || type === "Land" || type === "Plot / Land";
+// Plot, Land and Commercial Land have no bedrooms/BHK/floors.
+const isLandType = (type) =>
+  type === "Plot" ||
+  type === "Land" ||
+  type === "Plot / Land" ||
+  type === "Commercial Land";
 
 const COMMERCIAL_TYPES = [
   "Office",
@@ -219,15 +251,16 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   } = useOwner();
   const { user: authUser } = useAuth();
 
-  // Explicit Add vs Edit mode. Edit is identified ONLY by the persistent
-  // listing id derived from navigation params — never by the lossy display
-  // object alone (its detail is always refetched as source of truth).
+  // Explicit mode resolution: "create" | "draft" | "edit".
+  // Drafts resume ONLY when entered via mode: "draft" (Drafts section).
+  // Edit is identified ONLY by the persistent listing id when mode === "edit".
+  const entryMode = useMemo(() => resolveAddPropertyMode(route?.params), [route?.params]);
   const editingListingId = useMemo(
-    () => resolveEditingListingId(route?.params),
+    () => (entryMode.mode === "edit" ? resolveEditingListingId(route?.params) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [route?.params?.editingProperty, route?.params?.listingId, route?.params?.listing_id, route?.params?.resetForm]
+    [entryMode.mode, route?.params?.editingProperty, route?.params?.listingId, route?.params?.listing_id, route?.params?.resetForm]
   );
-  const isEditing = editingListingId !== null;
+  const isEditing = entryMode.mode === "edit" && editingListingId !== null;
   // Baseline snapshot of the loaded listing for Edit-dirty tracking; null
   // until the detail fetch hydrates the form (counts as dirty).
   const [editBaselineSnapshot, setEditBaselineSnapshot] = useState(null);
@@ -248,12 +281,17 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   const [showDateModal, setShowDateModal] = useState(false);
   const [showGalleryModal, setShowGalleryModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const photoSeqRef = useRef(0);
   // Server submit failure message shown inline on Review (never navigates away).
   const [submitError, setSubmitError] = useState(null);
   // Persistent server drafts (listing_drafts): exactly ONE authoritative
   // draft store — no in-memory parallel system.
   const [draftId, setDraftId] = useState(
-    route?.params?.draftId || route?.params?.draft?.id || null
+    () =>
+      resolveAddPropertyMode(route?.params).mode === "draft"
+        ? (route?.params?.draftId ?? route?.params?.draft?.id ?? null)
+        : null
   );
   const [savingDraft, setSavingDraft] = useState(false);
   // JSON snapshot of the last saved (or hydrated) form; null = never saved.
@@ -286,8 +324,8 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       "Rent"
   ); // New | Rent | Resale | Lease
   const [category, setCategory] = useState("Residential"); // Residential | Commercial
-  const [propertyType, setPropertyType] = useState("Apartment");
-  const [bhk, setBhk] = useState("2 BHK");
+  const [propertyType, setPropertyType] = useState("");
+  const [bhk, setBhk] = useState("");
   const [phoneNumber, setPhoneNumber] = useState(
     // New listings prefill the authenticated user's registered phone when
     // available, else blank. Never a demo/hardcoded number.
@@ -298,75 +336,93 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     ((ownerProfile?.email || "")).trim()
   );
 
-  // Step 2: Location
-  const [city, setCity] = useState("Chennai");
-  const [district, setDistrict] = useState("Chennai");
-  const [locality, setLocality] = useState("Anna Nagar");
-  // Pincode is required (Chennai 600001–600118). Empty by default — never
-  // prefilled with a fake value. Validated on Location step and again
-  // before submit.
+  // Step 2: Location (Pan-India: no hardcoded city/state prefill)
+  const [stateName, setStateName] = useState("");
+  const [stateCode, setStateCode] = useState("");
+  const [indianStates, setIndianStates] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchIndianStates()
+      .then((items) => {
+        if (active && Array.isArray(items) && items.length > 0) {
+          setIndianStates(items);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+  const [city, setCity] = useState("");
+  const [district, setDistrict] = useState("");
+  const [locality, setLocality] = useState("");
+  // Pincode is required (6-digit Indian PIN code starting with 1-9). Empty by
+  // default — never prefilled with a fake value. Validated on Location step and
+  // again before submit.
   const [pincode, setPincode] = useState("");
-  const [subLocality, setSubLocality] = useState("5th Avenue, Shanthi Colony");
-  const [apartmentSociety, setApartmentSociety] = useState("Green Acres Residency");
-  const [houseNo, setHouseNo] = useState("Flat 402, Block B");
-  const [landmark, setLandmark] = useState("Opposite Tower Park");
-  const [mapLocationSet, setMapLocationSet] = useState(true);
+  // Autocomplete database ids (never persisted; re-derived from names after
+  // a draft / edit hydration). City is derived, not asked for.
+  const [stateId, setStateId] = useState(null);
+  const [districtId, setDistrictId] = useState(null);
+  const [localityId, setLocalityId] = useState(null);
+  // Optional RERA registration: "Yes" | "No" | "" (not answered).
+  const [hasRera, setHasRera] = useState("");
+  const [reraNumber, setReraNumber] = useState("");
+  const [subLocality, setSubLocality] = useState("");
+  const [apartmentSociety, setApartmentSociety] = useState("");
+  const [houseNo, setHouseNo] = useState("");
+  const [landmark, setLandmark] = useState("");
+  // Exact map pin chosen with the Google Maps picker:
+  // { latitude, longitude, googlePlaceId, formattedAddress } or null.
+  // Never defaulted (no placeholder city coordinate, no GPS auto-fill).
+  // Lives at screen level so it survives moving between steps, and is part
+  // of the draft snapshot / Edit baseline below.
+  const [propertyLocation, setPropertyLocation] = useState(null);
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
 
-  // Step 3: Property Details
-  const [bedrooms, setBedrooms] = useState("2");
-  const [bathrooms, setBathrooms] = useState("2");
-  const [balconies, setBalconies] = useState("2");
-  const [carpetArea, setCarpetArea] = useState("1200");
-  const [builtUpArea, setBuiltUpArea] = useState("1380");
-  const [superBuiltUpArea, setSuperBuiltUpArea] = useState("1550");
-  const [totalFloors, setTotalFloors] = useState("8");
-  const [floorOn, setFloorOn] = useState("3");
-  const [duplex, setDuplex] = useState("No");
-  const [availabilityStatus, setAvailabilityStatus] = useState("Ready to Move");
-  const [propertyAge, setPropertyAge] = useState("1–5 Years");
+  // Step 3: Property Details (empty defaults — never prefilled with fabricated numbers)
+  const [bedrooms, setBedrooms] = useState("");
+  const [bathrooms, setBathrooms] = useState("");
+  const [balconies, setBalconies] = useState("");
+  const [carpetArea, setCarpetArea] = useState("");
+  const [builtUpArea, setBuiltUpArea] = useState("");
+  const [superBuiltUpArea, setSuperBuiltUpArea] = useState("");
+  const [totalFloors, setTotalFloors] = useState("");
+  const [floorOn, setFloorOn] = useState("");
+  const [duplex, setDuplex] = useState("");
+  const [availabilityStatus, setAvailabilityStatus] = useState("");
+  const [propertyAge, setPropertyAge] = useState("");
 
-  // Step 4: Pricing
-  const [monthlyRent, setMonthlyRent] = useState("25000");
-  const [securityDeposit, setSecurityDeposit] = useState("100000");
-  const [maintenanceCharges, setMaintenanceCharges] = useState("3000");
-  const [maintenanceFrequency, setMaintenanceFrequency] = useState("Monthly");
-  const [rentNegotiable, setRentNegotiable] = useState("No");
-  const [availableFrom, setAvailableFrom] = useState("25 Sep 2026");
-  const [tenantPreference, setTenantPreference] = useState("Family");
-  const [lockInPeriod, setLockInPeriod] = useState("1 Year");
-  const [preferredAgreementDuration, setPreferredAgreementDuration] = useState("11 Months");
+  // Step 4: Pricing (empty defaults — owner enters real figures)
+  const [monthlyRent, setMonthlyRent] = useState("");
+  const [securityDeposit, setSecurityDeposit] = useState("");
+  const [maintenanceCharges, setMaintenanceCharges] = useState("");
+  const [maintenanceFrequency, setMaintenanceFrequency] = useState("");
+  const [rentNegotiable, setRentNegotiable] = useState("");
+  const [availableFrom, setAvailableFrom] = useState("");
+  const [tenantPreference, setTenantPreference] = useState("");
+  const [lockInPeriod, setLockInPeriod] = useState("");
+  const [preferredAgreementDuration, setPreferredAgreementDuration] = useState("");
 
   // Step 5: Photos & Details
   const [photosList, setPhotosList] = useState(DEFAULT_SAMPLE_PHOTOS);
-  const [otherRooms, setOtherRooms] = useState(["Pooja Room"]);
-  const [furnishing, setFurnishing] = useState("Semi-Furnished");
-  const [coveredParking, setCoveredParking] = useState(1);
-  const [openParking, setOpenParking] = useState(1);
-  const [description, setDescription] = useState(
-    "Well-ventilated and spacious corner apartment in heart of Anna Nagar. Natural sunlight in all rooms, modular kitchen fitted with chimney, power backup, and walking distance to Tower Park and metro."
-  );
+  const [otherRooms, setOtherRooms] = useState([]);
+  const [furnishing, setFurnishing] = useState("");
+  const [coveredParking, setCoveredParking] = useState(0);
+  const [openParking, setOpenParking] = useState(0);
+  const [description, setDescription] = useState("");
 
   // Step 6: Amenities
-  const [ownership, setOwnership] = useState("Freehold");
-  const [propertyFeatures, setPropertyFeatures] = useState([
-    "Recently Renovated",
-    "Vastu Compliant",
-    "High Ceiling",
-  ]);
+  const [ownership, setOwnership] = useState("");
+  const [propertyFeatures, setPropertyFeatures] = useState([]);
   const [showAllFeatures, setShowAllFeatures] = useState(false);
-  const [selectedAmenities, setSelectedAmenities] = useState([
-    "Lift",
-    "Security Guard",
-    "CCTV",
-    "Power Backup",
-    "Gym",
-    "Park",
-  ]);
+  const [selectedAmenities, setSelectedAmenities] = useState([]);
   const [showAllAmenities, setShowAllAmenities] = useState(false);
-  const [openSides, setOpenSides] = useState("2");
-  const [overlooking, setOverlooking] = useState("Park");
-  const [powerBackup, setPowerBackup] = useState("Full");
-  const [propertyFacing, setPropertyFacing] = useState("East");
+  const [openSides, setOpenSides] = useState("");
+  const [overlooking, setOverlooking] = useState("");
+  const [powerBackup, setPowerBackup] = useState("");
+  const [propertyFacing, setPropertyFacing] = useState("");
   // Optional display name for the listing; empty = auto "2 BHK Apartment".
   const [propertyName, setPropertyName] = useState("");
 
@@ -377,52 +433,105 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   // Active preview image in Step 7
   const [activePreviewIndex, setActivePreviewIndex] = useState(0);
 
-  // Handle route params on mount / reset
+  // Main form ScrollView ref & step-change scroll-to-top guard.
+  const mainScrollRef = useRef(null);
+  const pendingScrollResetRef = useRef(false);
+  const prevScrollKeyRef = useRef(null);
+  const [scrollResetSeq, setScrollResetSeq] = useState(0);
+  const bumpScrollReset = () => setScrollResetSeq((n) => n + 1);
+
   useEffect(() => {
-    if (route?.params?.resetForm) {
-      // Full fresh-form restore so no previously edited property can leak
-      // into the next Add (photos, contacts, draft-derived fields and step
-      // state included). Reuses the draft normalize/hydrate path with an
-      // empty snapshot for a deterministic defaults restore.
-      const fresh = normalizeDraftData({});
-      // New-listing contact prefill parity with mount (never prior values).
-      fresh.phoneNumber = ((ownerProfile?.phone || authUser?.phone || "")).trim();
-      fresh.email = ((ownerProfile?.email || "")).trim();
-      hydrateForm(fresh);
-      setCurrentStep(1);
-      setErrors({});
-      setSubmitError(null);
-      setEditBaselineSnapshot(null);
-      setActivePreviewIndex(0);
-      setShowEditStepModal(false);
-      // Fresh form: forget any previous draft tracking and transient
-      // upload state.
+    const key = `${currentStep}:${scrollResetSeq}`;
+    if (prevScrollKeyRef.current === key) return;
+    const isStepTransition = prevScrollKeyRef.current !== null;
+    prevScrollKeyRef.current = key;
+    if (isStepTransition) {
+      Keyboard.dismiss();
+    }
+    pendingScrollResetRef.current = true;
+    scrollScrollViewToTop(mainScrollRef.current);
+    let cancelled = false;
+    const rafId =
+      typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame(() => {
+            if (!cancelled) scrollScrollViewToTop(mainScrollRef.current);
+          })
+        : null;
+    return () => {
+      cancelled = true;
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [currentStep, scrollResetSeq]);
+
+  // Handle route params on mount / mode switches (create | edit | draft)
+  useEffect(() => {
+    const resolved = resolveAddPropertyMode(route?.params);
+
+    if (resolved.mode === "create") {
+      const shouldReset =
+        !!route?.params?.resetForm ||
+        route?.params?.mode === "create" ||
+        draftId !== null ||
+        pendingListingId !== null ||
+        editBaselineSnapshot !== null;
+      if (shouldReset) {
+        // Full fresh-form restore so no previously edited property or draft can
+        // leak into a new property (photos, contacts, draftId and step included).
+        const fresh = normalizeDraftData({});
+        fresh.phoneNumber = ((ownerProfile?.phone || authUser?.phone || "")).trim();
+        fresh.email = ((ownerProfile?.email || "")).trim();
+        hydrateForm(fresh);
+        setCurrentStep(1);
+        setErrors({});
+        setSubmitError(null);
+        setEditBaselineSnapshot(null);
+        setActivePreviewIndex(0);
+        setShowEditStepModal(false);
+        setDraftId(null);
+        setLastSavedSnapshot(null);
+        setPendingListingId(null);
+        setFailedUploadIds([]);
+        setUploadedOkIds([]);
+        setUploadError(null);
+        if (route?.params?.purpose) {
+          setLookingTo(
+            route.params.purpose === "Sell" || route.params.purpose === "Resale"
+              ? "Resale"
+              : route.params.purpose === "New" || route.params.purpose === "Buy"
+              ? "New"
+              : route.params.purpose
+          );
+        }
+        bumpScrollReset();
+      }
+      if (route?.params?.initialStep) {
+        setCurrentStep(route.params.initialStep);
+      }
+      return undefined;
+    }
+
+    if (resolved.mode === "edit") {
+      // Edit mode: clear any previous draft state and use backend listing detail
+      // as the SOLE hydration source.
       setDraftId(null);
       setLastSavedSnapshot(null);
-      setPendingListingId(null);
-      setFailedUploadIds([]);
-      setUploadedOkIds([]);
-      setUploadError(null);
-      if (route?.params?.purpose) {
-        setLookingTo(
-          route.params.purpose === "Sell" || route.params.purpose === "Resale"
-            ? "Resale"
-            : route.params.purpose === "New" || route.params.purpose === "Buy"
-            ? "New"
-            : route.params.purpose
-        );
+      if (route?.params?.initialStep) {
+        setCurrentStep(route.params.initialStep);
       }
-    }
-    if (route?.params?.initialStep) {
-      setCurrentStep(route?.params?.initialStep);
-    }
-    if (editingListingId && !route?.params?.resetForm) {
-      // Edit mode: the backend listing detail is the SOLE hydration source.
-      // The passed display object is never trusted for field values.
+      if (!resolved.listingId) {
+        Alert.alert(
+          "Could Not Load Listing",
+          "This listing cannot be edited because its listing ID is missing."
+        );
+        navigation.goBack();
+        return undefined;
+      }
       let cancelled = false;
       setEditBaselineSnapshot(null);
       setSubmitError(null);
-      fetchOwnerListing(editingListingId).then(
+      fetchOwnerListing(resolved.listingId).then(
         (detail) => {
           if (cancelled) return;
           const form = toEditForm(detail);
@@ -435,8 +544,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             return;
           }
           applyEditForm(form);
-          // Baseline mirrors collectFormSnapshot() key order/shape exactly
-          // (mediaId stripped — it is client-only) so dirty tracking works.
+          bumpScrollReset();
           setEditBaselineSnapshot(JSON.stringify(editSnapshotOf(form, route?.params?.initialStep || 1)));
         },
         () => {
@@ -452,33 +560,41 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         cancelled = true;
       };
     }
-    if (route?.params?.editingProperty && !editingListingId) {
-      // An edit entry without a usable listing id cannot load the source of
-      // truth: refuse to edit (creating a duplicate would be worse) and go
-      // back instead of silently falling back to Add.
-      Alert.alert(
-        "Could Not Load Listing",
-        "This listing cannot be edited because its listing ID is missing."
-      );
-      navigation.goBack();
-      return;
-    }
-    // Continue Listing from a server draft: hydrate the exact saved state.
-    // Full object preferred (no refetch); draftId alone triggers a fetch.
-    if (route?.params?.draft && !route?.params?.resetForm) {
+
+    // Draft resume mode (ONLY triggered from Drafts section with explicit draftId).
+    setEditBaselineSnapshot(null);
+    setSubmitError(null);
+    if (
+      route?.params?.draft &&
+      (!resolved.draftId || String(route.params.draft.id) === String(resolved.draftId))
+    ) {
       hydrateFromServerDraft(route.params.draft);
-    } else if (route?.params?.draftId && !route?.params?.resetForm) {
-      const id = route.params.draftId;
+      bumpScrollReset();
+      return undefined;
+    }
+    if (resolved.draftId) {
+      let cancelled = false;
+      const id = resolved.draftId;
       setDraftId(id);
       fetchDraft(id).then(
-        (draft) => hydrateFromServerDraft(draft),
+        (draft) => {
+          if (cancelled) return;
+          hydrateFromServerDraft(draft);
+          bumpScrollReset();
+        },
         () => {
+          if (cancelled) return;
+          setDraftId(null);
+          setLastSavedSnapshot(null);
           Alert.alert(
             "Could Not Load Draft",
             "This draft is no longer available. Starting a fresh form."
           );
         }
       );
+      return () => {
+        cancelled = true;
+      };
     }
   }, [route?.params]);
 
@@ -486,7 +602,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   // Snapshot key order is fixed so JSON comparison is a reliable dirty check.
   const collectFormSnapshot = () => ({
     lookingTo, category, propertyType, bhk, phoneNumber, email,
-    city, district, locality, pincode, subLocality, apartmentSociety,
+    state: stateName, stateCode, city, district, locality, pincode, subLocality, apartmentSociety,
     houseNo, landmark, bedrooms, bathrooms, balconies, carpetArea,
     builtUpArea, superBuiltUpArea, totalFloors, floorOn, duplex,
     availabilityStatus, propertyAge, monthlyRent, securityDeposit,
@@ -500,25 +616,27 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     })),
     otherRooms, furnishing, coveredParking, openParking, description,
     ownership, propertyFeatures, selectedAmenities, openSides, overlooking,
-    powerBackup, propertyFacing, propertyName, currentStep,
+    powerBackup, propertyFacing, propertyName, hasRera, reraNumber, propertyLocation, currentStep,
   });
 
   const FORM_DEFAULTS = {
-    lookingTo: "Rent", category: "Residential", propertyType: "Apartment",
-    bhk: "2 BHK", phoneNumber: "", email: "", city: "Chennai",
-    district: "Chennai", locality: "Anna Nagar", pincode: "", subLocality: "",
-    apartmentSociety: "", houseNo: "", landmark: "", bedrooms: "2",
-    bathrooms: "2", balconies: "2", carpetArea: "1200", builtUpArea: "1380",
-    superBuiltUpArea: "1550", totalFloors: "8", floorOn: "3", duplex: "No",
-    availabilityStatus: "Ready to Move", propertyAge: "1–5 Years",
-    monthlyRent: "25000", securityDeposit: "100000", maintenanceCharges: "3000",
-    maintenanceFrequency: "Monthly", rentNegotiable: "No",
-    availableFrom: "25 Sep 2026", tenantPreference: "Family",
-    lockInPeriod: "1 Year", preferredAgreementDuration: "11 Months",
-    photosList: [], otherRooms: [], furnishing: "Semi-Furnished",
-    coveredParking: 1, openParking: 1, description: "", ownership: "Freehold",
-    propertyFeatures: [], selectedAmenities: [], openSides: "2",
-    overlooking: "Park", powerBackup: "Full", propertyFacing: "East", propertyName: "",
+    lookingTo: "Rent", category: "Residential", propertyType: "",
+    bhk: "", phoneNumber: "", email: "", state: "", stateCode: "", city: "",
+    district: "", locality: "", pincode: "", subLocality: "",
+    apartmentSociety: "", houseNo: "", landmark: "", bedrooms: "",
+    bathrooms: "", balconies: "", carpetArea: "", builtUpArea: "",
+    superBuiltUpArea: "", totalFloors: "", floorOn: "", duplex: "",
+    availabilityStatus: "", propertyAge: "",
+    monthlyRent: "", securityDeposit: "", maintenanceCharges: "",
+    maintenanceFrequency: "", rentNegotiable: "",
+    availableFrom: "", tenantPreference: "",
+    lockInPeriod: "", preferredAgreementDuration: "",
+    photosList: [], otherRooms: [], furnishing: "",
+    coveredParking: 0, openParking: 0, description: "", ownership: "",
+    propertyFeatures: [], selectedAmenities: [], openSides: "",
+    overlooking: "", powerBackup: "", propertyFacing: "", propertyName: "",
+    hasRera: "", reraNumber: "",
+    propertyLocation: null,
     currentStep: 1,
   };
 
@@ -540,6 +658,17 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               isCover: !!p.isCover,
             }))
           : [];
+      } else if (key === "propertyLocation") {
+        // Drafts may hold no / partial / complete location; only a valid
+        // coordinate pair is restored, anything else restores as "not set".
+        merged.propertyLocation = normalizeLocation(d.propertyLocation);
+      } else if (key === "propertyType") {
+        const rawType = d.propertyType;
+        if (rawType === "Home" || rawType === "Villa") {
+          merged.propertyType = "Home / Villa";
+        } else {
+          merged.propertyType = rawType !== undefined && rawType !== null ? rawType : FORM_DEFAULTS.propertyType;
+        }
       } else {
         merged[key] = d[key] !== undefined && d[key] !== null ? d[key] : FORM_DEFAULTS[key];
       }
@@ -554,8 +683,10 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     setBhk(snapshot.bhk);
     setPhoneNumber(snapshot.phoneNumber);
     setEmail(snapshot.email);
-    setCity(snapshot.city);
-    setDistrict(snapshot.district);
+    setStateName(snapshot.state || "");
+    setStateCode(snapshot.stateCode || "");
+    setCity(snapshot.city || "");
+    setDistrict(snapshot.district || "");
     setLocality(snapshot.locality);
     setPincode(snapshot.pincode);
     setSubLocality(snapshot.subLocality);
@@ -596,14 +727,20 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     setPowerBackup(snapshot.powerBackup);
     setPropertyFacing(snapshot.propertyFacing);
     setPropertyName(snapshot.propertyName || "");
+    setHasRera(snapshot.hasRera || "");
+    setReraNumber(snapshot.hasRera === "Yes" ? snapshot.reraNumber || "" : "");
+    setStateId(null);
+    setDistrictId(null);
+    setLocalityId(null);
+    setPropertyLocation(normalizeLocation(snapshot.propertyLocation));
     setCurrentStep(snapshot.currentStep);
   };
 
   const buildDraftTitle = () =>
     propertyName.trim() ||
     (category === "Residential" && !isLandType(propertyType)
-      ? `${bhk} ${propertyType}`
-      : `${category} ${propertyType}`);
+      ? [bhk, propertyType].filter(Boolean).join(" ") || "Residential Property"
+      : [category, propertyType].filter(Boolean).join(" ") || "Property");
 
   const draftTransactionType = () => {
     if (lookingTo === "Resale") return "RESALE";
@@ -636,6 +773,8 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     setBhk(form.bhk);
     setPhoneNumber(form.phoneNumber);
     setEmail(form.email);
+    setStateName(form.state || "");
+    setStateCode(form.stateCode || "");
     setCity(form.city);
     setDistrict(form.district);
     setLocality(form.locality);
@@ -678,6 +817,12 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     setPowerBackup(form.powerBackup);
     setPropertyFacing(form.propertyFacing);
     setPropertyName(form.propertyName || "");
+    setHasRera(form.hasRera || "");
+    setReraNumber(form.hasRera === "Yes" ? form.reraNumber || "" : "");
+    setStateId(null);
+    setDistrictId(null);
+    setLocalityId(null);
+    setPropertyLocation(normalizeLocation(form.propertyLocation));
     setErrors({});
     setSubmitError(null);
     // Fresh upload context for this listing (same rule as drafts: transient
@@ -694,6 +839,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     lookingTo: form.lookingTo, category: form.category,
     propertyType: form.propertyType, bhk: form.bhk,
     phoneNumber: form.phoneNumber, email: form.email,
+    state: form.state || "", stateCode: form.stateCode || "",
     city: form.city, district: form.district, locality: form.locality,
     pincode: form.pincode, subLocality: form.subLocality,
     apartmentSociety: form.apartmentSociety, houseNo: form.houseNo,
@@ -721,7 +867,9 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     propertyFeatures: form.propertyFeatures,
     selectedAmenities: form.selectedAmenities, openSides: form.openSides,
     overlooking: form.overlooking, powerBackup: form.powerBackup,
-    propertyFacing: form.propertyFacing, propertyName: form.propertyName || "", currentStep: step,
+    propertyFacing: form.propertyFacing, propertyName: form.propertyName || "",
+    hasRera: form.hasRera || "", reraNumber: form.reraNumber || "",
+    propertyLocation: normalizeLocation(form.propertyLocation), currentStep: step,
   });
 
   // Existing listings screen (Edit exit destination; the list refetches on
@@ -736,6 +884,21 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   const exitToProperties = () => {
     navigation.setParams(freshAddParams());
     navigation.navigate("OwnerNavigator", { screen: "Properties" });
+  };
+
+  // Clean/discard exit from Add/Draft mode: clears route params and transient
+  // draft/upload state so the bottom "+" or other New Property CTAs never
+  // reopen an exited draft.
+  const exitToDashboard = () => {
+    setDraftId(null);
+    setLastSavedSnapshot(null);
+    setPendingListingId(null);
+    setFailedUploadIds([]);
+    setUploadedOkIds([]);
+    setUploadError(null);
+    setSubmitError(null);
+    navigation.setParams(freshAddParams());
+    navigation.navigate("Dashboard");
   };
 
   // Top-left header exit: leaves the ENTIRE form from any step (never steps
@@ -753,7 +916,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       exitToProperties();
       return;
     }
-    navigation.navigate("Dashboard");
+    exitToDashboard();
   };
 
   // Edit-mode save (PATCH in place — createOwnerListing is NEVER called
@@ -769,34 +932,19 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     // Upload newly picked device files (cover first), capturing server URLs
     // so the final order/cover PATCH below references real gallery rows.
     // Already-uploaded and remote photos are never re-uploaded.
-    const uploads = orderedUploadsFor(photosList, coverPhotoObj);
+    const uploads = orderedUploadsFor(pendingLocalPhotos(photosList, uploadedOkIds), coverPhotoObj);
     let uploadedById = {};
     if (uploads.length > 0) {
-      const failures = [];
-      for (const photo of uploads) {
-        try {
-          const saved = await uploadListingPhoto(serverId, {
-            uri: photo.url, name: photo.fileName,
-            type: photo.mimeType, size: photo.fileSize,
-            category: photo.category,
-          });
-          uploadedById[photo.id] = saved;
-        } catch (err) {
-          failures.push({ photo, message: err?.message });
-        }
-      }
+      const { failures, uploadedById: uploaded } = await uploadPickedPhotos(serverId, uploads, {
+        isRetry: Boolean(pendingListingId),
+      });
+      uploadedById = uploaded;
       const failedIds = failures.map((f) => f.photo?.id).filter(Boolean);
       const okIds = uploads.map((p) => p.id).filter((id) => !failedIds.includes(id));
       setUploadedOkIds((prev) => Array.from(new Set([...prev, ...okIds])));
-      // Swap local file URIs for server URLs so retries skip them and the
-      // order PATCH below sees the true gallery.
-      if (okIds.length > 0) {
-        setPhotosList((prev) =>
-          prev.map((p) =>
-            uploadedById[p.id]
-              ? { ...p, url: uploadedById[p.id].url, mediaId: uploadedById[p.id].id }
-              : p
-          )
+      if (pendingListingId) {
+        setFailedUploadIds((prev) =>
+          reconcileFailedIdsAfterRetry(prev, photosList, okIds, failedIds)
         );
       }
       if (failures.length > 0) {
@@ -804,11 +952,19 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         return false;
       }
       // Final order/cover reconciliation now that every photo is server-side.
-      const endState = photosList
-        .map((p) => (uploadedById[p.id] ? { ...p, url: uploadedById[p.id].url } : p))
+      const mergedList = photosList.map((p) =>
+        uploadedById[p.id] ? { ...p, url: uploadedById[p.id].url } : p
+      );
+      const endState = orderPhotosWithCoverFirst(mergedList, coverPhotoObj)
         .filter((p) => p && typeof p.url === "string" && p.url.startsWith("http"))
         .map((p) => ({ url: p.url, category: p.category || null }));
-      await updateOwnerListing(serverId, { photos: endState });
+      await updateOwnerListing(serverId, { photos: endState, photos_expected: endState.length || undefined });
+    }
+    // The PATCH above declared the gallery size (photos_expected): confirm
+    // it now so the listing is not left waiting on photos.
+    if (payload.photos_expected) {
+      const confirmed = await confirmPhotosOrStay(serverId, { isRetry: Boolean(pendingListingId) });
+      if (!confirmed) return false;
     }
     // Server-confirmed: refetch for gallery/cover truth, then exit to the
     // list (which refetches on focus). No addProperty (no duplicate), no
@@ -816,6 +972,20 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     // A listing that was REJECTED is resubmitted for re-review now that the
     // owner fixed it (backend REJECTED -> PENDING); other states are untouched.
     const fresh = await fetchOwnerListing(serverId).catch(() => null);
+    if (fresh && fresh.verification_status === "REJECTED" && !locationFromListing(fresh)) {
+      // Legacy rejected listing without a pin: the backend refuses the
+      // resubmission until a location is set. Changes are saved; keep the
+      // owner in the form on the Location step and open the picker.
+      setCurrentStep(2);
+      bumpScrollReset();
+      setErrors((prev) => ({ ...prev, location: LOCATION_REQUIRED_MESSAGE }));
+      Alert.alert(
+        "Location Needed to Resubmit",
+        "Your changes were saved. Set the property's exact map location, then save again to resubmit it for review."
+      );
+      setLocationPickerOpen(true);
+      return;
+    }
     if (fresh && fresh.verification_status === "REJECTED") {
       try {
         await submitListing(serverId);
@@ -863,6 +1033,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       setDraftId(saved.id);
       setLastSavedSnapshot(JSON.stringify(snapshot));
       if (exitAfter) {
+        navigation.setParams(freshAddParams());
         navigation.navigate("OwnerNavigator", {
           screen: "Properties",
           params: { initialTab: "Draft" },
@@ -914,26 +1085,72 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       if (result.canceled || !result.assets?.length) {
         return;
       }
-      const picked = result.assets.map((asset, idx) => ({
-        id: `local-${Date.now()}-${idx}`,
-        url: asset.uri,
-        // Keep raw picker metadata (possibly missing); consistency between
-        // filename and MIME is derived at upload time, never assumed here.
-        fileName: asset.fileName || null,
-        mimeType: asset.mimeType || null,
-        fileSize: typeof asset.fileSize === "number" ? asset.fileSize : null,
-        category: cat,
-        isCover: false,
-      }));
-      const base = photosList.length === 0;
-      setPhotosList((prev) => {
-        const merged = [...prev, ...picked];
-        if (base && merged.length > 0 && !merged.some((p) => p.isCover)) {
-          merged[0] = { ...merged[0], isCover: true };
+      const remainingSlots = Math.max(0, 20 - photosList.length);
+      if (remainingSlots === 0) {
+        Alert.alert("Photo Limit Reached", "You can upload up to 20 photos per property.");
+        return;
+      }
+      const accepted = [];
+      const rejectedReasons = [];
+      for (let idx = 0; idx < result.assets.length; idx += 1) {
+        if (accepted.length >= remainingSlots) {
+          rejectedReasons.push("Maximum 20 photos per listing reached.");
+          break;
         }
-        return merged;
-      });
-      setShowPhotoAddModal(false);
+        const asset = result.assets[idx];
+        const rawUri = asset.uri || "";
+        const uriName = rawUri.split(/[?#]/)[0].split("/").pop() || "";
+        const fallbackExt =
+          asset.mimeType === "image/png" ? ".png" : asset.mimeType === "image/webp" ? ".webp" : ".jpg";
+        const derivedName = asset.fileName || (/\.(jpe?g|png|webp)$/i.test(uriName) ? uriName : (uriName.includes(".") ? uriName : `photo-${Date.now()}-${idx}${fallbackExt}`));
+        const sizeVal = typeof asset.fileSize === "number" ? asset.fileSize : null;
+        try {
+          normalizeUploadFile({
+            uri: rawUri,
+            name: derivedName,
+            type: asset.mimeType || null,
+            size: sizeVal,
+          });
+        } catch (err) {
+          rejectedReasons.push(err?.message || `${derivedName} could not be added.`);
+          continue;
+        }
+        const photoId = `local-${Date.now()}-${++photoSeqRef.current}`;
+        const nativeFs = getNativePhotoFs();
+        const persisted = await persistPickedPhotoUri(
+          {
+            uri: rawUri,
+            fileName: derivedName,
+            photoId,
+            mimeType: asset.mimeType || null,
+            fileSize: sizeVal,
+          },
+          { fs: nativeFs, os: Platform.OS }
+        );
+        accepted.push({
+          id: photoId,
+          url: persisted.uri || rawUri,
+          fileName: derivedName,
+          mimeType: asset.mimeType || null,
+          fileSize: persisted.fileSize ?? sizeVal,
+          category: cat,
+          isCover: false,
+        });
+      }
+      if (accepted.length > 0) {
+        const base = photosList.length === 0;
+        setPhotosList((prev) => {
+          const merged = [...prev, ...accepted].slice(0, 20);
+          if (base && merged.length > 0 && !merged.some((p) => p.isCover)) {
+            merged[0] = { ...merged[0], isCover: true };
+          }
+          return merged;
+        });
+        setShowPhotoAddModal(false);
+      }
+      if (rejectedReasons.length > 0) {
+        Alert.alert("Some Photos Were Not Added", rejectedReasons[0]);
+      }
     } catch (e) {
       Alert.alert(
         "Could Not Pick Photos",
@@ -943,6 +1160,10 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   };
 
   const handleRemovePhoto = (id) => {
+    const removed = photosList.find((p) => p.id === id);
+    if (removed && removed.url) {
+      cleanupManagedPhotoUri(removed.url, { fs: getNativePhotoFs() });
+    }
     const remaining = photosList.filter((p) => p.id !== id);
     if (remaining.length > 0 && !remaining.some((p) => p.isCover)) {
       remaining[0].isCover = true;
@@ -958,15 +1179,20 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     }
     setUploadedOkIds(syncIdSetWithPhotos(uploadedOkIds, remaining));
     setPhotosList(remaining);
+    setActivePreviewIndex((prev) =>
+      remaining.length === 0 ? 0 : Math.min(prev, remaining.length - 1)
+    );
   };
 
   const handleSetCoverPhoto = (id) => {
-    setPhotosList(
-      photosList.map((p) => ({
+    setPhotosList((prev) => {
+      const updated = prev.map((p) => ({
         ...p,
         isCover: p.id === id,
-      }))
-    );
+      }));
+      return orderPhotosWithCoverFirst(updated);
+    });
+    setActivePreviewIndex(0);
   };
 
   const handleMovePhoto = (index, direction) => {
@@ -984,8 +1210,8 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     const newErrors = {};
 
     if (step === 1) {
-      if (!phoneNumber || phoneNumber.trim().length < 8) {
-        newErrors.phoneNumber = "Please enter a valid phone number (at least 8 digits)";
+      if (!isValidOwnerPhone(phoneNumber)) {
+        newErrors.phoneNumber = "Please enter a valid 10-digit Indian mobile number (or +country code)";
       }
       // Email is optional: blank/whitespace-only is valid (maps to null and
       // never blocks Next/Draft/Publish). A present address must be
@@ -1002,47 +1228,95 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     }
 
     if (step === 2) {
-      if (!city || !city.trim()) newErrors.city = "City is required";
+      if (!stateName || !stateName.trim()) newErrors.state = "State is required";
+      else if (indianStates.length > 0 && !matchState(indianStates, stateName)) {
+        newErrors.state = "Select a state or union territory from the list";
+      }
       if (!district || !district.trim()) newErrors.district = "District is required";
       if (!locality || !locality.trim()) newErrors.locality = "Locality is required";
       const pin = (pincode || "").trim();
       if (!pin) {
         newErrors.pincode = "Pincode is required";
-      } else if (!isValidChennaiPincode(pin)) {
-        newErrors.pincode = CHENNAI_PINCODE_ERROR;
+      } else if (!isValidIndianPincode(pin)) {
+        newErrors.pincode = INDIAN_PINCODE_ERROR;
+      }
+      // New listings need the exact map pin before they can be submitted.
+      // Editing a legacy listing without a pin stays allowed (unrelated
+      // edits keep working); drafts never run this validation.
+      if (!isEditing && !isCompleteLocation(propertyLocation)) {
+        newErrors.location = LOCATION_REQUIRED_MESSAGE;
       }
     }
 
     if (step === 3) {
-      if (!carpetArea || isNaN(Number(carpetArea)) || Number(carpetArea) <= 0) {
+      const reraMsg = reraError(hasRera, reraNumber);
+      if (reraMsg) newErrors.reraNumber = reraMsg;
+      const carpetNum = parseOwnerNumeric(carpetArea);
+      if (carpetNum === null || isNaN(carpetNum) || carpetNum < 1 || carpetNum > MAX_AREA_SQFT) {
         newErrors.carpetArea = "Enter a valid carpet area in sq.ft";
       }
-      if (!totalFloors || isNaN(Number(totalFloors))) {
-        newErrors.totalFloors = "Total floors in building is required";
+      if (String(builtUpArea ?? "").trim()) {
+        const builtNum = parseOwnerNumeric(builtUpArea);
+        if (builtNum === null || isNaN(builtNum) || builtNum < 1 || builtNum > MAX_AREA_SQFT) {
+          newErrors.builtUpArea = "Enter a valid built-up area in sq.ft";
+        }
       }
-      if (!floorOn) {
-        newErrors.floorOn = "Property on floor is required";
+      if (String(superBuiltUpArea ?? "").trim()) {
+        const superNum = parseOwnerNumeric(superBuiltUpArea);
+        if (superNum === null || isNaN(superNum) || superNum < 1 || superNum > MAX_AREA_SQFT) {
+          newErrors.superBuiltUpArea = "Enter a valid super built-up area in sq.ft";
+        }
+      }
+      if (!isLandType(propertyType)) {
+        const tfNum = parseOwnerNumeric(totalFloors);
+        if (tfNum === null || isNaN(tfNum) || tfNum < 1 || tfNum > MAX_TOTAL_FLOORS) {
+          newErrors.totalFloors = "Enter valid total floors (1 or more)";
+        }
+        const trimmedFloor = String(floorOn ?? "").trim();
+        if (!trimmedFloor) {
+          newErrors.floorOn = "Property on floor is required";
+        } else {
+          const flNum = parseOwnerNumeric(trimmedFloor);
+          if (flNum !== null && !isNaN(flNum)) {
+            if (flNum < 0) {
+              newErrors.floorOn = "Enter a valid floor number";
+            } else if (tfNum !== null && !isNaN(tfNum) && flNum > Math.round(tfNum)) {
+              newErrors.floorOn = "Property floor cannot exceed total floors";
+            }
+          }
+        }
       }
     }
 
     if (step === 4) {
-      if (!monthlyRent || isNaN(Number(monthlyRent)) || Number(monthlyRent) <= 0) {
+      const priceNum = parseOwnerNumeric(monthlyRent);
+      if (priceNum === null || isNaN(priceNum) || priceNum < 1 || priceNum > MAX_PRICE_RUPEES) {
         newErrors.monthlyRent =
           lookingTo === "Resale"
-            ? "Enter a valid resale price"
+            ? "Enter a valid resale price (₹1 or more)"
             : lookingTo === "New"
-            ? "Enter a valid expected price"
-            : "Enter a valid monthly rent amount";
+            ? "Enter a valid expected price (₹1 or more)"
+            : "Enter a valid monthly rent amount (₹1 or more)";
       }
-      if (
-        lookingTo !== "Resale" &&
-        lookingTo !== "New" &&
-        (!securityDeposit || isNaN(Number(securityDeposit)) || Number(securityDeposit) <= 0)
-      ) {
-        newErrors.securityDeposit = "Security deposit amount is required";
+      if (lookingTo !== "Resale" && lookingTo !== "New") {
+        const depNum = parseOwnerNumeric(securityDeposit);
+        if (depNum === null || isNaN(depNum) || depNum < 1 || depNum > MAX_PRICE_RUPEES) {
+          newErrors.securityDeposit = "Security deposit amount is required";
+        }
+        if (!availableFrom) {
+          newErrors.availableFrom = "Available from date is required";
+        }
+      } else if (String(securityDeposit ?? "").trim()) {
+        const tokenNum = parseOwnerNumeric(securityDeposit);
+        if (tokenNum === null || isNaN(tokenNum) || tokenNum < 0 || tokenNum > MAX_PRICE_RUPEES) {
+          newErrors.securityDeposit = "Enter a valid booking / token amount";
+        }
       }
-      if (!availableFrom) {
-        newErrors.availableFrom = "Available from date is required";
+      if (String(maintenanceCharges ?? "").trim()) {
+        const maintNum = parseOwnerNumeric(maintenanceCharges);
+        if (maintNum === null || isNaN(maintNum) || maintNum < 0 || maintNum > MAX_PRICE_RUPEES) {
+          newErrors.maintenanceCharges = "Enter valid maintenance charges";
+        }
       }
     }
 
@@ -1062,8 +1336,9 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   const handleNext = () => {
     if (validateStep(currentStep)) {
       setErrors({});
-      setCurrentStep(currentStep + 1);
+      setCurrentStep((prev) => Math.min(7, prev + 1));
     } else {
+      bumpScrollReset();
       Alert.alert(
         "Please Complete Required Fields",
         "Fill in all highlighted required fields before proceeding."
@@ -1093,24 +1368,106 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   // so it lands on order_index 0). If any upload fails we stay on Review
   // with the real listing_id retained for retry — never a duplicate listing,
   // never fake success.
-  const uploadPickedPhotos = async (listingId, photos) => {
+  const uploadPickedPhotos = async (listingId, photos, { isRetry = false } = {}) => {
     const failures = [];
+    const uploadedById = {};
+    const recoveredUriById = {};
+    const nativeFs = getNativePhotoFs();
     for (const photo of photos) {
+      let uploadUri = photo.url;
+      let uploadSize = photo.fileSize;
       try {
-        // Local validation errors (unsupported format, oversize) surface
-        // here with readable messages and count as upload failures.
-        await uploadListingPhoto(listingId, {
-          uri: photo.url,
+        if (isRetry) {
+          retryLog("Failed photo metadata", {
+            id: photo.id,
+            fileName: photo.fileName || null,
+            mimeType: photo.mimeType || null,
+            fileSize: photo.fileSize ?? null,
+            category: photo.category || null,
+            isCover: Boolean(photo.isCover),
+            clientUploadId: photo.id,
+          });
+          retryLog("Original image URI", {
+            id: photo.id,
+            uri: describePhotoUri(photo.url),
+          });
+        }
+        const checked = await verifyOrRecoverUploadUri(
+          {
+            uri: photo.url,
+            fileName: photo.fileName,
+            photoId: photo.id,
+            mimeType: photo.mimeType,
+            fileSize: photo.fileSize,
+          },
+          { fs: nativeFs, os: Platform.OS }
+        );
+        uploadUri = checked.uri;
+        uploadSize = checked.size;
+        if (checked.recovered && uploadUri !== photo.url) {
+          recoveredUriById[photo.id] = { url: uploadUri, fileSize: uploadSize };
+        }
+        if (isRetry) {
+          retryLog("URI accessibility check", {
+            id: photo.id,
+            accessible: Boolean(checked.accessible),
+            recovered: Boolean(checked.recovered),
+            size: uploadSize ?? null,
+            uri: describePhotoUri(uploadUri),
+          });
+        }
+        // Local validation errors (unsupported format, oversize, missing file)
+        // surface here with readable messages and count as upload failures.
+        const saved = await uploadListingPhoto(listingId, {
+          uri: uploadUri,
           name: photo.fileName,
           type: photo.mimeType,
-          size: photo.fileSize,
+          size: uploadSize,
           category: photo.category,
+          // Same key on every retry: a retry after a lost response returns
+          // the stored photo instead of saving a duplicate.
+          clientUploadId: photo.id,
+          retryDiagnostics: isRetry,
         });
+        if (saved && saved.url) {
+          uploadedById[photo.id] = saved;
+          cleanupManagedPhotoUri(uploadUri, { fs: nativeFs });
+        } else {
+          failures.push({
+            photo,
+            message: "Server did not return a valid photo URL.",
+            kind: "retry",
+          });
+        }
       } catch (e) {
-        failures.push({ photo, message: e?.message || "Upload failed" });
+        if (e?.kind === "local_uri" || isRetry) {
+          retryLocalError("uploadPickedPhotos", e, {
+            listingId,
+            photoId: photo.id,
+            fileName: photo.fileName || null,
+          });
+        }
+        failures.push({
+          photo,
+          message: e?.message || "Upload failed",
+          kind: e?.kind || "retry",
+        });
       }
     }
-    return failures;
+    if (Object.keys(uploadedById).length > 0 || Object.keys(recoveredUriById).length > 0) {
+      setPhotosList((prev) =>
+        prev.map((p) => {
+          if (uploadedById[p.id]) {
+            return { ...p, url: uploadedById[p.id].url, mediaId: uploadedById[p.id].id ?? p.mediaId };
+          }
+          if (recoveredUriById[p.id]) {
+            return { ...p, ...recoveredUriById[p.id] };
+          }
+          return p;
+        })
+      );
+    }
+    return { failures, uploadedById };
   };
 
   const orderedUploadsFor = (list, cover) => {
@@ -1173,6 +1530,30 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     });
   };
 
+  // After the last upload: ask the server to confirm every photo is stored.
+  // Until it does, the listing stays pending and can never be verified (the
+  // 2-minute auto-verification wait starts at this confirmation). On failure
+  // we stay on Review with the real listing_id — Publish again retries;
+  // never a duplicate listing, never fake success.
+  const confirmPhotosOrStay = async (listingId, { isRetry = Boolean(pendingListingId) } = {}) => {
+    try {
+      await completeListingPhotos(listingId, { retryDiagnostics: isRetry });
+      return true;
+    } catch (e) {
+      setPendingListingId(listingId);
+      const d = e?.data || {};
+      const message = isPhotosIncompleteError(e)
+        ? `Listing #${listingId} is saved, but the server has not received every photo yet ` +
+          `(${d.stored ?? 0} of ${d.expected ?? "?"} stored). Tap Retry Upload to retry the photos. ` +
+          `No duplicate listing will be created.`
+        : `Listing #${listingId} is saved and its photos were sent, but we could not confirm them with ` +
+          `the server. Tap Retry Upload to retry. No duplicate listing will be created.`;
+      setUploadError(message);
+      Alert.alert("Photos Not Confirmed Yet", message);
+      return false;
+    }
+  };
+
   // Record an upload failure WITHOUT navigating: stays on Review, keeps the
   // real listing_id, stores only failed photo ids (never photo objects, never
   // counts). The pending set is always re-derived from current photosList,
@@ -1185,69 +1566,128 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     setFailedUploadIds((prev) =>
       syncIdSetWithPhotos(Array.from(new Set([...prev, ...failedIds])), photosList)
     );
+    const localUriFailure = failures.find((f) => f.kind === "local_uri");
     const names = failures
       .map((f) => f.photo?.fileName || f.photo?.category || "photo")
       .join(", ");
-    const message =
-      `Listing #${serverId} was created, but ${failures.length} photo(s) failed to upload ` +
-      `(${names}). Your details are saved — press Publish again to retry only the failed photos. ` +
-      `No duplicate listing will be created.`;
+    const message = localUriFailure
+      ? `Listing #${serverId} was saved, but ${localUriFailure.message} No duplicate listing will be created.`
+      : `Listing #${serverId} was created, but ${failures.length} photo(s) failed to upload ` +
+        `(${names}). Your details are saved — tap Retry Upload to retry only the failed photos. ` +
+        `No duplicate listing will be created.`;
     setUploadError(message);
     Alert.alert("Some Photos Failed to Upload", message);
   };
 
   const handlePublishProperty = async () => {
-    if (isSubmitting) return;
+    const isRetryAttempt = Boolean(pendingListingId);
+    if (isRetryAttempt) {
+      retryLog("Button pressed", {
+        pendingListingId,
+        currentStep,
+        isEditing,
+        isSubmitting,
+      });
+      retryLog("Listing ID", pendingListingId);
+      retryLog("Failed photo count", {
+        pendingLocalCount: pendingLocalPhotos(photosList, uploadedOkIds).length,
+        failedTrackedCount: syncIdSetWithPhotos(failedUploadIds, photosList).length,
+      });
+    }
+    if (isRetryAttempt && (isSubmitting || submittingRef.current)) {
+      retryLocalError("handlePublishProperty", "Blocked by in-flight submission lock", {
+        isSubmitting,
+        submittingRef: submittingRef.current,
+      });
+    }
+    if (isSubmitting || submittingRef.current) return;
     setSubmitError(null);
 
-    // Pincode is required (Chennai 600001–600118) before submit. Validate
+    // Pincode is required (Pan-India 6-digit PIN) before submit. Validate
     // first and remain on Review (no step jump, no POST) so the user can
     // fix it inline.
     const pin = (pincode || "").trim();
     if (!pin) {
+      if (isRetryAttempt) retryLocalError("pincodeValidation", "Missing pincode");
       setErrors((prev) => ({ ...prev, pincode: "Pincode is required" }));
       Alert.alert(
         "Pincode Required",
-        "Please enter the Chennai pincode for this property before publishing."
+        "Please enter a valid 6-digit Indian pincode for this property before publishing."
       );
       return;
     }
-    if (!isValidChennaiPincode(pin)) {
-      setErrors((prev) => ({ ...prev, pincode: CHENNAI_PINCODE_ERROR }));
+    if (!isValidIndianPincode(pin)) {
+      if (isRetryAttempt) retryLocalError("pincodeValidation", INDIAN_PINCODE_ERROR);
+      setErrors((prev) => ({ ...prev, pincode: INDIAN_PINCODE_ERROR }));
       Alert.alert(
         "Invalid Pincode",
-        CHENNAI_PINCODE_ERROR
+        INDIAN_PINCODE_ERROR
       );
       return;
     }
 
-    // Validate all key steps
-    for (let s = 1; s <= 5; s++) {
-      if (!validateStep(s)) {
-        setCurrentStep(s);
-        Alert.alert(
-          "Incomplete Details",
-          `Please check step ${s} to complete missing required fields.`
-        );
-        return;
+    // Validate all key steps (skip jumping off Review when retrying pending photos on an already-saved listing).
+    if (!isRetryAttempt || isEditing) {
+      for (let s = 1; s <= 5; s++) {
+        if (!validateStep(s)) {
+          setCurrentStep(s);
+          bumpScrollReset();
+          if (isRetryAttempt) retryLocalError("validateStep", `Step ${s} validation failed during edit retry`, { step: s });
+          Alert.alert(
+            "Incomplete Details",
+            `Please check step ${s} to complete missing required fields.`
+          );
+          return;
+        }
       }
+    } else if (photosList.length === 0) {
+      retryLocalError("validateStep", "No photos remain to retry");
+      setErrors((prev) => ({ ...prev, photos: "Please add at least one property photo" }));
+      Alert.alert("Photos Required", "Please add at least one property photo before completing your listing.");
+      return;
     }
 
-    // Check subscription active (Add mode only: edits consume no new quota).
+    // Check subscription active (Add mode only: edits and pending photo retries consume no new quota).
     const isSubActive =
       subscription?.active &&
       (subscription?.usedListings || 0) < (subscription?.listingLimit || 5);
 
-    if (!isSubActive && !(isEditing && editingListingId)) {
+    if (!isSubActive && !shouldBypassSubscriptionGate({ isEditing, editingListingId, pendingListingId })) {
+      if (isRetryAttempt) retryLocalError("subscriptionGate", "Subscription gate triggered unexpectedly");
       setShowRenewModal(true);
       return;
     }
 
     const calculatedTitle = buildDraftTitle();
 
-    const coverPhotoObj = photosList.find((p) => p.isCover) || photosList[0];
-    const rentAmount = parseInt(monthlyRent) || 25000;
-    const depositAmount = parseInt(securityDeposit) || 100000;
+    const orderedPhotos = orderPhotosWithCoverFirst(photosList);
+    const coverPhotoObj = orderedPhotos.find((p) => p.isCover) || orderedPhotos[0];
+
+    // Pre-validate un-uploaded local photos BEFORE creating the listing so invalid
+    // formats/sizes never leave an orphaned 0-photo listing consuming quota.
+    const precheckList = pendingListingId
+      ? orderedUploadsFor(pendingLocalPhotos(orderedPhotos, uploadedOkIds), coverPhotoObj)
+      : orderedUploadsFor(orderedPhotos, coverPhotoObj);
+    for (const p of precheckList) {
+      try {
+        normalizeUploadFile({ uri: p.url, name: p.fileName, type: p.mimeType, size: p.fileSize });
+      } catch (photoErr) {
+        const msg = photoErr?.message || "Please choose valid JPG, PNG, or WebP photos under 10 MB.";
+        if (isRetryAttempt) retryLocalError("normalizeUploadFile", msg, { photoId: p.id });
+        setErrors((prev) => ({ ...prev, photos: msg }));
+        setSubmitError(msg);
+        Alert.alert("Invalid Photo", msg);
+        return;
+      }
+    }
+
+    const parsedRentNum = parseOwnerNumeric(monthlyRent);
+    const rentAmount = parsedRentNum !== null && !isNaN(parsedRentNum) ? Math.round(parsedRentNum) : 0;
+    const parsedDepositNum = parseOwnerNumeric(securityDeposit);
+    const depositAmount = parsedDepositNum !== null && !isNaN(parsedDepositNum) ? Math.round(parsedDepositNum) : 0;
+    const parsedMaintNum = parseOwnerNumeric(maintenanceCharges);
+    const maintAmount = parsedMaintNum !== null && !isNaN(parsedMaintNum) ? Math.round(parsedMaintNum) : null;
+    const isLand = isLandType(propertyType);
 
     const isSaleType = lookingTo === "Resale" || lookingTo === "New";
     const newProperty = {
@@ -1259,16 +1699,26 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       isNew: lookingTo === "New",
       category,
       propertyType,
-      bhk: category === "Residential" ? bhk : "N/A",
-      city,
+      bhk: category === "Residential" && !isLand ? bhk : "N/A",
+      state: stateName,
+      stateCode: stateCode || matchState(indianStates, stateName)?.code || "",
+      // City is derived (picked district's stored city, else the district).
+      city: (city || "").trim() || (district || "").trim(),
       district,
       locality,
       pincode: pin,
+      hasRera,
+      reraNumber: hasRera === "Yes" ? reraNumber : "",
+      // Photo readiness: total photos after every picked file is uploaded.
+      photosExpected: photosExpectedFor(orderedPhotos),
       subLocality,
       address: `${houseNo ? houseNo + ", " : ""}${apartmentSociety ? apartmentSociety + ", " : ""}${subLocality ? subLocality + ", " : ""}${locality}`,
       apartmentSociety,
       houseNo,
       landmark,
+      // Exact pin -> latitude/longitude/google_place_id/formatted_address
+      // (buildPayload sends them only when complete; never null on PATCH).
+      propertyLocation,
       price: rentAmount,
       priceFormatted:
         isSaleType
@@ -1279,8 +1729,8 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             : `₹${rentAmount.toLocaleString("en-IN")}`
           : `₹${rentAmount.toLocaleString("en-IN")} / month`,
       priceUnit: isSaleType ? "" : "/ month",
-      deposit: isSaleType ? (securityDeposit ? parseInt(securityDeposit) : 0) : depositAmount,
-      maintenance: parseInt(maintenanceCharges) || 3000,
+      deposit: isSaleType ? depositAmount : depositAmount,
+      maintenance: maintAmount,
       maintenanceFrequency,
       rentNegotiable,
       negotiable: rentNegotiable,
@@ -1288,19 +1738,19 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       tenantPreference: isSaleType ? null : tenantPreference,
       lockInPeriod: isSaleType ? null : lockInPeriod,
       preferredAgreementDuration: isSaleType ? null : preferredAgreementDuration,
-      bedrooms,
-      bathrooms,
-      balconies,
+      bedrooms: isLand ? "" : bedrooms,
+      bathrooms: isLand ? "" : bathrooms,
+      balconies: isLand ? "" : balconies,
       carpetArea: `${carpetArea} sq.ft`,
-      builtUpArea: builtUpArea ? `${builtUpArea} sq.ft` : `${carpetArea} sq.ft`,
+      builtUpArea: builtUpArea ? `${builtUpArea} sq.ft` : null,
       superBuiltUpArea: superBuiltUpArea ? `${superBuiltUpArea} sq.ft` : null,
-      floor: floorOn,
-      totalFloors,
-      duplex,
+      floor: isLand ? "" : floorOn,
+      totalFloors: isLand ? "" : totalFloors,
+      duplex: isLand ? "" : duplex,
       availabilityStatus,
       propertyAge,
-      furnishing,
-      otherRooms,
+      furnishing: isLand ? "" : furnishing,
+      otherRooms: isLand ? [] : otherRooms,
       coveredParking,
       openParking,
       parking: coveredParking > 0 || openParking > 0 ? "Yes" : "No",
@@ -1312,10 +1762,10 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       overlooking,
       powerBackup,
       facing: propertyFacing,
-      images: photosList.map((p) => p.url),
-      coverPhoto: coverPhotoObj?.url || photosList[0]?.url,
+      images: orderedPhotos.map((p) => p.url),
+      coverPhoto: coverPhotoObj?.url || orderedPhotos[0]?.url,
       // Categorized photos for the backend (order = display order, index 0 = cover).
-      photos: photosList.map((p) => ({ url: p.url, category: p.category || null })),
+      photos: orderedPhotos.map((p) => ({ url: p.url, category: p.category || null })),
       // Raw input strings so buildPayload can distinguish "" (omit) from "0" (zero).
       securityDeposit,
       maintenanceCharges,
@@ -1328,6 +1778,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       status: "pending",
     };
 
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       // Edit mode: PATCH the existing listing in place. The shared pincode
@@ -1341,12 +1792,22 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         } catch (err) {
           console.warn("[OwnerAddProperty] Backend update failed:", err?.message);
           let message = "Could not save your changes. Please check your connection and try again.";
-          if (err?.kind === "login" || err?.status === 401) {
+          const locationMessage = locationErrorMessage(err);
+          const rawDetail = typeof err?.detail === "string" ? err.detail : "";
+          if (locationMessage) {
+            message = locationMessage;
+            setErrors((prev) => ({ ...prev, location: locationMessage }));
+          } else if (err?.kind === "login" || err?.status === 401) {
             message = "Your session has expired. Please log in again, then try saving.";
           } else if (err?.kind === "denied" || err?.status === 403) {
             message = "Your account does not have Owner access yet. Please re-enter Owner mode and try again.";
           } else if (err?.kind === "validation" || err?.status === 400 || err?.status === 422) {
-            message = "Some details were rejected by the server. Please review the highlighted fields and try again.";
+            if (/state/i.test(rawDetail)) setErrors((prev) => ({ ...prev, state: rawDetail }));
+            if (/floor/i.test(rawDetail)) setErrors((prev) => ({ ...prev, floorOn: rawDetail }));
+            if (/pincode/i.test(rawDetail)) setErrors((prev) => ({ ...prev, pincode: rawDetail }));
+            message = rawDetail && rawDetail !== "Invalid request"
+              ? rawDetail
+              : "Some details were rejected by the server. Please review the highlighted fields and try again.";
           } else if (err?.kind === "offline") {
             message = "No connection. Make sure the backend is running and reachable, then try again.";
           } else if (err?.status === 404 || err?.kind === "missing") {
@@ -1366,26 +1827,59 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         const pending = pendingLocalPhotos(photosList, uploadedOkIds);
         const ordered = orderedUploadsFor(pending, coverPhotoObj);
         if (ordered.length === 0) {
-          // Nothing left to upload (e.g. all failed photos deleted):
+          // Nothing left to upload (e.g. all failed photos deleted): declare
+          // the photos the listing now really has, confirm them, then
           // complete the publish with the existing listing.
+          const remaining = photosExpectedFor(orderedPhotos);
+          if (remaining) {
+            await updateOwnerListing(pendingListingId, { photos_expected: remaining }).catch(() => {});
+          }
+          if (!(await confirmPhotosOrStay(pendingListingId))) return;
+          retryLog("Final result", { listingId: pendingListingId, outcome: "completed_after_cleanup", remainingFailedCount: 0 });
           await finishPublishSuccess(
             pendingListingId, { listing_id: pendingListingId }, newProperty, pin
           );
           return;
         }
-        const retryFailures = await uploadPickedPhotos(pendingListingId, ordered);
+        const { failures: retryFailures, uploadedById: retryUploaded } = await uploadPickedPhotos(pendingListingId, ordered, { isRetry: true });
         const retryFailedIds = retryFailures.map((f) => f.photo?.id).filter(Boolean);
         const succeededIds = ordered
           .map((p) => p.id)
           .filter((id) => !retryFailedIds.includes(id));
         setUploadedOkIds((prev) => Array.from(new Set([...prev, ...succeededIds])));
         setFailedUploadIds((prev) =>
-          Array.from(new Set([...syncIdSetWithPhotos(prev, photosList), ...retryFailedIds]))
+          reconcileFailedIdsAfterRetry(prev, orderedPhotos, succeededIds, retryFailedIds)
         );
         if (retryFailures.length > 0) {
+          retryLog("Final result", {
+            listingId: pendingListingId,
+            outcome: "partial_or_failed_retry",
+            succeededCount: succeededIds.length,
+            remainingFailedCount: retryFailures.length,
+          });
           failUploadsStayOnReview(pendingListingId, retryFailures);
           return;
         }
+        const finalMerged = orderedPhotos.map((p) =>
+          retryUploaded[p.id] ? { ...p, url: retryUploaded[p.id].url } : p
+        );
+        const finalEndState = orderPhotosWithCoverFirst(finalMerged, coverPhotoObj)
+          .filter((p) => p && typeof p.url === "string" && p.url.startsWith("http"))
+          .map((p) => ({ url: p.url, category: p.category || null }));
+        if (finalEndState.length > 0) {
+          // Restore cover/order and declare the final photo count (a photo
+          // the owner deleted after a failure is no longer expected).
+          await updateOwnerListing(pendingListingId, {
+            photos: finalEndState,
+            photos_expected: finalEndState.length,
+          }).catch(() => {});
+        }
+        if (!(await confirmPhotosOrStay(pendingListingId))) return;
+        retryLog("Final result", {
+          listingId: pendingListingId,
+          outcome: "success",
+          remainingFailedCount: 0,
+        });
         await finishPublishSuccess(
           pendingListingId, { listing_id: pendingListingId }, newProperty, pin
         );
@@ -1399,9 +1893,9 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       // Upload user-picked device files now that the real listing exists
       // (cover first so it lands on order_index 0). Remote URLs already rode
       // along in the create payload.
-      const uploads = orderedUploadsFor(photosList, coverPhotoObj);
+      const uploads = orderedUploadsFor(orderedPhotos, coverPhotoObj);
       if (uploads.length > 0) {
-        const failures = await uploadPickedPhotos(serverId, uploads);
+        const { failures } = await uploadPickedPhotos(serverId, uploads);
         const failedIds = failures.map((f) => f.photo?.id).filter(Boolean);
         const okIds = uploads
           .map((p) => p.id)
@@ -1412,6 +1906,11 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
           return;
         }
       }
+      // Every photo uploaded: the server re-counts and checks them before the
+      // listing can enter verification.
+      if (newProperty.photosExpected && !(await confirmPhotosOrStay(serverId))) {
+        return;
+      }
       // Server-confirmed listing: use the real listing_id and the server's
       // verification/listing status. New listings start PENDING/AVAILABLE.
       await finishPublishSuccess(serverId, created, newProperty, pin);
@@ -1420,23 +1919,58 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       // fake local published state.
       console.warn("[OwnerAddProperty] Backend submit failed:", err?.message);
       let message = "Could not publish your property. Please check your connection and try again.";
-      if (err?.message === CHENNAI_PINCODE_ERROR) {
-        message = CHENNAI_PINCODE_ERROR;
-        setErrors((prev) => ({ ...prev, pincode: CHENNAI_PINCODE_ERROR }));
+      const locationMessage = locationErrorMessage(err);
+      const rawDetail = typeof err?.detail === "string" ? err.detail : "";
+      if (err?.message === INDIAN_PINCODE_ERROR) {
+        message = INDIAN_PINCODE_ERROR;
+        setErrors((prev) => ({ ...prev, pincode: INDIAN_PINCODE_ERROR }));
+      } else if (locationMessage) {
+        message = locationMessage;
+        setErrors((prev) => ({ ...prev, location: locationMessage }));
       } else if (err?.kind === "login" || err?.status === 401) {
         message = "Your session has expired. Please log in again, then try publishing.";
       } else if (err?.kind === "denied" || err?.status === 403) {
         message = "Your account does not have Owner access yet. Please re-enter Owner mode and try again.";
       } else if (err?.kind === "validation" || err?.status === 400 || err?.status === 422) {
-        message = "Some details were rejected by the server. Please review the highlighted fields and try again.";
+        if (/state/i.test(rawDetail)) setErrors((prev) => ({ ...prev, state: rawDetail }));
+        if (/floor/i.test(rawDetail)) setErrors((prev) => ({ ...prev, floorOn: rawDetail }));
+        if (/pincode/i.test(rawDetail)) setErrors((prev) => ({ ...prev, pincode: rawDetail }));
+        message = rawDetail && rawDetail !== "Invalid request"
+          ? rawDetail
+          : "Some details were rejected by the server. Please review the highlighted fields and try again.";
       } else if (err?.kind === "offline") {
         message = "No connection. Make sure the backend is running and reachable, then try again.";
       }
       setSubmitError(message);
       Alert.alert("Could Not Publish Property", message);
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
+  };
+
+  const applyPropertySelection = (nextCategory, nextType) => {
+    setCategory(nextCategory);
+    setPropertyType(nextType);
+    if (nextCategory === "Commercial") {
+      setBhk("");
+    }
+    if (isLandType(nextType)) {
+      setBhk("");
+      setBedrooms("");
+      setBathrooms("");
+      setBalconies("");
+      setOtherRooms([]);
+      setTotalFloors("");
+      setFloorOn("");
+      setDuplex("");
+      setFurnishing("");
+    }
+  };
+
+  const formatRupeesPreview = (raw) => {
+    const parsed = parseOwnerNumeric(raw);
+    return parsed !== null ? parsed.toLocaleString("en-IN") : "0";
   };
 
   const coverPhoto = photosList.find((p) => p.isCover) || photosList[0];
@@ -1459,7 +1993,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   }, [
     lastSavedSnapshot,
     lookingTo, category, propertyType, bhk, phoneNumber, email,
-    city, district, locality, pincode, subLocality, apartmentSociety,
+    stateName, stateCode, city, district, locality, pincode, subLocality, apartmentSociety,
     houseNo, landmark, bedrooms, bathrooms, balconies, carpetArea,
     builtUpArea, superBuiltUpArea, totalFloors, floorOn, duplex,
     availabilityStatus, propertyAge, monthlyRent, securityDeposit,
@@ -1467,7 +2001,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     tenantPreference, lockInPeriod, preferredAgreementDuration,
     photosList, otherRooms, furnishing, coveredParking, openParking, description,
     ownership, propertyFeatures, selectedAmenities, openSides, overlooking,
-    powerBackup, propertyFacing, propertyName, currentStep,
+    powerBackup, propertyFacing, propertyName, propertyLocation, currentStep,
   ]);
   const isDraftDirtyOrSaving = savingDraft || isDraftDirty;
 
@@ -1483,7 +2017,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     isEditing,
     editBaselineSnapshot,
     lookingTo, category, propertyType, bhk, phoneNumber, email,
-    city, district, locality, pincode, subLocality, apartmentSociety,
+    stateName, stateCode, city, district, locality, pincode, subLocality, apartmentSociety,
     houseNo, landmark, bedrooms, bathrooms, balconies, carpetArea,
     builtUpArea, superBuiltUpArea, totalFloors, floorOn, duplex,
     availabilityStatus, propertyAge, monthlyRent, securityDeposit,
@@ -1491,7 +2025,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     tenantPreference, lockInPeriod, preferredAgreementDuration,
     photosList, otherRooms, furnishing, coveredParking, openParking, description,
     ownership, propertyFeatures, selectedAmenities, openSides, overlooking,
-    powerBackup, propertyFacing, propertyName, currentStep,
+    powerBackup, propertyFacing, propertyName, propertyLocation, currentStep,
   ]);
 
   return (
@@ -1557,10 +2091,20 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
 
       {/* SCROLLABLE FORM CONTENT */}
       <ScrollView
+        ref={mainScrollRef}
         style={styles.container}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        onScrollBeginDrag={() => {
+          pendingScrollResetRef.current = false;
+        }}
+        onContentSizeChange={() => {
+          if (pendingScrollResetRef.current) {
+            pendingScrollResetRef.current = false;
+            scrollScrollViewToTop(mainScrollRef.current);
+          }
+        }}
       >
         {/* =========================================================
             STEP 1 — BASIC DETAILS
@@ -1619,10 +2163,11 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
                   label={cat}
                   selected={category === cat}
                   onPress={() => {
-                    setCategory(cat);
                     const list = cat === "Residential" ? RESIDENTIAL_TYPES : COMMERCIAL_TYPES;
-                    if (!list.includes(propertyType)) {
-                      setPropertyType(list[0]);
+                    const nextType = list.includes(propertyType) ? propertyType : "";
+                    applyPropertySelection(cat, nextType);
+                    if (errors.propertyType && nextType) {
+                      setErrors((prev) => ({ ...prev, propertyType: undefined }));
                     }
                   }}
                 />
@@ -1637,7 +2182,12 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
                   key={type}
                   label={type}
                   selected={propertyType === type}
-                  onPress={() => setPropertyType(type)}
+                  onPress={() => {
+                    applyPropertySelection(category, type);
+                    if (errors.propertyType) {
+                      setErrors((prev) => ({ ...prev, propertyType: undefined }));
+                    }
+                  }}
                 />
               ))}
             </View>
@@ -1708,41 +2258,33 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
                 : "Accurate neighborhood details ensure high-intent buyer matches in your area."}
             </Text>
 
-            <FormInput
-              label="City"
-              value={city}
-              onChangeText={setCity}
-              placeholder="e.g. Chennai"
-              error={errors.city}
-            />
-
-            <FormInput
-              label="District"
-              value={district}
-              onChangeText={setDistrict}
-              placeholder="e.g. Chennai"
-              error={errors.district}
-            />
-
-            <FormInput
-              label="Locality"
-              value={locality}
-              onChangeText={setLocality}
-              placeholder="e.g. Anna Nagar"
-              error={errors.locality}
-            />
-
-            <FormInput
-              label="Pincode"
-              value={pincode}
-              onChangeText={(text) => {
-                setPincode(text.replace(/[^0-9]/g, "").slice(0, 6));
+            <LocationAutocompleteFields
+              states={indianStates}
+              value={{
+                state: stateName, stateCode, stateId,
+                district, districtId, city,
+                locality, localityId,
+                pincode,
+              }}
+              onChange={(next) => {
+                const stateOrDistrictChanged = next.state !== stateName || next.district !== district;
+                setStateName(next.state);
+                setStateCode(next.stateCode);
+                setStateId(next.stateId);
+                setDistrict(next.district);
+                setDistrictId(next.districtId);
+                setCity(next.city);
+                setLocality(next.locality);
+                setLocalityId(next.localityId);
+                setPincode(next.pincode);
+                if (stateOrDistrictChanged) {
+                  setSubLocality("");
+                }
+              }}
+              onEdited={() => {
                 if (submitError) setSubmitError(null);
               }}
-              placeholder="e.g. 600040"
-              keyboardType="numeric"
-              error={errors.pincode}
-              helperText="Chennai pincode between 600001 and 600118. Required before publishing."
+              errors={errors}
             />
 
             <FormInput
@@ -1773,32 +2315,45 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               placeholder="e.g. Opposite Tower Park"
             />
 
-            {/* Map Location Section */}
-            <Text style={styles.fieldHeading}>Map Location</Text>
+            {/* Map Location Section — real Google Maps pin */}
+            <Text style={styles.fieldHeading}>Map Location{isEditing ? "" : " *"}</Text>
             <View style={styles.mapCard}>
-              <View style={styles.mapVisualBox}>
-                <MapPin size={34} color={COLORS.primary} />
-                <Text style={styles.mapVisualTitle}>
-                  {locality || "Anna Nagar"}, {city || "Chennai"}
-                </Text>
-                <Text style={styles.mapVisualSub}>
-                  {mapLocationSet ? "GPS Coordinates: 13.0850° N, 80.2101° E (Pinned)" : "Pin not calibrated yet"}
-                </Text>
-              </View>
+              {isCompleteLocation(propertyLocation) ? (
+                <View>
+                  <PropertyLocationMap location={propertyLocation} height={170} />
+                  <Text style={styles.mapVisualTitle} numberOfLines={2}>
+                    {propertyLocation.formattedAddress || [locality, city].filter(Boolean).join(", ") || "Pinned Location"}
+                  </Text>
+                  <Text style={styles.mapVisualSub}>
+                    Status: Confirmed · {formatCoordinates(propertyLocation)}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.mapVisualBox}>
+                  <MapPin size={34} color={COLORS.primary} />
+                  <Text style={styles.mapVisualTitle}>
+                    {isEditing ? "No map location saved yet" : "Location status: NOT SELECTED"}
+                  </Text>
+                  <Text style={styles.mapVisualSub}>
+                    Search the address or use current location to confirm the exact property pin.
+                  </Text>
+                </View>
+              )}
 
               <TouchableOpacity
                 style={styles.setMapBtn}
-                onPress={() => {
-                  setMapLocationSet(true);
-                  Alert.alert("Map Location Pin", `Coordinates pinned to ${locality}, ${city}. Tenants will see this accurate radius on search map.`);
-                }}
+                onPress={() => setLocationPickerOpen(true)}
                 activeOpacity={0.8}
+                testID="set-map-location-button"
               >
                 <MapPin size={16} color={COLORS.primary} style={{ marginRight: 6 }} />
-                <Text style={styles.setMapBtnText}>Set Map Location</Text>
-                {mapLocationSet && <Check size={16} color={COLORS.success} style={{ marginLeft: 6 }} />}
+                <Text style={styles.setMapBtnText}>
+                  {isCompleteLocation(propertyLocation) ? "Change Map Location" : "Set Map Location"}
+                </Text>
+                {isCompleteLocation(propertyLocation) && <Check size={16} color={COLORS.success} style={{ marginLeft: 6 }} />}
               </TouchableOpacity>
             </View>
+            {errors.location ? <Text style={styles.errorInlineText}>{errors.location}</Text> : null}
           </View>
         )}
 
@@ -1821,47 +2376,51 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               helperText="Shown as the title of your ad. Leave empty to use the BHK and property type."
             />
 
-            {/* Section 1: Room Details */}
-            <Text style={styles.sectionHeading}>Room Details</Text>
+            {/* Section 1: Room Details (not applicable for land / plots) */}
+            {!isLandType(propertyType) && (
+              <>
+                <Text style={styles.sectionHeading}>Room Details</Text>
 
-            <Text style={styles.fieldHeading}>Bedrooms</Text>
-            <View style={styles.chipsRow}>
-              {BEDROOMS_OPTIONS.map((num) => (
-                <SelectionChip
-                  key={num}
-                  label={num}
-                  selected={bedrooms === num}
-                  onPress={() => setBedrooms(num)}
-                />
-              ))}
-            </View>
+                <Text style={styles.fieldHeading}>Bedrooms</Text>
+                <View style={styles.chipsRow}>
+                  {BEDROOMS_OPTIONS.map((num) => (
+                    <SelectionChip
+                      key={num}
+                      label={num}
+                      selected={bedrooms === num}
+                      onPress={() => setBedrooms(num)}
+                    />
+                  ))}
+                </View>
 
-            <Text style={styles.fieldHeading}>Bathrooms</Text>
-            <View style={styles.chipsRow}>
-              {BATHROOMS_OPTIONS.map((num) => (
-                <SelectionChip
-                  key={num}
-                  label={num}
-                  selected={bathrooms === num}
-                  onPress={() => setBathrooms(num)}
-                />
-              ))}
-            </View>
+                <Text style={styles.fieldHeading}>Bathrooms</Text>
+                <View style={styles.chipsRow}>
+                  {BATHROOMS_OPTIONS.map((num) => (
+                    <SelectionChip
+                      key={num}
+                      label={num}
+                      selected={bathrooms === num}
+                      onPress={() => setBathrooms(num)}
+                    />
+                  ))}
+                </View>
 
-            <Text style={styles.fieldHeading}>Balconies</Text>
-            <View style={styles.chipsRow}>
-              {BALCONIES_OPTIONS.map((num) => (
-                <SelectionChip
-                  key={num}
-                  label={num}
-                  selected={balconies === num}
-                  onPress={() => setBalconies(num)}
-                />
-              ))}
-            </View>
+                <Text style={styles.fieldHeading}>Balconies</Text>
+                <View style={styles.chipsRow}>
+                  {BALCONIES_OPTIONS.map((num) => (
+                    <SelectionChip
+                      key={num}
+                      label={num}
+                      selected={balconies === num}
+                      onPress={() => setBalconies(num)}
+                    />
+                  ))}
+                </View>
+              </>
+            )}
 
             {/* Section 2: Area Details */}
-            <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Area Details</Text>
+            <Text style={[styles.sectionHeading, !isLandType(propertyType) && { marginTop: 16 }]}>Area Details</Text>
 
             <FormInput
               label="Carpet Area (sq.ft)"
@@ -1882,6 +2441,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
                 placeholder="e.g. 1380"
                 keyboardType="numeric"
                 suffix="sq.ft"
+                error={errors.builtUpArea}
                 style={{ flex: 1, marginRight: 8 }}
               />
               <FormInput
@@ -1891,45 +2451,50 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
                 placeholder="e.g. 1550"
                 keyboardType="numeric"
                 suffix="sq.ft"
+                error={errors.superBuiltUpArea}
                 style={{ flex: 1 }}
               />
             </View>
 
-            {/* Section 3: Floor Details */}
-            <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Floor Details</Text>
+            {/* Section 3: Floor Details (not applicable for land / plots) */}
+            {!isLandType(propertyType) && (
+              <>
+                <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Floor Details</Text>
 
-            <View style={styles.formRow}>
-              <FormInput
-                label="Total Floors in Building"
-                value={totalFloors}
-                onChangeText={setTotalFloors}
-                placeholder="e.g. 8"
-                keyboardType="numeric"
-                error={errors.totalFloors}
-                style={{ flex: 1, marginRight: 8 }}
-              />
-              <FormInput
-                label="Property on Floor"
-                value={floorOn}
-                onChangeText={setFloorOn}
-                placeholder="e.g. 3"
-                keyboardType="numeric"
-                error={errors.floorOn}
-                style={{ flex: 1 }}
-              />
-            </View>
+                <View style={styles.formRow}>
+                  <FormInput
+                    label="Total Floors in Building"
+                    value={totalFloors}
+                    onChangeText={setTotalFloors}
+                    placeholder="e.g. 8"
+                    keyboardType="numeric"
+                    error={errors.totalFloors}
+                    style={{ flex: 1, marginRight: 8 }}
+                  />
+                  <FormInput
+                    label="Property on Floor"
+                    value={floorOn}
+                    onChangeText={setFloorOn}
+                    placeholder="e.g. 3"
+                    keyboardType="numeric"
+                    error={errors.floorOn}
+                    style={{ flex: 1 }}
+                  />
+                </View>
 
-            <Text style={styles.fieldHeading}>Duplex Property?</Text>
-            <View style={styles.chipsRow}>
-              {["Yes", "No"].map((opt) => (
-                <SelectionChip
-                  key={opt}
-                  label={opt}
-                  selected={duplex === opt}
-                  onPress={() => setDuplex(opt)}
-                />
-              ))}
-            </View>
+                <Text style={styles.fieldHeading}>Duplex Property?</Text>
+                <View style={styles.chipsRow}>
+                  {["Yes", "No"].map((opt) => (
+                    <SelectionChip
+                      key={opt}
+                      label={opt}
+                      selected={duplex === opt}
+                      onPress={() => setDuplex(opt)}
+                    />
+                  ))}
+                </View>
+              </>
+            )}
 
             {/* Section 4: Availability Status */}
             <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Availability Status</Text>
@@ -1958,17 +2523,21 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             </View>
 
             {/* Section: Furnishing */}
-            <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Furnishing</Text>
-            <View style={styles.chipsRow}>
-              {FURNISHING_OPTIONS.map((opt) => (
-                <SelectionChip
-                  key={opt}
-                  label={opt}
-                  selected={furnishing === opt}
-                  onPress={() => setFurnishing(opt)}
-                />
-              ))}
-            </View>
+            {!isLandType(propertyType) && (
+              <>
+                <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Furnishing</Text>
+                <View style={styles.chipsRow}>
+                  {FURNISHING_OPTIONS.map((opt) => (
+                    <SelectionChip
+                      key={opt}
+                      label={opt}
+                      selected={furnishing === opt}
+                      onPress={() => setFurnishing(opt)}
+                    />
+                  ))}
+                </View>
+              </>
+            )}
 
             {/* Section: Property Facing */}
             <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Property Facing</Text>
@@ -1982,6 +2551,18 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
                 />
               ))}
             </View>
+
+            <Text style={[styles.sectionHeading, { marginTop: 16 }]}>RERA Registration</Text>
+            <ReraSection
+              hasRera={hasRera}
+              reraNumber={reraNumber}
+              error={errors.reraNumber}
+              onChange={({ hasRera: nextHas, reraNumber: nextNum }) => {
+                setHasRera(nextHas);
+                setReraNumber(nextNum);
+                if (errors.reraNumber) setErrors((prev) => ({ ...prev, reraNumber: undefined }));
+              }}
+            />
 
             {/* Listing Status: set by Restamp verification, shown for information only. */}
             <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Listing Status</Text>
@@ -2029,14 +2610,14 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               error={errors.monthlyRent}
               helperText={
                 lookingTo === "Resale" || lookingTo === "New"
-                  ? monthlyRent && !isNaN(Number(monthlyRent))
-                    ? Number(monthlyRent) >= 10000000
-                      ? `₹${(Number(monthlyRent) / 10000000).toFixed(2)} Cr`
-                      : Number(monthlyRent) >= 100000
-                      ? `₹${(Number(monthlyRent) / 100000).toFixed(2)} Lakhs`
-                      : `₹${Number(monthlyRent).toLocaleString("en-IN")}`
-                    : "e.g. 7500000 for 75 Lakhs"
-                  : "Market average for Anna Nagar: ₹22,000 – ₹28,000"
+                  ? (() => {
+                      const n = parseOwnerNumeric(monthlyRent);
+                      if (n === null) return "e.g. 7500000 for 75 Lakhs";
+                      if (n >= 10000000) return `₹${(n / 10000000).toFixed(2)} Cr`;
+                      if (n >= 100000) return `₹${(n / 100000).toFixed(2)} Lakhs`;
+                      return `₹${n.toLocaleString("en-IN")}`;
+                    })()
+                  : "Enter expected monthly rent in rupees"
               }
             />
 
@@ -2059,6 +2640,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
                 placeholder="e.g. 100000"
                 keyboardType="numeric"
                 prefix="₹"
+                error={errors.securityDeposit}
                 helperText="Advance booking deposit"
               />
             )}
@@ -2070,6 +2652,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               placeholder="e.g. 3000"
               keyboardType="numeric"
               prefix="₹"
+              error={errors.maintenanceCharges}
             />
 
             <Text style={styles.fieldHeading}>Maintenance Frequency</Text>
@@ -2108,7 +2691,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               activeOpacity={0.8}
             >
               <Calendar size={18} color={COLORS.primary} style={{ marginRight: 8 }} />
-              <Text style={styles.datePickerText}>{availableFrom}</Text>
+              <Text style={styles.datePickerText}>{availableFrom || "Select available from date"}</Text>
               <ChevronDown size={16} color="#64748B" style={{ marginLeft: "auto" }} />
             </TouchableOpacity>
             {errors.availableFrom && (
@@ -2117,7 +2700,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
 
             {/* Quick date chips */}
             <View style={[styles.chipsRow, { marginTop: 6 }]}>
-              {["Immediately", "15 Oct 2026", "01 Nov 2026"].map((d) => (
+              {["Immediately", "Within 15 Days", "Within 1 Month"].map((d) => (
                 <SelectionChip
                   key={d}
                   label={d}
@@ -2220,7 +2803,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             <View style={styles.photosGrid}>
               {photosList.map((photo, index) => (
                 <View key={photo.id || index} style={styles.photoItemCard}>
-                  <Image source={{ uri: photo.url }} style={styles.photoThumbnail} />
+                  <SafeImage source={{ uri: photo.url }} style={styles.photoThumbnail} resizeMode="cover" />
 
                   {photo.isCover && (
                     <View style={styles.coverPhotoPill}>
@@ -2230,7 +2813,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
                   )}
 
                   <View style={styles.photoCategoryBadge}>
-                    <Text style={styles.photoCategoryText}>{photo.category || "Living Room"}</Text>
+                    <Text style={styles.photoCategoryText}>{photo.category || "Photo"}</Text>
                   </View>
 
                   {/* Photo Actions Row: Left, Right, Set Cover, Delete */}
@@ -2271,18 +2854,22 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               ))}
             </View>
 
-            {/* Section: Other Rooms */}
-            <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Other Rooms</Text>
-            <View style={styles.chipsRow}>
-              {OTHER_ROOMS_OPTIONS.map((room) => (
-                <SelectionChip
-                  key={room}
-                  label={room}
-                  selected={otherRooms.includes(room)}
-                  onPress={() => toggleItem(otherRooms, setOtherRooms, room)}
-                />
-              ))}
-            </View>
+            {/* Section: Other Rooms (not applicable for land / plots) */}
+            {!isLandType(propertyType) && (
+              <>
+                <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Other Rooms</Text>
+                <View style={styles.chipsRow}>
+                  {OTHER_ROOMS_OPTIONS.map((room) => (
+                    <SelectionChip
+                      key={room}
+                      label={room}
+                      selected={otherRooms.includes(room)}
+                      onPress={() => toggleItem(otherRooms, setOtherRooms, room)}
+                    />
+                  ))}
+                </View>
+              </>
+            )}
 
             {/* Section: Reserved Parking */}
             <Text style={[styles.sectionHeading, { marginTop: 16 }]}>Reserved Parking</Text>
@@ -2532,62 +3119,74 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             ) : null}
 
             {/* HERO IMAGE GALLERY PREVIEW */}
-            <View style={styles.heroPreviewBox}>
-              <TouchableOpacity
-                activeOpacity={0.92}
-                onPress={() => setShowGalleryModal(true)}
-              >
-                <Image
-                  source={{ uri: photosList[activePreviewIndex]?.url || coverPhoto?.url }}
-                  style={styles.heroMainImage}
-                />
-              </TouchableOpacity>
+            {photosList.length > 0 ? (() => {
+              const safeIdx = Math.min(activePreviewIndex, photosList.length - 1);
+              const activeUri = photosList[safeIdx]?.url || coverPhoto?.url;
+              return (
+                <View style={styles.heroPreviewBox}>
+                  <TouchableOpacity
+                    activeOpacity={0.92}
+                    onPress={() => setShowGalleryModal(true)}
+                  >
+                    <SafeImage
+                      source={{ uri: activeUri }}
+                      style={styles.heroMainImage}
+                      resizeMode="cover"
+                    />
+                  </TouchableOpacity>
 
-              <View style={styles.heroOverlayPill}>
-                <Text style={styles.heroOverlayText}>
-                  FOR {lookingTo === "New" ? "NEW SALE" : lookingTo.toUpperCase()}
+                  <View style={styles.heroOverlayPill}>
+                    <Text style={styles.heroOverlayText}>
+                      FOR {lookingTo === "New" ? "NEW SALE" : lookingTo.toUpperCase()}
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.heroCounterPill}
+                    activeOpacity={0.8}
+                    onPress={() => setShowGalleryModal(true)}
+                  >
+                    <Camera size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
+                    <Text style={styles.heroCounterText}>
+                      {safeIdx + 1} of {photosList.length}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {/* Thumbnails strip */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.thumbnailStrip}
+                    contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8 }}
+                  >
+                    {photosList.map((photo, idx) => (
+                      <TouchableOpacity
+                        key={photo.id || idx}
+                        onPress={() => setActivePreviewIndex(idx)}
+                        style={[
+                          styles.stripThumbWrapper,
+                          safeIdx === idx && styles.stripThumbSelected,
+                        ]}
+                      >
+                        <SafeImage source={{ uri: photo.url }} style={styles.stripThumbImage} resizeMode="cover" />
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </View>
+              );
+            })() : (
+              <View style={[styles.heroPreviewBox, { paddingVertical: 28, alignItems: "center", justifyContent: "center" }]}>
+                <Camera size={24} color="#94A3B8" />
+                <Text style={{ marginTop: 8, fontSize: 13, color: "#64748B", fontWeight: "600" }}>
+                  No photos added yet
                 </Text>
               </View>
-
-              <TouchableOpacity
-                style={styles.heroCounterPill}
-                activeOpacity={0.8}
-                onPress={() => setShowGalleryModal(true)}
-              >
-                <Camera size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
-                <Text style={styles.heroCounterText}>
-                  {activePreviewIndex + 1} of {photosList.length}
-                </Text>
-              </TouchableOpacity>
-
-              {/* Thumbnails strip */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.thumbnailStrip}
-                contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8 }}
-              >
-                {photosList.map((photo, idx) => (
-                  <TouchableOpacity
-                    key={photo.id || idx}
-                    onPress={() => setActivePreviewIndex(idx)}
-                    style={[
-                      styles.stripThumbWrapper,
-                      activePreviewIndex === idx && styles.stripThumbSelected,
-                    ]}
-                  >
-                    <Image source={{ uri: photo.url }} style={styles.stripThumbImage} />
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
+            )}
 
             {/* CORE HEADLINE CARD */}
             <View style={styles.buyerCard}>
               <Text style={styles.buyerTitle}>
-                {category === "Residential" && !isLandType(propertyType)
-                  ? `${bhk} ${propertyType}`
-                  : `${category} ${propertyType}`}
+                {propertyTitle}
               </Text>
               <View style={styles.buyerLocRow}>
                 <MapPin size={15} color={COLORS.primary} style={{ marginRight: 4 }} />
@@ -2598,18 +3197,23 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
 
               <View style={styles.buyerPriceRow}>
                 <Text style={styles.buyerPrice}>
-                  {lookingTo === "Resale" || lookingTo === "New"
-                    ? Number(monthlyRent) >= 10000000
-                      ? `₹${(Number(monthlyRent) / 10000000).toFixed(2)} Cr`
-                      : Number(monthlyRent) >= 100000
-                      ? `₹${(Number(monthlyRent) / 100000).toFixed(2)} L`
-                      : `₹${parseInt(monthlyRent || 0).toLocaleString("en-IN")}`
-                    : `₹${parseInt(monthlyRent || 0).toLocaleString("en-IN")}`}{" "}
+                  {(() => {
+                    const priceVal = parseOwnerNumeric(monthlyRent);
+                    if (lookingTo === "Resale" || lookingTo === "New") {
+                      if (priceVal !== null && priceVal >= 10000000) {
+                        return `₹${(priceVal / 10000000).toFixed(2)} Cr`;
+                      }
+                      if (priceVal !== null && priceVal >= 100000) {
+                        return `₹${(priceVal / 100000).toFixed(2)} L`;
+                      }
+                    }
+                    return `₹${formatRupeesPreview(monthlyRent)}`;
+                  })()}{" "}
                   {lookingTo !== "Resale" && lookingTo !== "New" && (
                     <Text style={styles.buyerPriceUnit}>/ month</Text>
                   )}
                 </Text>
-                {rentNegotiable === "Yes" && (
+                {lookingTo !== "Resale" && lookingTo !== "New" && rentNegotiable === "Yes" && (
                   <View style={styles.negotiablePill}>
                     <Text style={styles.negotiablePillText}>Negotiable</Text>
                   </View>
@@ -2618,67 +3222,91 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
 
               {/* Quick specs chips */}
               <View style={styles.buyerSpecsRow}>
-                <View style={styles.buyerSpecChip}>
-                  <Text style={styles.buyerSpecChipText}>{carpetArea} sq.ft</Text>
-                </View>
-                <View style={styles.buyerSpecChip}>
-                  <Text style={styles.buyerSpecChipText}>{furnishing}</Text>
-                </View>
-                <View style={styles.buyerSpecChip}>
-                  <Text style={styles.buyerSpecChipText}>Floor {floorOn} of {totalFloors}</Text>
-                </View>
-                <View style={styles.buyerSpecChip}>
-                  <Text style={styles.buyerSpecChipText}>{propertyAge}</Text>
-                </View>
+                {propertyName.trim() ? (
+                  <View style={styles.buyerSpecChip}>
+                    <Text style={styles.buyerSpecChipText}>
+                      {category === "Residential" && !isLandType(propertyType)
+                        ? [formatBhkChip(bhk), propertyType].filter(Boolean).join(" ")
+                        : `${category} ${propertyType}`}
+                    </Text>
+                  </View>
+                ) : null}
+                {carpetArea ? (
+                  <View style={styles.buyerSpecChip}>
+                    <Text style={styles.buyerSpecChipText}>{carpetArea} sq.ft</Text>
+                  </View>
+                ) : null}
+                {!isLandType(propertyType) && furnishing ? (
+                  <View style={styles.buyerSpecChip}>
+                    <Text style={styles.buyerSpecChipText}>{furnishing}</Text>
+                  </View>
+                ) : null}
+                {!isLandType(propertyType) && (floorOn || totalFloors) ? (
+                  <View style={styles.buyerSpecChip}>
+                    <Text style={styles.buyerSpecChipText}>
+                      {floorOn && totalFloors ? `Floor ${floorOn} of ${totalFloors}` : floorOn ? `Floor ${floorOn}` : `${totalFloors} Floors`}
+                    </Text>
+                  </View>
+                ) : null}
+                {propertyAge ? (
+                  <View style={styles.buyerSpecChip}>
+                    <Text style={styles.buyerSpecChipText}>{propertyAge}</Text>
+                  </View>
+                ) : null}
               </View>
             </View>
 
             {/* SECTION 1: OVERVIEW */}
             <View style={styles.buyerCard}>
               <Text style={styles.buyerCardTitle}>Overview</Text>
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>
-                  {lookingTo === "New" ? "Possession From" : "Available From"}
-                </Text>
-                <Text style={styles.valText}>{availableFrom}</Text>
-              </View>
-              {lookingTo !== "Resale" && lookingTo !== "New" && (
+              {lookingTo === "Resale" || lookingTo === "New" ? (
                 <>
                   <View style={styles.keyValueRow}>
+                    <Text style={styles.keyText}>Availability Status</Text>
+                    <Text style={styles.valText}>{availabilityStatus || "Not specified"}</Text>
+                  </View>
+                  <View style={styles.keyValueRow}>
+                    <Text style={styles.keyText}>Property Age</Text>
+                    <Text style={styles.valText}>{propertyAge || "Not specified"}</Text>
+                  </View>
+                  <View style={[styles.keyValueRow, { borderBottomWidth: 0 }]}>
+                    <Text style={styles.keyText}>Facing</Text>
+                    <Text style={styles.valText}>{propertyFacing || "Not specified"}</Text>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <View style={styles.keyValueRow}>
+                    <Text style={styles.keyText}>Available From</Text>
+                    <Text style={styles.valText}>{availableFrom || "Not specified"}</Text>
+                  </View>
+                  <View style={styles.keyValueRow}>
                     <Text style={styles.keyText}>Tenant Preference</Text>
-                    <Text style={styles.valText}>{tenantPreference}</Text>
+                    <Text style={styles.valText}>{tenantPreference || "Not specified"}</Text>
                   </View>
                   <View style={styles.keyValueRow}>
                     <Text style={styles.keyText}>Security Deposit</Text>
                     <Text style={styles.valText}>
-                      ₹{parseInt(securityDeposit || 0).toLocaleString("en-IN")}
+                      {parseOwnerNumeric(securityDeposit) !== null
+                        ? `₹${formatRupeesPreview(securityDeposit)}`
+                        : "Not specified"}
                     </Text>
                   </View>
-                </>
-              )}
-              {(lookingTo === "Resale" || lookingTo === "New") && securityDeposit ? (
-                <View style={styles.keyValueRow}>
-                  <Text style={styles.keyText}>Booking Amount</Text>
-                  <Text style={styles.valText}>
-                    ₹{parseInt(securityDeposit || 0).toLocaleString("en-IN")}
-                  </Text>
-                </View>
-              ) : null}
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>Maintenance</Text>
-                <Text style={styles.valText}>
-                  ₹{parseInt(maintenanceCharges || 0).toLocaleString("en-IN")} / {maintenanceFrequency}
-                </Text>
-              </View>
-              {lookingTo !== "Resale" && lookingTo !== "New" && (
-                <>
+                  <View style={styles.keyValueRow}>
+                    <Text style={styles.keyText}>Maintenance</Text>
+                    <Text style={styles.valText}>
+                      {parseOwnerNumeric(maintenanceCharges) !== null
+                        ? `₹${formatRupeesPreview(maintenanceCharges)}${maintenanceFrequency ? ` / ${maintenanceFrequency}` : ""}`
+                        : "Not specified"}
+                    </Text>
+                  </View>
                   <View style={styles.keyValueRow}>
                     <Text style={styles.keyText}>Lock-in Period</Text>
-                    <Text style={styles.valText}>{lockInPeriod}</Text>
+                    <Text style={styles.valText}>{lockInPeriod || "Not specified"}</Text>
                   </View>
                   <View style={[styles.keyValueRow, { borderBottomWidth: 0 }]}>
                     <Text style={styles.keyText}>Agreement Tenure</Text>
-                    <Text style={styles.valText}>{preferredAgreementDuration}</Text>
+                    <Text style={styles.valText}>{preferredAgreementDuration || "Not specified"}</Text>
                   </View>
                 </>
               )}
@@ -2688,18 +3316,49 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             <View style={styles.buyerCard}>
               <Text style={styles.buyerCardTitle}>Location</Text>
               <Text style={styles.buyerAddressText}>
-                {houseNo ? `${houseNo}, ` : ""}
-                {apartmentSociety ? `${apartmentSociety}, ` : ""}
-                {subLocality ? `${subLocality}, ` : ""}
-                {locality}, {district}, {city}
+                {[houseNo, apartmentSociety, subLocality, locality, district, city, stateName]
+                  .filter(Boolean)
+                  .join(", ") || "Address details not entered yet"}
                 {pincode ? ` — ${pincode}` : ""}
               </Text>
+              {propertyLocation?.formattedAddress ? (
+                <Text style={[styles.landmarkText, { marginTop: 6 }]}>
+                  Selected address: {propertyLocation.formattedAddress}
+                </Text>
+              ) : null}
               {landmark ? (
                 <View style={{ flexDirection: "row", alignItems: "center", marginTop: 6 }}>
                   <Compass size={13} color="#64748B" style={{ marginRight: 5 }} />
                   <Text style={styles.landmarkText}>Landmark: {landmark}</Text>
                 </View>
               ) : null}
+              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 6, flexWrap: "wrap", gap: 6 }}>
+                <MapPin
+                  size={13}
+                  color={isCompleteLocation(propertyLocation) ? COLORS.success : isEditing ? "#64748B" : COLORS.error}
+                  style={{ marginRight: 2 }}
+                />
+                <Text
+                  style={[
+                    styles.landmarkText,
+                    { flex: 1 },
+                    isCompleteLocation(propertyLocation)
+                      ? { color: COLORS.success, fontWeight: "600" }
+                      : !isEditing && { color: COLORS.error, fontWeight: "600" },
+                  ]}
+                >
+                  {isCompleteLocation(propertyLocation)
+                    ? `Location confirmed · ${formatCoordinates(propertyLocation)}`
+                    : isEditing
+                      ? "Map location: not set (optional for existing listing)"
+                      : "Location status: NOT SELECTED (required before publishing)"}
+                </Text>
+                <TouchableOpacity onPress={() => setLocationPickerOpen(true)} activeOpacity={0.8}>
+                  <Text style={{ fontSize: 12.5, fontWeight: "700", color: COLORS.primary }}>
+                    {isCompleteLocation(propertyLocation) ? "Change" : "Set Location"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
               {/* Pincode is required before submit; editable here so a Review-time
                   validation error can be fixed without leaving Review. */}
               <View style={{ marginTop: 12 }}>
@@ -2713,40 +3372,42 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
                   placeholder="e.g. 600040"
                   keyboardType="numeric"
                   error={errors.pincode}
-                  helperText="Chennai pincode between 600001 and 600118. Required before publishing."
+                  helperText="6-digit Indian pincode (e.g. 600040, 641001, 560038). Required before publishing."
                 />
               </View>
             </View>
 
-            {/* SECTION 3: ROOM DETAILS */}
-            <View style={styles.buyerCard}>
-              <Text style={styles.buyerCardTitle}>Room Details</Text>
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>Bedrooms</Text>
-                <Text style={styles.valText}>{bedrooms}</Text>
-              </View>
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>Bathrooms</Text>
-                <Text style={styles.valText}>{bathrooms}</Text>
-              </View>
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>Balconies</Text>
-                <Text style={styles.valText}>{balconies}</Text>
-              </View>
-              {otherRooms.length > 0 && (
-                <View style={[styles.keyValueRow, { borderBottomWidth: 0 }]}>
-                  <Text style={styles.keyText}>Other Rooms</Text>
-                  <Text style={styles.valText}>{otherRooms.join(", ")}</Text>
+            {/* SECTION 3: ROOM DETAILS (not applicable for land / plots) */}
+            {!isLandType(propertyType) && (
+              <View style={styles.buyerCard}>
+                <Text style={styles.buyerCardTitle}>Room Details</Text>
+                <View style={styles.keyValueRow}>
+                  <Text style={styles.keyText}>Bedrooms</Text>
+                  <Text style={styles.valText}>{bedrooms || "Not specified"}</Text>
                 </View>
-              )}
-            </View>
+                <View style={styles.keyValueRow}>
+                  <Text style={styles.keyText}>Bathrooms</Text>
+                  <Text style={styles.valText}>{bathrooms || "Not specified"}</Text>
+                </View>
+                <View style={styles.keyValueRow}>
+                  <Text style={styles.keyText}>Balconies</Text>
+                  <Text style={styles.valText}>{balconies || "Not specified"}</Text>
+                </View>
+                {otherRooms.length > 0 && (
+                  <View style={[styles.keyValueRow, { borderBottomWidth: 0 }]}>
+                    <Text style={styles.keyText}>Other Rooms</Text>
+                    <Text style={styles.valText}>{otherRooms.join(", ")}</Text>
+                  </View>
+                )}
+              </View>
+            )}
 
             {/* SECTION 4: AREA DETAILS */}
             <View style={styles.buyerCard}>
               <Text style={styles.buyerCardTitle}>Area Details</Text>
               <View style={styles.keyValueRow}>
                 <Text style={styles.keyText}>Carpet Area</Text>
-                <Text style={styles.valText}>{carpetArea} sq.ft</Text>
+                <Text style={styles.valText}>{carpetArea ? `${carpetArea} sq.ft` : "Not specified"}</Text>
               </View>
               {builtUpArea ? (
                 <View style={styles.keyValueRow}>
@@ -2762,58 +3423,76 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               ) : null}
             </View>
 
-            {/* SECTION 5: FLOOR DETAILS */}
-            <View style={styles.buyerCard}>
-              <Text style={styles.buyerCardTitle}>Floor Details</Text>
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>Property on Floor</Text>
-                <Text style={styles.valText}>{floorOn}</Text>
+            {/* SECTION 5: FLOOR DETAILS (not applicable for land / plots) */}
+            {!isLandType(propertyType) && (
+              <View style={styles.buyerCard}>
+                <Text style={styles.buyerCardTitle}>Floor Details</Text>
+                <View style={styles.keyValueRow}>
+                  <Text style={styles.keyText}>Property on Floor</Text>
+                  <Text style={styles.valText}>{floorOn || "Not specified"}</Text>
+                </View>
+                <View style={styles.keyValueRow}>
+                  <Text style={styles.keyText}>Total Floors in Building</Text>
+                  <Text style={styles.valText}>{totalFloors || "Not specified"}</Text>
+                </View>
+                <View style={[styles.keyValueRow, { borderBottomWidth: 0 }]}>
+                  <Text style={styles.keyText}>Duplex</Text>
+                  <Text style={styles.valText}>{duplex || "Not specified"}</Text>
+                </View>
               </View>
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>Total Floors in Building</Text>
-                <Text style={styles.valText}>{totalFloors}</Text>
-              </View>
-              <View style={[styles.keyValueRow, { borderBottomWidth: 0 }]}>
-                <Text style={styles.keyText}>Duplex</Text>
-                <Text style={styles.valText}>{duplex}</Text>
-              </View>
-            </View>
+            )}
 
             {/* SECTION 6: RENT & DEPOSIT */}
             <View style={styles.buyerCard}>
-              <Text style={styles.buyerCardTitle}>Rent & Deposit</Text>
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>Monthly Rent</Text>
+              <Text style={styles.buyerCardTitle}>
+                {lookingTo === "Resale" || lookingTo === "New" ? "Price & Terms" : "Rent & Deposit"}
+              </Text>
+              <View style={[styles.keyValueRow, (lookingTo === "Resale" || lookingTo === "New") && { borderBottomWidth: 0 }]}>
+                <Text style={styles.keyText}>
+                  {lookingTo === "Resale" ? "Resale Price" : lookingTo === "New" ? "Expected Price" : "Monthly Rent"}
+                </Text>
                 <Text style={[styles.valText, { color: COLORS.primary, fontWeight: "600" }]}>
-                  ₹{parseInt(monthlyRent || 0).toLocaleString("en-IN")} / month
+                  {parseOwnerNumeric(monthlyRent) !== null
+                    ? `₹${formatRupeesPreview(monthlyRent)}${lookingTo !== "Resale" && lookingTo !== "New" ? " / month" : ""}`
+                    : "Not specified"}
                 </Text>
               </View>
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>Security Deposit</Text>
-                <Text style={styles.valText}>
-                  ₹{parseInt(securityDeposit || 0).toLocaleString("en-IN")}
-                </Text>
-              </View>
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>Maintenance</Text>
-                <Text style={styles.valText}>
-                  ₹{parseInt(maintenanceCharges || 0).toLocaleString("en-IN")} / {maintenanceFrequency}
-                </Text>
-              </View>
-              <View style={[styles.keyValueRow, { borderBottomWidth: 0 }]}>
-                <Text style={styles.keyText}>Rent Negotiable</Text>
-                <Text style={styles.valText}>{rentNegotiable}</Text>
-              </View>
+              {lookingTo !== "Resale" && lookingTo !== "New" && (
+                <>
+                  <View style={styles.keyValueRow}>
+                    <Text style={styles.keyText}>Security Deposit</Text>
+                    <Text style={styles.valText}>
+                      {parseOwnerNumeric(securityDeposit) !== null
+                        ? `₹${formatRupeesPreview(securityDeposit)}`
+                        : "Not specified"}
+                    </Text>
+                  </View>
+                  <View style={styles.keyValueRow}>
+                    <Text style={styles.keyText}>Maintenance</Text>
+                    <Text style={styles.valText}>
+                      {parseOwnerNumeric(maintenanceCharges) !== null
+                        ? `₹${formatRupeesPreview(maintenanceCharges)}${maintenanceFrequency ? ` / ${maintenanceFrequency}` : ""}`
+                        : "Not specified"}
+                    </Text>
+                  </View>
+                  <View style={[styles.keyValueRow, { borderBottomWidth: 0 }]}>
+                    <Text style={styles.keyText}>Rent Negotiable</Text>
+                    <Text style={styles.valText}>{rentNegotiable || "Not specified"}</Text>
+                  </View>
+                </>
+              )}
             </View>
 
-            {/* SECTION 7: FURNISHING */}
-            <View style={styles.buyerCard}>
-              <Text style={styles.buyerCardTitle}>Furnishing</Text>
-              <View style={styles.keyValueRow}>
-                <Text style={styles.keyText}>Furnishing Status</Text>
-                <Text style={styles.valText}>{furnishing}</Text>
+            {/* SECTION 7: FURNISHING (not applicable for land / plots) */}
+            {!isLandType(propertyType) && (
+              <View style={styles.buyerCard}>
+                <Text style={styles.buyerCardTitle}>Furnishing</Text>
+                <View style={styles.keyValueRow}>
+                  <Text style={styles.keyText}>Furnishing Status</Text>
+                  <Text style={styles.valText}>{furnishing || "Not specified"}</Text>
+                </View>
               </View>
-            </View>
+            )}
 
             {/* SECTION 8: PARKING */}
             <View style={styles.buyerCard}>
@@ -2857,19 +3536,28 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
 
               <View style={[styles.keyValueRow, { marginTop: 10 }]}>
                 <Text style={styles.keyText}>Facing</Text>
-                <Text style={styles.valText}>{propertyFacing}</Text>
+                <Text style={styles.valText}>{propertyFacing || "Not specified"}</Text>
+              </View>
+              <View style={styles.keyValueRow}>
+                <Text style={styles.keyText}>RERA Registration</Text>
+                <Text style={styles.valText}>
+                  {reraDisplay({
+                    has_rera: hasRera === "Yes" ? true : hasRera === "No" ? false : null,
+                    rera_number: hasRera === "Yes" ? reraNumber.trim().toUpperCase() : null,
+                  }) || "Not specified"}
+                </Text>
               </View>
               <View style={styles.keyValueRow}>
                 <Text style={styles.keyText}>Overlooking</Text>
-                <Text style={styles.valText}>{overlooking}</Text>
+                <Text style={styles.valText}>{overlooking || "Not specified"}</Text>
               </View>
               <View style={styles.keyValueRow}>
                 <Text style={styles.keyText}>No. of Open Sides</Text>
-                <Text style={styles.valText}>{openSides}</Text>
+                <Text style={styles.valText}>{openSides || "Not specified"}</Text>
               </View>
               <View style={[styles.keyValueRow, { borderBottomWidth: 0 }]}>
                 <Text style={styles.keyText}>Power Backup</Text>
-                <Text style={styles.valText}>{powerBackup}</Text>
+                <Text style={styles.valText}>{powerBackup || "Not specified"}</Text>
               </View>
             </View>
 
@@ -2885,8 +3573,8 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
                 {photosList.map((p, idx) => (
                   <View key={p.id || idx} style={styles.reviewPhotoThumbWrapper}>
-                    <Image source={{ uri: p.url }} style={styles.reviewPhotoThumb} />
-                    <Text style={styles.reviewPhotoCatText}>{p.category}</Text>
+                    <SafeImage source={{ uri: p.url }} style={styles.reviewPhotoThumb} resizeMode="cover" />
+                    <Text style={styles.reviewPhotoCatText}>{p.category || "Photo"}</Text>
                   </View>
                 ))}
               </ScrollView>
@@ -3077,10 +3765,9 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             {[
               "Immediately",
               "Within 15 Days",
-              "25 Sep 2026",
-              "01 Oct 2026",
-              "15 Oct 2026",
-              "01 Nov 2026",
+              "Within 1 Month",
+              "Within 2 Months",
+              "Within 3 Months",
             ].map((d) => (
               <TouchableOpacity
                 key={d}
@@ -3124,6 +3811,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
           const saved = await handleSaveDraftPress();
           setShowExitConfirmModal(false);
           if (saved) {
+            navigation.setParams(freshAddParams());
             navigation.navigate("OwnerNavigator", {
               screen: "Properties",
               params: { initialTab: "Draft" },
@@ -3137,7 +3825,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             exitToProperties();
             return;
           }
-          navigation.navigate("Dashboard");
+          exitToDashboard();
         }}
       />
 
@@ -3165,6 +3853,57 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
           navigation.navigate("OwnerPlans");
         }}
         onCancel={() => setShowRenewModal(false)}
+      />
+      <LocationPickerModal
+        visible={locationPickerOpen}
+        initialLocation={propertyLocation}
+        initialQuery={
+          propertyLocation
+            ? ""
+            : [houseNo, apartmentSociety, subLocality, locality].some((v) => v && v.trim())
+              ? [houseNo, apartmentSociety, subLocality, locality, city].filter(Boolean).join(", ")
+              : ""
+        }
+        onClose={() => setLocationPickerOpen(false)}
+        onConfirm={(loc) => {
+          // A confirmed pick updates coordinates and cleanly replaces/clears
+          // stale location fields from previous Google Places selections.
+          const next = normalizeLocation(loc);
+          const applied = applyPickedPlaceToFormState(
+            {
+              propertyLocation,
+              stateName,
+              stateCode,
+              district,
+              city,
+              locality,
+              pincode,
+            },
+            loc,
+          );
+          if (next) {
+            setPropertyLocation(next);
+          }
+          if (loc) {
+            setStateName(applied.stateName);
+            setStateCode(applied.stateCode);
+            // Names now come from the map: autocomplete ids are re-derived.
+            setStateId(null);
+            setDistrictId(null);
+            setLocalityId(null);
+            setDistrict(applied.district);
+            setCity(applied.city);
+            setLocality(applied.locality);
+            setSubLocality(applied.subLocality);
+            setPincode(applied.pincode);
+            setErrors((prev) => {
+              if (!prev.location && !prev.state && !prev.city && !prev.district && !prev.locality && !prev.pincode) return prev;
+              const { location: _drop, state: _ds, city: _dc, district: _dd, locality: _dl, pincode: _dp, ...rest } = prev;
+              return rest;
+            });
+          }
+          setLocationPickerOpen(false);
+        }}
       />
     </SafeAreaView>
   );

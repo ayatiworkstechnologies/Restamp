@@ -1,4 +1,11 @@
-import { proposeOwnerVisit, toVisitPayload } from "../../../shared/api/visits.js";
+import { NO_VISIT_ACTIONS, proposeOwnerVisit, toVisitPayload } from "../../../shared/api/visits.js";
+
+// M9 contact privacy refusal: 422 {"detail": {"code": "CONTACT_DETAILS_NOT_ALLOWED", ...}};
+// client.js puts the structured detail on error.data. Kept inline (no import) so
+// this module stays loadable on its own; must equal utils/contactPrivacy.js.
+const CONTACT_DETAILS_MESSAGE = "Phone numbers can be shared after the buyer unlocks your contact.";
+const isContactDetailsRefusal = (error) =>
+  !!error && error.status === 422 && !!error.data && error.data.code === "CONTACT_DETAILS_NOT_ALLOWED";
 
 // Server details for writes on a closed lead (backend enquiries.py /
 // visits.py): the lead itself, and any visit that belongs to it.
@@ -20,45 +27,106 @@ export function isClosedLeadError(error) {
   return error?.status === 422 && (detail === LEAD_CLOSED_DETAIL || detail === LEAD_ALREADY_CLOSED_DETAIL);
 }
 
-const NO_VISIT_ACTIONS = { confirm: false, decline: false, reschedule: false, complete: false, cancel: false };
-
-// Owner moves per server status (backend services/visits.py). On a buyer
-// REQUESTED visit, "reschedule" is the owner's counter-proposal: the server
-// moves it to PROPOSED at the new time, awaiting the buyer's reply. A visit
-// on a closed lead has no moves at all ({ leadClosed: true }).
-export function ownerVisitActions(serverStatus, { leadClosed = false } = {}) {
+/**
+ * The owner-side buttons for one visit: EXACTLY the server's per-viewer
+ * `actions` flags (toUiVisit -> visit.actions), never derived from the status
+ * or the app mode — so Owners and Dealers see what the backend allows them.
+ * A missing visit or flag means no button. `leadClosed` (the screen knows the
+ * lead is closed) can only hide buttons, never add one.
+ *
+ * Each action sends one status: confirm -> CONFIRMED, reject -> REJECTED
+ * (PENDING), decline -> DECLINED (legacy REQUESTED), cancel -> CANCELLED,
+ * complete -> COMPLETED (see VISIT_ACTION_STATUS).
+ */
+export function ownerVisitActions(visit, { leadClosed = false } = {}) {
+  const flags = visit && visit.actions ? normalizeFlags(visit.actions) : { ...NO_VISIT_ACTIONS };
   if (leadClosed) return { ...NO_VISIT_ACTIONS };
-  switch (String(serverStatus || "").toUpperCase()) {
-    case "REQUESTED":
-      return { confirm: true, decline: true, reschedule: true, complete: false, cancel: true };
-    case "PROPOSED":
-      return { confirm: false, decline: false, reschedule: true, complete: false, cancel: true };
+  return flags;
+}
+
+// toUiVisit already normalised the flags; re-check so a hand-built object
+// with a truthy non-boolean never shows a button.
+function normalizeFlags(actions) {
+  const out = { ...NO_VISIT_ACTIONS };
+  for (const key of Object.keys(NO_VISIT_ACTIONS)) out[key] = actions[key] === true;
+  return out;
+}
+
+/** Success copy for an owner/Dealer status change, by the status sent. */
+export function ownerVisitSuccess(status) {
+  switch (String(status || "").toUpperCase()) {
     case "CONFIRMED":
-      return { confirm: false, decline: false, reschedule: true, complete: true, cancel: true };
+      return { title: "Visit Confirmed", message: "The buyer has been notified." };
+    case "REJECTED":
+      return { title: "Visit Rejected", message: "The buyer has been notified." };
+    case "DECLINED":
+      return { title: "Visit Declined", message: "The buyer has been notified." };
+    case "CANCELLED":
+      return { title: "Visit Cancelled", message: "The buyer has been notified." };
+    case "COMPLETED":
+      return { title: "Visit Completed", message: "The visit was marked as completed." };
     default:
-      return { ...NO_VISIT_ACTIONS };
+      return { title: "Visit Updated", message: "The visit was updated." };
   }
 }
 
-/** Button label for the owner's time change, by the visit's server status. */
-export function ownerRescheduleLabel(serverStatus) {
-  return String(serverStatus || "").toUpperCase() === "REQUESTED" ? "Propose New Time" : "Reschedule";
+// ---- OwnerVisits list helpers (pure; tested from scripts) -----------------
+
+/** Page size for /owner/visits (the backend's maximum is 100). */
+export const OWNER_VISITS_PAGE_SIZE = 50;
+
+/** Filter tabs: PENDING and legacy REQUESTED/PROPOSED await a decision. */
+export function matchesOwnerVisitFilter(visit, filter) {
+  const status = String(visit?.serverStatus || "").toUpperCase();
+  if (filter === "awaiting") return status === "PENDING" || status === "REQUESTED" || status === "PROPOSED";
+  if (filter === "upcoming") return status === "CONFIRMED";
+  if (filter === "completed") return status === "COMPLETED";
+  if (filter === "closed") return status === "REJECTED" || status === "DECLINED" || status === "CANCELLED";
+  return true;
 }
 
 /**
- * Success copy after a time change was accepted, by the status the visit
- * had BEFORE the change (a counter-proposal on a buyer request now awaits
- * the buyer; it is never described as booked).
+ * Append a newly fetched page to the loaded rows: a row already present (the
+ * list shifted between page fetches) is replaced in place, never duplicated.
  */
-export function ownerRescheduleSuccess(previousServerStatus) {
-  switch (String(previousServerStatus || "").toUpperCase()) {
-    case "REQUESTED":
-      return { title: "New Time Proposed", message: "The buyer can confirm or decline the new time." };
-    case "CONFIRMED":
-      return { title: "Visit Rescheduled", message: "The confirmed visit was moved to the new time." };
-    default:
-      return { title: "Visit Rescheduled", message: "The proposed time was updated." };
+export function mergeVisitPages(existing, incoming) {
+  const out = Array.isArray(existing) ? existing.slice() : [];
+  const index = new Map(out.map((v, i) => [v.id, i]));
+  for (const visit of Array.isArray(incoming) ? incoming : []) {
+    if (!visit || visit.id == null) continue;
+    if (index.has(visit.id)) out[index.get(visit.id)] = visit;
+    else {
+      index.set(visit.id, out.length);
+      out.push(visit);
+    }
   }
+  return out;
+}
+
+/** Replace one row with its fresh server copy; `null` removes it (404). */
+export function replaceVisit(list, visitId, fresh) {
+  const rows = Array.isArray(list) ? list : [];
+  if (!fresh) return rows.filter((v) => v.id !== visitId);
+  return rows.some((v) => v.id === visitId) ? rows.map((v) => (v.id === visitId ? fresh : v)) : [fresh, ...rows];
+}
+
+/** True while the server reports more rows than are loaded. */
+export function hasMoreOwnerVisits(loadedCount, total) {
+  const t = Number(total);
+  return Number.isFinite(t) && loadedCount < t;
+}
+
+/** A notification's visit id -> a positive integer, or null. */
+export function highlightVisitId(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/** The highlighted visit first (when present), the rest in server order. */
+export function pinHighlightedVisit(list, visitId) {
+  const rows = Array.isArray(list) ? list : [];
+  const hit = visitId == null ? null : rows.find((v) => v.id === visitId);
+  return hit ? [hit, ...rows.filter((v) => v !== hit)] : rows;
 }
 
 /**
@@ -92,6 +160,10 @@ export function leadVisitBlockedReason(property, lead) {
 }
 
 export function ownerVisitErrorMessage(error, action = "update") {
+  // M9: contact details in the note before the buyer unlocked this listing.
+  if (isContactDetailsRefusal(error)) {
+    return { title: `Couldn't ${action} visit`, message: CONTACT_DETAILS_MESSAGE };
+  }
   if (error?.status === 404) {
     return {
       title: `Couldn't ${action} visit`,
@@ -117,12 +189,22 @@ export function ownerVisitErrorMessage(error, action = "update") {
     };
   }
   if (error?.status === 422) {
-    // Contract §E: business-rule 422s carry short static text (e.g. "Only
-    // buyer may reschedule a REQUESTED visit") and the UI shows it. The
-    // wording stays the server's — it is never paraphrased into a guess.
+    // Business-rule 422s carry short static text and the UI shows it
+    // as-is, never paraphrased into a guess. For a proposal that is all.
+    if (action === "propose") {
+      return {
+        title: `Couldn't ${action} visit`,
+        message: error?.detail || "This visit may have changed. Refresh and try again.",
+      };
+    }
+    // A refused status change (the visit changed elsewhere: already
+    // confirmed, cancelled by the buyer...). Screens reload the visit so the
+    // buttons follow the server's fresh `actions`, and say so.
     return {
       title: `Couldn't ${action} visit`,
-      message: error?.detail || "This visit may have changed. Refresh and try again.",
+      message: error?.detail && error.detail !== "Invalid request"
+        ? `${error.detail}. The visit has been refreshed.`
+        : "This visit has changed. It has been refreshed with its latest status.",
     };
   }
   return {

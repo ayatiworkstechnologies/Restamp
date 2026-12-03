@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -51,21 +51,33 @@ import { useWishlist } from "../context/WishlistContext.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import PropertyDetailModal from "../components/PropertyDetailModal.js";
-import ScheduleVisitModal from "../components/ScheduleVisitModal.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
 import {
+  VISIT_ACTION_STATUS,
+  fetchBuyerVisit,
   fetchBuyerVisits,
   toUiVisit,
-  toVisitPayload,
-  toScheduleModalInitial,
   updateBuyerVisit,
 } from "../../../shared/api/visits.js";
+import {
+  buyerVisitActions,
+  buyerVisitButtons,
+  buyerVisitFailureTitle,
+  buyerVisitPrompt,
+  buyerVisitSuccess,
+  shouldReloadAfterVisitError,
+} from "../utils/buyerVisits.js";
 import {
   buyerLeadClosedCopy,
   getVisitDisplay,
   getVisitOriginLabel,
   isVisitLeadClosedError,
 } from "../../../shared/utils/visitStatus.js";
+import {
+  formatProfileSaveError,
+  initialProfileNameDraft,
+  submitProfileNameEdit,
+} from "../../../shared/utils/profileEdit.js";
 import {
   fetchMyEnquiries,
   fetchEnquiryDetail,
@@ -198,7 +210,10 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
   const [visitsError, setVisitsError] = useState(null);
   const [visitFilter, setVisitFilter] = useState("upcoming");
   const [selectedVisitForDetails, setSelectedVisitForDetails] = useState(null);
-  const [isRescheduling, setIsRescheduling] = useState(false);
+  // Synchronous in-flight guard for visit writes (state updates are async,
+  // so a fast double tap could otherwise send the same PATCH twice).
+  const visitWriteInFlight = useRef(false);
+  const [visitWriteBusy, setVisitWriteBusy] = useState(false);
 
   const loadServerVisits = useCallback(() => {
     if (!getAuthTokenSync()) {
@@ -285,6 +300,30 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
     loadThread(enquiryId).catch(() => {});
   };
 
+  // Notification deep link: Activity { initialTab, enquiryId | visitId,
+  // focusAt }. Opens that one thread / visit once it is among this buyer's
+  // own server rows; an id that is not there (deleted, another account's)
+  // opens nothing. `focusAt` makes a repeat tap on the same notification
+  // open it again, while re-renders never re-trigger it.
+  const focusAt = route?.params?.focusAt ?? null;
+  const focusEnquiryId = Number(route?.params?.enquiryId) || null;
+  const focusVisitId = Number(route?.params?.visitId) || null;
+  const handledFocusRef = useRef({ enquiry: null, visit: null });
+  useEffect(() => {
+    if (!focusEnquiryId || handledFocusRef.current.enquiry === focusAt) return;
+    if (!enquiries.some((row) => Number(row?.id) === focusEnquiryId)) return;
+    handledFocusRef.current.enquiry = focusAt;
+    setExpandedEnquiryId(focusEnquiryId);
+    loadThread(focusEnquiryId).catch(() => {});
+  }, [focusAt, focusEnquiryId, enquiries, loadThread]);
+  useEffect(() => {
+    if (!focusVisitId || handledFocusRef.current.visit === focusAt) return;
+    const match = siteVisits.find((v) => Number(v?.id) === focusVisitId);
+    if (!match) return;
+    handledFocusRef.current.visit = focusAt;
+    setSelectedVisitForDetails(match);
+  }, [focusAt, focusVisitId, siteVisits]);
+
   // Load viewed properties from the backend
   const loadViewedProperties = useCallback(() => {
     if (!getAuthTokenSync()) {
@@ -368,6 +407,7 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
   // number is shown read-only and never edited here.
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
   const [editName, setEditName] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
 
   const openEditModal = () => {
     if (!isAuthenticated) {
@@ -375,22 +415,33 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
       requireAuth(() => setIsEditModalVisible(true));
       return;
     }
-    setEditName(profileName === "My Account" ? "" : profileName);
+    setEditName(initialProfileNameDraft(profileName, profilePhone));
     setIsEditModalVisible(true);
   };
 
-  const handleSaveProfile = async () => {
-    const trimmed = editName.trim();
-    if (!trimmed) {
-      Alert.alert("Required", "Please enter your name.");
-      return;
+  useEffect(() => {
+    if (isEditModalVisible) {
+      setEditName(initialProfileNameDraft(profileName, profilePhone));
     }
+  }, [isEditModalVisible, profileName, profilePhone]);
+
+  const handleSaveProfile = async () => {
+    if (savingProfile) return;
+    setSavingProfile(true);
     try {
-      const parts = trimmed.split(/\s+/);
-      await saveProfileName(parts[0], parts.slice(1).join(" "));
+      const outcome = await submitProfileNameEdit({
+        draft: editName,
+        saveProfileName,
+      });
+      if (!outcome.ok) {
+        Alert.alert("Required", outcome.error);
+        return;
+      }
       setIsEditModalVisible(false);
     } catch (e) {
-      Alert.alert("Could Not Save", "Your session may have expired. Please log in again.");
+      Alert.alert("Could Not Save", formatProfileSaveError(e));
+    } finally {
+      setSavingProfile(false);
     }
   };
 
@@ -525,60 +576,53 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
     loadServerVisits().catch(() => {});
   };
 
-  // Buyers cannot mark visits completed (owner-only transition): the button
-  // is gone and this handler is removed. Cancel + reschedule below hit the
-  // real PATCH /buyer/visits/{id} endpoint with honest failure states.
-
-  const handleCancelVisit = (visit) => {
-    if (typeof visit?.id !== "number") return;
-    updateBuyerVisit(visit.id, { status: "CANCELLED" }).then(
-      () => {
-        setSelectedVisitForDetails(null);
-        refreshVisitsQuietly();
-        Alert.alert("Visit Cancelled", "The site visit has been cancelled.");
+  // Re-read one visit after a refused/uncertain write so the detail sheet
+  // and list show the server's current status and buttons (they may have
+  // changed elsewhere: the owner confirmed, rejected or cancelled it).
+  const reloadVisitAfterError = (visitId) => {
+    refreshVisitsQuietly();
+    fetchBuyerVisit(visitId).then(
+      (row) => {
+        const fresh = toUiVisit(row);
+        setSelectedVisitForDetails((current) => (current && current.id === visitId ? fresh : current));
       },
-      (e) => {
-        if (e && (e.status === 401 || e.kind === "login")) {
-          requireAuth(() => handleCancelVisit(visit));
-          return;
+      (err) => {
+        if (err && err.status === 404) {
+          setSelectedVisitForDetails((current) => (current && current.id === visitId ? null : current));
         }
-        if (isVisitLeadClosedError(e)) {
-          const copy = buyerLeadClosedCopy();
-          setIsRescheduling(false);
-          setSelectedVisitForDetails(null);
-          refreshVisitsQuietly();
-          Alert.alert(copy.title, copy.message);
-          return;
-        }
-        Alert.alert(
-          "Couldn't cancel visit",
-          "Please check your connection and try again."
-        );
       }
     );
   };
 
-  const submitBuyerVisitStatus = (visit, status) => {
-    if (typeof visit?.id !== "number") return;
+  // One write path for every buyer visit action. Only an action the server
+  // offered (visit.actions) is ever sent, with exactly its one status;
+  // there is no rescheduling and no note editing.
+  const submitBuyerVisitAction = (visit, action) => {
+    const status = VISIT_ACTION_STATUS[action];
+    if (typeof visit?.id !== "number" || !status || !buyerVisitActions(visit)[action]) return;
+    if (visitWriteInFlight.current) return;
+    visitWriteInFlight.current = true;
+    setVisitWriteBusy(true);
+    const release = () => {
+      visitWriteInFlight.current = false;
+      setVisitWriteBusy(false);
+    };
     updateBuyerVisit(visit.id, { status }).then(
       () => {
+        release();
         setSelectedVisitForDetails(null);
         refreshVisitsQuietly();
-        Alert.alert(
-          status === "CONFIRMED" ? "Visit Confirmed" : "Visit Declined",
-          status === "CONFIRMED"
-            ? "The site visit is confirmed for the proposed time."
-            : "The proposed site visit has been declined."
-        );
+        const done = buyerVisitSuccess(status);
+        Alert.alert(done.title, done.message);
       },
       (e) => {
+        release();
         if (e && (e.status === 401 || e.kind === "login")) {
-          requireAuth(() => submitBuyerVisitStatus(visit, status));
+          requireAuth(() => submitBuyerVisitAction(visit, action));
           return;
         }
         if (isVisitLeadClosedError(e)) {
           const copy = buyerLeadClosedCopy();
-          setIsRescheduling(false);
           setSelectedVisitForDetails(null);
           refreshVisitsQuietly();
           Alert.alert(copy.title, copy.message);
@@ -592,92 +636,33 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
           );
           return;
         }
-        Alert.alert(
-          status === "CONFIRMED" ? "Couldn't confirm visit" : "Couldn't decline visit",
-          "The visit may have changed. Refresh and try again."
-        );
-      }
-    );
-  };
-
-  const handleConfirmProposal = (visit) => {
-    Alert.alert(
-      "Confirm Site Visit",
-      `Confirm the visit on ${visit.date} at ${visit.time}?`,
-      [
-        { text: "Not Now", style: "cancel" },
-        { text: "Confirm", onPress: () => submitBuyerVisitStatus(visit, "CONFIRMED") },
-      ]
-    );
-  };
-
-  const handleDeclineProposal = (visit) => {
-    Alert.alert(
-      "Decline Site Visit",
-      "Decline this proposed visit? You can still request another time later.",
-      [
-        { text: "Keep", style: "cancel" },
-        {
-          text: "Decline",
-          style: "destructive",
-          onPress: () => submitBuyerVisitStatus(visit, "DECLINED"),
-        },
-      ]
-    );
-  };
-
-  const handleConfirmReschedule = (visit, reschedData) => {
-    if (typeof visit?.id !== "number") return;
-    let scheduledAtISO;
-    try {
-      scheduledAtISO = toVisitPayload({
-        date: reschedData?.date,
-        time: reschedData?.time,
-      }).scheduled_at;
-    } catch (e) {
-      Alert.alert("Invalid Date/Time", e?.message || "Please choose a future date and time.");
-      return;
-    }
-    // The modal opens with the visit's own note (toScheduleModalInitial), so
-    // sending it back keeps it; clearing the field clears the shared note.
-    const note = typeof reschedData?.notes === "string" ? reschedData.notes : undefined;
-    updateBuyerVisit(visit.id, { scheduledAtISO, note }).then(
-      () => {
-        setIsRescheduling(false);
-        setSelectedVisitForDetails(null);
-        refreshVisitsQuietly();
-        Alert.alert(
-          "Visit Rescheduled! 📅",
-          `Site visit rescheduled to ${reschedData?.date} at ${reschedData?.time}.`
-        );
-      },
-      (e) => {
-        if (e && (e.status === 401 || e.kind === "login")) {
-          requireAuth(() => handleConfirmReschedule(visit, reschedData));
-          return;
-        }
-        if (isVisitLeadClosedError(e)) {
-          const copy = buyerLeadClosedCopy();
-          setIsRescheduling(false);
-          setSelectedVisitForDetails(null);
-          refreshVisitsQuietly();
-          Alert.alert(copy.title, copy.message);
-          return;
-        }
-        if (e && (e.status === 403 || e.kind === "denied")) {
+        if (shouldReloadAfterVisitError(e)) {
+          reloadVisitAfterError(visit.id);
           Alert.alert(
-            "Buyer Mode Required",
-            "Your account is currently in Owner/Dealer mode. Switch back to Buyer mode and try again.",
-            [{ text: "OK" }]
+            buyerVisitFailureTitle(action),
+            "This visit has changed. It has been refreshed with its latest status."
           );
           return;
         }
-        Alert.alert(
-          "Couldn't reschedule visit",
-          "Please check your connection and try again."
-        );
+        // Network/timeout: the write may or may not have landed; reload so
+        // the screen never shows a guessed state.
+        reloadVisitAfterError(visit.id);
+        Alert.alert(buyerVisitFailureTitle(action), "Please check your connection and try again.");
       }
     );
+  };
+
+  const promptBuyerVisitAction = (visit, action) => {
+    if (visitWriteInFlight.current) return;
+    const copy = buyerVisitPrompt(action, visit);
+    Alert.alert(copy.title, copy.message, [
+      { text: "Not Now", style: "cancel" },
+      {
+        text: copy.button,
+        style: copy.destructive ? "destructive" : "default",
+        onPress: () => submitBuyerVisitAction(visit, action),
+      },
+    ]);
   };
 
   const handleClearViewed = () => {
@@ -819,7 +804,7 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
             </TouchableOpacity>
 
             {/* Site Visits Tab (GET /buyer/visits): the buyer's own requests
-                and owner-proposed times, with confirm/decline/reschedule. */}
+                and owner-proposed times; actions follow the server flags. */}
             <TouchableOpacity
               style={[styles.tabButton, activeTab === "visits" && styles.tabButtonActive]}
               activeOpacity={0.75}
@@ -1932,52 +1917,27 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
                   </View>
                 </View>
 
-                {/* Modal Action Buttons — buyers may reschedule open visits
-                    and cancel; completion is owner-only on the backend, so no
-                    Mark Completed action exists here. */}
+                {/* Modal Action Buttons — exactly the server's per-viewer
+                    flags (D1): no flag, no button. No rescheduling exists. */}
                 <View style={styles.detailsModalActions}>
-                  {selectedVisitForDetails.serverStatus === "PROPOSED" && (
-                    <>
-                      <TouchableOpacity
-                        style={styles.btnReschedule}
-                        onPress={() => handleConfirmProposal(selectedVisitForDetails)}
-                        activeOpacity={0.8}
-                      >
+                  {buyerVisitButtons(selectedVisitForDetails).map((b) => (
+                    <TouchableOpacity
+                      key={b.action}
+                      style={[b.tone === "primary" ? styles.btnReschedule : styles.btnCancel, visitWriteBusy && { opacity: 0.5 }]}
+                      onPress={() => promptBuyerVisitAction(selectedVisitForDetails, b.action)}
+                      disabled={visitWriteBusy}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: visitWriteBusy }}
+                    >
+                      {b.tone === "primary" ? (
                         <CheckCircle2 size={14} color="#2563EB" style={{ marginRight: 4 }} />
-                        <Text style={styles.btnRescheduleText}>Confirm Visit</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.btnCancel}
-                        onPress={() => handleDeclineProposal(selectedVisitForDetails)}
-                        activeOpacity={0.8}
-                      >
+                      ) : (
                         <XCircle size={14} color="#DC2626" style={{ marginRight: 4 }} />
-                        <Text style={styles.btnCancelText}>Decline</Text>
-                      </TouchableOpacity>
-                    </>
-                  )}
-
-                  {(selectedVisitForDetails.serverStatus === "REQUESTED" ||
-                    selectedVisitForDetails.serverStatus === "CONFIRMED") && (
-                    <>
-                      <TouchableOpacity
-                        style={styles.btnReschedule}
-                        onPress={() => setIsRescheduling(true)}
-                        activeOpacity={0.8}
-                      >
-                        <RotateCcw size={14} color="#2563EB" style={{ marginRight: 4 }} />
-                        <Text style={styles.btnRescheduleText}>Reschedule</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.btnCancel}
-                        onPress={() => handleCancelVisit(selectedVisitForDetails)}
-                        activeOpacity={0.8}
-                      >
-                        <XCircle size={14} color="#DC2626" style={{ marginRight: 4 }} />
-                        <Text style={styles.btnCancelText}>Cancel Visit</Text>
-                      </TouchableOpacity>
-                    </>
-                  )}
+                      )}
+                      <Text style={b.tone === "primary" ? styles.btnRescheduleText : styles.btnCancelText}>{b.label}</Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
               </ScrollView>
             )}
@@ -1985,24 +1945,6 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
         </View>
       </Modal>
 
-      {/* ================= RESCHEDULE VISIT MODAL ================= */}
-      <ScheduleVisitModal
-        key={selectedVisitForDetails ? `visit-${selectedVisitForDetails.id}-${selectedVisitForDetails.scheduledAt}` : "none"}
-        visible={isRescheduling && !!selectedVisitForDetails}
-        onClose={() => setIsRescheduling(false)}
-        title="Reschedule Visit"
-        lead={{ customerName: selectedVisitForDetails?.propertyTitle }}
-        property={{
-          title: selectedVisitForDetails?.propertyTitle,
-          location: [selectedVisitForDetails?.propertyLocality, selectedVisitForDetails?.propertyCity]
-            .filter(Boolean)
-            .join(", "),
-        }}
-        {...toScheduleModalInitial(selectedVisitForDetails || {})}
-        onConfirm={(reschedData) => {
-          handleConfirmReschedule(selectedVisitForDetails, reschedData);
-        }}
-      />
 
     </SafeAreaView>
   );

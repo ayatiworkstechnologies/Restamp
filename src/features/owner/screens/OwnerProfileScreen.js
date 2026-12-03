@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -6,10 +6,9 @@ import {
   StatusBar,
   TouchableOpacity,
   Alert,
-  Modal,
-  TextInput,
   ActivityIndicator,
 } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { ScrollView } from "../../../shared/components/KeyboardSafe.js";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -23,6 +22,7 @@ import {
   CreditCard,
   FileText,
   Bell,
+  Mail,
   Globe,
   HelpCircle,
   FileCheck,
@@ -39,31 +39,80 @@ import COLORS from "../../../shared/constants/colors.js";
 import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
 import { useOwner } from "../context/OwnerContext.js";
 import { OWNER_PLANS_LIST } from "../data/ownerPlans.js";
+import { formatActiveOwnerPlanMessage } from "../../../shared/api/ownerPlans.js";
 import { DEALER_PLANS_LIST } from "../../dealer/data/dealerPlans.js";
+import DealerPinPillsRow from "../../dealer/components/DealerPinPillsRow.js";
+import { resolveProfilePlansAndCrossSell, CROSS_SELL_COPY } from "../utils/profilePlans.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import ConfirmationModal from "../components/ConfirmationModal.js";
-import { initialOwnerNameDraft, validateOwnerName, OWNER_NAME_MAX_LENGTH } from "../utils/ownerProfile.js";
+import EditProfileModal from "../../../shared/components/EditProfileModal.js";
+import { useEmailStatus } from "../../../shared/data/useEmailStatus.js";
+import { emailHeaderText } from "../../../shared/data/emailCore.js";
 
 export default function OwnerProfileScreen({ navigation, route }) {
   const isDealerMode = route?.params?.mode === "dealer";
-  const { ownerProfile, subscription, hasDealerPlan, dealerSubscription, hasOwnerPlan, dealerCanPost, posterType } = useOwner();
+  const {
+    ownerProfile,
+    subscription,
+    ownerPlanStatus,
+    dealerSubscription,
+    dealerPlanStatus,
+    dealerPurchased,
+    dealerPurchasedStatus,
+    hasOwnerPlan,
+    canPurchaseOwnerPlan,
+    remainingOwnerCredits,
+    refreshPlans,
+  } = useOwner();
+
+  useFocusEffect(
+    useCallback(() => {
+      refreshPlans?.();
+    }, [refreshPlans])
+  );
+
+  const planSummary = useMemo(
+    () =>
+      resolveProfilePlansAndCrossSell({
+        subscription,
+        dealerSubscription,
+        purchasedData: dealerPurchased,
+        ownerStatus: ownerPlanStatus,
+        dealerStatus: dealerPlanStatus,
+        purchasedStatus: dealerPurchasedStatus,
+        isDealerMode,
+      }),
+    [
+      subscription,
+      dealerSubscription,
+      dealerPurchased,
+      ownerPlanStatus,
+      dealerPlanStatus,
+      dealerPurchasedStatus,
+      isDealerMode,
+    ]
+  );
+
   const plan = isDealerMode ? dealerSubscription : subscription;
-  const planLimit = plan?.listingLimit === Infinity ? null : plan?.listingLimit;
-  const planUsed = plan?.usedListings || 0;
+  const planLimit = subscription?.listingLimit === Infinity ? null : subscription?.listingLimit;
+  const planUsed = subscription?.usedListings || 0;
   const openDealerPlans = () =>
     navigation.navigate("RolePlans", { lockedTab: "dealer" });
-  // Dealer accounts add an Owner plan to unlock My Properties; after paying
-  // they come back to the Dealer page.
-  const openOwnerPlansForDealer = () =>
-    navigation.navigate("RolePlans", { lockedTab: "owner", returnTo: "dealer" });
-  const handleManagePlan = () => (isDealerMode ? openDealerPlans() : navigation.navigate("RolePlans", { lockedTab: "owner" }));
-  const dealerPincodes = isDealerMode ? dealerSubscription?.pincodes || [] : [];
-  // Renew: an already-purchased plan goes straight to checkout for the same
-  // plan; with no plan yet, the user picks one on the Plans page.
+  const openOwnerPlans = () =>
+    navigation.navigate("RolePlans", { lockedTab: "owner" });
+  const openDealerDetails = () =>
+    navigation.navigate("DealerPurchasedLocations");
+  const handleManagePlan = () => (isDealerMode ? openDealerPlans() : openOwnerPlans());
+  // Renew: an exhausted/expired plan goes straight to checkout for the same
+  // plan; with posting credits still remaining, explain the restriction first.
   const handleRenewPlan = () => {
     // Dealer plans are bought per pincode: renew by picking pincodes again.
     if (isDealerMode) {
       openDealerPlans();
+      return;
+    }
+    if (hasOwnerPlan && !canPurchaseOwnerPlan) {
+      setShowActivePlanModal(true);
       return;
     }
     const catalogue = isDealerMode ? DEALER_PLANS_LIST : OWNER_PLANS_LIST;
@@ -75,6 +124,7 @@ export default function OwnerProfileScreen({ navigation, route }) {
     navigation.navigate("OwnerPlanConfirm", {
       plan: {
         id: current.id,
+        code: current.code,
         ...(isDealerMode ? { kind: "dealer" } : {}),
         name: current.name,
         price: current.price,
@@ -88,52 +138,17 @@ export default function OwnerProfileScreen({ navigation, route }) {
       },
     });
   };
-  const { logout, saveProfileName, saveProfileEmail } = useAuth();
+  const { logout } = useAuth();
+  // Server email state for the header (same hook as the buyer profile).
+  const { status: emailStatus } = useEmailStatus();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showActivePlanModal, setShowActivePlanModal] = useState(false);
 
-  // Name editor (PATCH /users/me via AuthContext.saveProfileName). The
-  // profile header re-renders from the server-confirmed user; on failure the
-  // editor stays open with an honest error — success is never shown early.
+  // Shared Edit Profile modal (PATCH /users/me for name + verified EmailSettings link).
   const [nameEditorOpen, setNameEditorOpen] = useState(false);
-  const [nameDraft, setNameDraft] = useState("");
-  const [emailDraft, setEmailDraft] = useState("");
-  const [nameError, setNameError] = useState(null);
-  const [savingName, setSavingName] = useState(false);
 
   const openNameEditor = () => {
-    setNameDraft(initialOwnerNameDraft(ownerProfile.name, ownerProfile.phone));
-    setEmailDraft(ownerProfile.email || "");
-    setNameError(null);
     setNameEditorOpen(true);
-  };
-
-  const handleSaveName = async () => {
-    const result = validateOwnerName(nameDraft);
-    if (!result.ok) {
-      setNameError(result.error);
-      return;
-    }
-    const typedEmail = emailDraft.trim();
-    const emailChanged = typedEmail !== (ownerProfile.email || "");
-    if (emailChanged && typedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typedEmail)) {
-      setNameError("Please enter a valid email address.");
-      return;
-    }
-    setSavingName(true);
-    setNameError(null);
-    try {
-      await saveProfileName(result.firstName, result.lastName);
-      if (emailChanged && saveProfileEmail) await saveProfileEmail(typedEmail);
-      setNameEditorOpen(false);
-    } catch (e) {
-      setNameError(
-        e && (e.status === 401 || e.kind === "login")
-          ? "Your session has expired. Please log in again."
-          : "Couldn't save your details. Please check your connection and try again."
-      );
-    } finally {
-      setSavingName(false);
-    }
   };
 
   const handleLogout = async () => {
@@ -184,72 +199,182 @@ export default function OwnerProfileScreen({ navigation, route }) {
             </TouchableOpacity>
 
             <Text style={styles.phoneText}>{ownerProfile.phone || "Phone not provided"}</Text>
-            {ownerProfile.email ? <Text style={styles.emailText}>{ownerProfile.email}</Text> : null}
+            <Text style={styles.emailText}>{emailHeaderText(emailStatus, "Email not provided")}</Text>
           </View>
         </View>
 
-        {/* MY PLAN (same card as the Agent profile) */}
+        {/* MY PLAN */}
         <View style={styles.menuGroup}>
           <Text style={styles.groupHeading}>MY PLAN</Text>
 
-          <View style={styles.planCardItem}>
-            <View style={styles.planCardTop}>
-              <View style={styles.planTitleCol}>
-                <Text style={styles.planTitleText}>
-                  {plan?.hasPurchased ? plan.planName || plan.name : "No active plan"}
-                </Text>
-                <Text style={styles.planLimitSub}>
-                  {isDealerMode
-                    ? `Sales Hub · ${dealerPincodes.length} pincode${dealerPincodes.length === 1 ? "" : "s"}${dealerPincodes.length ? `: ${dealerPincodes.join(", ")}` : ""}`
-                    : planLimit == null
-                    ? `${planUsed} Listings · Unlimited`
-                    : `${planUsed}/${planLimit} Listings${planLimit - planUsed > 0 ? ` · ${planLimit - planUsed} remaining` : ""}`}
-                </Text>
-              </View>
-
-              <View style={[styles.planActivePill, !(plan?.hasPurchased && plan?.active) && { backgroundColor: "#FEE2E2" }]}>
-                <Text style={[styles.planActivePillText, !(plan?.hasPurchased && plan?.active) && { color: "#991B1B" }]}>
-                  {!plan?.hasPurchased ? "No plan" : plan?.active ? "Active" : "Expired"}
-                </Text>
-              </View>
+          {planSummary.isLoading ? (
+            <View style={[styles.planCardItem, styles.planStatusFeedbackBox]}>
+              <ActivityIndicator size="small" color={COLORS.primary} />
+              <Text style={styles.planStatusFeedbackText}>Loading your subscription details...</Text>
             </View>
-
-            <View style={styles.planExpiryRow}>
-              <Text style={styles.planExpiryLabel}>Expiry Date:</Text>
-              <Text style={styles.planExpiryVal}>{plan?.expiryDate || "—"}</Text>
-            </View>
-
-            <TouchableOpacity style={styles.managePlanBtn} onPress={handleManagePlan} activeOpacity={0.8}>
-              <Sparkles size={14} color={COLORS.primary} style={{ marginRight: 6 }} />
-              <Text style={styles.managePlanBtnText}>Manage Plan</Text>
-              <ChevronRight size={14} color={COLORS.primary} style={{ marginLeft: "auto" }} />
-            </TouchableOpacity>
-
-            {/* Dealer account: Owner plan add-on unlocks My Properties. */}
-            {isDealerMode && hasDealerPlan && (
-              <TouchableOpacity style={[styles.managePlanBtn, { marginTop: 8 }]} onPress={openOwnerPlansForDealer} activeOpacity={0.8}>
-                <Building2 size={14} color={COLORS.primary} style={{ marginRight: 6 }} />
-                <Text style={styles.managePlanBtnText}>
-                  {hasOwnerPlan ? "Change Owner Plan" : "Add Owner Plan (My Properties)"}
-                </Text>
+          ) : planSummary.hasError ? (
+            <View style={styles.planCardItem}>
+              <Text style={styles.planTitleText}>Could not verify plan status</Text>
+              <Text style={styles.planLimitSub}>
+                Please check your connection and try again to see your active plans.
+              </Text>
+              <TouchableOpacity
+                style={[styles.managePlanBtn, { marginTop: 10 }]}
+                onPress={refreshPlans}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.managePlanBtnText}>Retry</Text>
                 <ChevronRight size={14} color={COLORS.primary} style={{ marginLeft: "auto" }} />
               </TouchableOpacity>
-            )}
+            </View>
+          ) : (
+            planSummary.cardOrder.map((cardKind, idx) => {
+              const isDealerCard = cardKind === "dealer";
+              const cardMargin = idx > 0 ? { marginTop: 12 } : null;
 
-            {/* Dealer plan: only for accounts that are not Owners (Owner and
-                Dealer are mutually exclusive on the backend). */}
-            {!isDealerMode && posterType !== "OWNER" && !hasOwnerPlan && (
-              <TouchableOpacity style={[styles.managePlanBtn, { marginTop: 8 }]} onPress={openDealerPlans} activeOpacity={0.8}>
-                <Building2 size={14} color={COLORS.primary} style={{ marginRight: 6 }} />
-                <Text style={styles.managePlanBtnText}>
-                  {hasDealerPlan ? "Change Dealer Plan" : "Upgrade to Dealer Plan"}
-                </Text>
-                <ChevronRight size={14} color={COLORS.primary} style={{ marginLeft: "auto" }} />
-              </TouchableOpacity>
-            )}
+              if (isDealerCard) {
+                const d = planSummary.dealer;
+                return (
+                  <View key="plan-card-dealer" style={[styles.planCardItem, cardMargin]}>
+                    <TouchableOpacity
+                      style={styles.planSummaryTouchable}
+                      onPress={d.isActive || d.isExpired ? openDealerDetails : openDealerPlans}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Dealer Plan card, ${d.planTitle}, ${d.summary.countLabel}`}
+                    >
+                      <View style={styles.planCardTop}>
+                        <View style={styles.planTitleCol}>
+                          <Text style={styles.planTitleText}>{d.planTitle}</Text>
+                        </View>
+                        <View style={[styles.planActivePill, !d.isActive && styles.planInactivePill]}>
+                          <Text style={[styles.planActivePillText, !d.isActive && styles.planInactivePillText]}>
+                            {d.badgeText}
+                          </Text>
+                        </View>
+                      </View>
 
+                      <Text style={styles.dealerLocationsCount}>{d.summary.countLabel}</Text>
 
-          </View>
+                      {!d.summary.isEmpty ? (
+                        <DealerPinPillsRow
+                          locations={d.summary.previewLocations}
+                          totalCount={d.summary.activeCount}
+                          style={styles.dealerPillsWrap}
+                        />
+                      ) : d.isExpired && d.expiredCount > 0 ? (
+                        <Text style={styles.planLimitSub}>
+                          {d.expiredCount} expired location subscription{d.expiredCount === 1 ? "" : "s"}
+                        </Text>
+                      ) : null}
+
+                      <View style={styles.planExpiryRow}>
+                        <Text style={styles.planExpiryLabel}>Expiry Date:</Text>
+                        <Text style={styles.planExpiryVal}>{d.expiryDateLabel}</Text>
+                      </View>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.managePlanBtn}
+                      onPress={openDealerPlans}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                    >
+                      <Sparkles size={14} color={COLORS.primary} style={{ marginRight: 6 }} />
+                      <Text style={styles.managePlanBtnText}>Manage Plan</Text>
+                      <ChevronRight size={14} color={COLORS.primary} style={{ marginLeft: "auto" }} />
+                    </TouchableOpacity>
+
+                    {planSummary.showExploreOwner && (
+                      <TouchableOpacity
+                        style={styles.crossSellCard}
+                        onPress={openOwnerPlans}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel={CROSS_SELL_COPY.exploreOwner.cta}
+                      >
+                        <User size={14} color={COLORS.primary} style={styles.crossSellIcon} />
+                        <View style={styles.crossSellBody}>
+                          <Text style={styles.crossSellTitle}>{CROSS_SELL_COPY.exploreOwner.title}</Text>
+                          <Text style={styles.crossSellSub}>{CROSS_SELL_COPY.exploreOwner.subtitle}</Text>
+                          <View style={styles.crossSellCtaRow}>
+                            <Text style={styles.managePlanBtnText}>{CROSS_SELL_COPY.exploreOwner.cta}</Text>
+                            <ChevronRight size={14} color={COLORS.primary} />
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              }
+
+              const o = planSummary.owner;
+              return (
+                <View key="plan-card-owner" style={[styles.planCardItem, cardMargin]}>
+                  <TouchableOpacity
+                    style={styles.planSummaryTouchable}
+                    onPress={openOwnerPlans}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Owner Plan card, ${o.planTitle}`}
+                  >
+                    <View style={styles.planCardTop}>
+                      <View style={styles.planTitleCol}>
+                        <Text style={styles.planTitleText}>{o.planTitle}</Text>
+                        <Text style={styles.planLimitSub}>
+                          {planLimit == null
+                            ? `${planUsed} Listings · Unlimited`
+                            : `${planUsed}/${planLimit} Listings${planLimit - planUsed > 0 ? ` · ${planLimit - planUsed} remaining` : ""}`}
+                        </Text>
+                      </View>
+
+                      <View style={[styles.planActivePill, !o.isActive && styles.planInactivePill]}>
+                        <Text style={[styles.planActivePillText, !o.isActive && styles.planInactivePillText]}>
+                          {o.badgeText}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.planExpiryRow}>
+                      <Text style={styles.planExpiryLabel}>Expiry Date:</Text>
+                      <Text style={styles.planExpiryVal}>{o.expiryDateLabel}</Text>
+                    </View>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.managePlanBtn}
+                    onPress={openOwnerPlans}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                  >
+                    <Sparkles size={14} color={COLORS.primary} style={{ marginRight: 6 }} />
+                    <Text style={styles.managePlanBtnText}>Manage Plan</Text>
+                    <ChevronRight size={14} color={COLORS.primary} style={{ marginLeft: "auto" }} />
+                  </TouchableOpacity>
+
+                  {planSummary.showExploreDealer && (
+                    <TouchableOpacity
+                      style={styles.crossSellCard}
+                      onPress={openDealerPlans}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={CROSS_SELL_COPY.exploreDealer.cta}
+                    >
+                      <Building2 size={14} color={COLORS.primary} style={styles.crossSellIcon} />
+                      <View style={styles.crossSellBody}>
+                        <Text style={styles.crossSellTitle}>{CROSS_SELL_COPY.exploreDealer.title}</Text>
+                        <Text style={styles.crossSellSub}>{CROSS_SELL_COPY.exploreDealer.subtitle}</Text>
+                        <View style={styles.crossSellCtaRow}>
+                          <Text style={styles.managePlanBtnText}>{CROSS_SELL_COPY.exploreDealer.cta}</Text>
+                          <ChevronRight size={14} color={COLORS.primary} />
+                        </View>
+                      </View>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              );
+            })
+          )}
         </View>
 
         {/* 1. ACCOUNT */}
@@ -277,15 +402,14 @@ export default function OwnerProfileScreen({ navigation, route }) {
           <TouchableOpacity
             style={styles.menuRow}
             onPress={() => {
-              if (isDealerMode && !hasDealerPlan) openDealerPlans();
-              else if (isDealerMode && !hasOwnerPlan) openOwnerPlansForDealer();
+              if (isDealerMode) navigation.navigate("AreaProperties");
               else navigation.navigate("Properties");
             }}
             activeOpacity={0.7}
           >
             <View style={styles.menuLeft}>
               <Building2 size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>My Properties</Text>
+              <Text style={styles.menuLabel}>{isDealerMode ? "Available Properties" : "My Properties"}</Text>
             </View>
             <View style={styles.badgeRow}>
               <ChevronRight size={16} color="#94A3B8" />
@@ -293,7 +417,7 @@ export default function OwnerProfileScreen({ navigation, route }) {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.menuRow}
+            style={[styles.menuRow, isDealerMode && { borderBottomWidth: 0 }]}
             onPress={() => navigation.navigate("Leads")}
             activeOpacity={0.7}
           >
@@ -306,19 +430,21 @@ export default function OwnerProfileScreen({ navigation, route }) {
             </View>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.menuRow, { borderBottomWidth: 0 }]}
-            onPress={() => navigation.navigate("OwnerVisits")}
-            activeOpacity={0.7}
-          >
-            <View style={styles.menuLeft}>
-              <Calendar size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>Site Visits</Text>
-            </View>
-            <View style={styles.badgeRow}>
-              <ChevronRight size={16} color="#94A3B8" />
-            </View>
-          </TouchableOpacity>
+          {!isDealerMode && (
+            <TouchableOpacity
+              style={[styles.menuRow, { borderBottomWidth: 0 }]}
+              onPress={() => navigation.navigate("OwnerVisits")}
+              activeOpacity={0.7}
+            >
+              <View style={styles.menuLeft}>
+                <Calendar size={18} color="#334155" style={styles.menuIcon} />
+                <Text style={styles.menuLabel}>Site Visits</Text>
+              </View>
+              <View style={styles.badgeRow}>
+                <ChevronRight size={16} color="#94A3B8" />
+              </View>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* 3. SUBSCRIPTION */}
@@ -362,9 +488,21 @@ export default function OwnerProfileScreen({ navigation, route }) {
           </TouchableOpacity>
         </View>
 
-        {/* 4. SETTINGS */}
+        {/* 4. SETTINGS & ACCOUNT */}
         <View style={styles.menuGroup}>
-          <Text style={styles.groupHeading}>SETTINGS</Text>
+          <Text style={styles.groupHeading}>SETTINGS & ACCOUNT</Text>
+
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={() => navigation.navigate("SwitchAccount")}
+            activeOpacity={0.7}
+          >
+            <View style={styles.menuLeft}>
+              <User size={18} color="#334155" style={styles.menuIcon} />
+              <Text style={styles.menuLabel}>Switch Account</Text>
+            </View>
+            <ChevronRight size={16} color="#94A3B8" />
+          </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.menuRow}
@@ -374,6 +512,18 @@ export default function OwnerProfileScreen({ navigation, route }) {
             <View style={styles.menuLeft}>
               <Bell size={18} color="#334155" style={styles.menuIcon} />
               <Text style={styles.menuLabel}>Notifications</Text>
+            </View>
+            <ChevronRight size={16} color="#94A3B8" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={() => navigation.navigate("EmailSettings")}
+            activeOpacity={0.7}
+          >
+            <View style={styles.menuLeft}>
+              <Mail size={18} color="#334155" style={styles.menuIcon} />
+              <Text style={styles.menuLabel}>Email & notifications</Text>
             </View>
             <ChevronRight size={16} color="#94A3B8" />
           </TouchableOpacity>
@@ -444,83 +594,18 @@ export default function OwnerProfileScreen({ navigation, route }) {
       </ScrollView>
 
       {/* Name editor */}
-      <Modal
+      {/* Shared Edit Profile Modal (Owner & Dealer) */}
+      <EditProfileModal
         visible={nameEditorOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => !savingName && setNameEditorOpen(false)}
-      >
-        <View style={styles.nameModalBackdrop}>
-          <View style={styles.nameModalCard}>
-            <Text style={styles.nameModalTitle}>Personal Information</Text>
-            <Text style={styles.nameModalLabel}>Full Name</Text>
-            <TextInput
-              style={styles.nameModalInput}
-              value={nameDraft}
-              onChangeText={(t) => {
-                setNameDraft(t);
-                if (nameError) setNameError(null);
-              }}
-              placeholder="Your name"
-              placeholderTextColor="#94A3B8"
-              maxLength={OWNER_NAME_MAX_LENGTH}
-              autoFocus
-              editable={!savingName}
-              returnKeyType="done"
-              onSubmitEditing={handleSaveName}
-            />
-            <Text style={styles.nameModalLabel}>Phone Number</Text>
-            <TextInput
-              style={[styles.nameModalInput, styles.nameModalInputLocked]}
-              value={ownerProfile.phone || ""}
-              editable={false}
-              placeholder="No phone number"
-              placeholderTextColor={COLORS.lightText}
-            />
-            <Text style={styles.nameModalHint}>Your login number can't be changed here.</Text>
-            <Text style={styles.nameModalLabel}>Email Address</Text>
-            <TextInput
-              style={styles.nameModalInput}
-              value={emailDraft}
-              onChangeText={(t) => {
-                setEmailDraft(t);
-                if (nameError) setNameError(null);
-              }}
-              placeholder="Enter your email address"
-              placeholderTextColor={COLORS.lightText}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!savingName}
-              returnKeyType="done"
-              onSubmitEditing={handleSaveName}
-            />
-            {nameError ? <Text style={styles.nameModalError}>{nameError}</Text> : null}
-            <View style={styles.nameModalActions}>
-              <TouchableOpacity
-                style={styles.nameModalCancel}
-                onPress={() => setNameEditorOpen(false)}
-                disabled={savingName}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.nameModalCancelText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.nameModalSave}
-                onPress={handleSaveName}
-                disabled={savingName}
-                activeOpacity={0.8}
-              >
-                {savingName ? (
-                  <ActivityIndicator size="small" color={COLORS.white} />
-                ) : (
-                  <Text style={styles.nameModalSaveText}>Save</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        onClose={() => setNameEditorOpen(false)}
+        emailStatus={emailStatus}
+        currentName={ownerProfile.name}
+        phone={ownerProfile.phone}
+        onManageEmail={() => {
+          setNameEditorOpen(false);
+          navigation.navigate("EmailSettings");
+        }}
+      />
 
       {/* Confirmation Modal before Logout as required */}
       <ConfirmationModal
@@ -534,6 +619,17 @@ export default function OwnerProfileScreen({ navigation, route }) {
         onConfirm={handleLogout}
         onCancel={() => setShowLogoutModal(false)}
       />
+
+      <ConfirmationModal
+        visible={showActivePlanModal}
+        title="Active Plan"
+        message={formatActiveOwnerPlanMessage(remainingOwnerCredits)}
+        icon={Crown}
+        confirmText="Got it"
+        cancelText={null}
+        onConfirm={() => setShowActivePlanModal(false)}
+        onCancel={() => setShowActivePlanModal(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -546,13 +642,29 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E2E8F0",
   },
-  planCardTop: {
+  planStatusFeedbackBox: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 10,
+    paddingVertical: 16,
+  },
+  planStatusFeedbackText: {
+    fontSize: 13,
+    color: "#64748B",
+    fontWeight: "500",
+  },
+  planSummaryTouchable: {
+    width: "100%",
+  },
+  planCardTop: {
+    flexDirection: "row",
+    alignItems: "flex-start",
     justifyContent: "space-between",
+    gap: 8,
   },
   planTitleCol: {
     flex: 1,
+    minWidth: 0,
   },
   planTitleText: {
     fontSize: 15,
@@ -564,16 +676,32 @@ const styles = StyleSheet.create({
     color: "#64748B",
     marginTop: 2,
   },
+  dealerLocationsCount: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: "#0F172A",
+    marginTop: 8,
+  },
+  dealerPillsWrap: {
+    marginTop: 8,
+  },
   planActivePill: {
     backgroundColor: "#DCFCE7",
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
+    flexShrink: 0,
   },
   planActivePillText: {
     fontSize: 11,
     fontWeight: "700",
     color: "#166534",
+  },
+  planInactivePill: {
+    backgroundColor: "#FEE2E2",
+  },
+  planInactivePillText: {
+    color: "#991B1B",
   },
   planExpiryRow: {
     flexDirection: "row",
@@ -605,6 +733,42 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: "700",
     color: COLORS.primary,
+  },
+  crossSellCard: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    backgroundColor: "#EFF6FF",
+    borderWidth: 1,
+    borderColor: "#DBEAFE",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    marginTop: 8,
+  },
+  crossSellIcon: {
+    marginRight: 8,
+    marginTop: 2,
+  },
+  crossSellBody: {
+    flex: 1,
+    minWidth: 0,
+  },
+  crossSellTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1E40AF",
+  },
+  crossSellSub: {
+    fontSize: 12,
+    color: "#475569",
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  crossSellCtaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 6,
   },
   nameModalBackdrop: {
     flex: 1,

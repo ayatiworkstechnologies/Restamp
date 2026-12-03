@@ -11,7 +11,11 @@
     ],
     "android": {
       "package": "com.restamp.app",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
@@ -27,11 +31,22 @@
     "ios": {
       "bundleIdentifier": "com.restamp.app",
       "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Allow Restamp to read your current location only when you tap 'Use My Current Location' to help place a property pin.",
         "NSSpeechRecognitionUsageDescription": "Allow Restamp to turn your voice into text for Reva AI.",
         "NSMicrophoneUsageDescription": "Allow Restamp to access your microphone to speak with Reva AI."
       }
     },
     "plugins": [
+      "./plugins/withLocalHttpCleartext",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/android-icon-monochrome.png",
+          "color": "#2563EB",
+          "defaultChannel": "restamp-default",
+          "enableBackgroundRemoteNotifications": true
+        }
+      ],
       [
         "expo-image-picker",
         {
@@ -40,6 +55,16 @@
       ],
       "expo-font",
       "expo-status-bar",
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Restamp to read your current location only when you tap 'Use My Current Location' to help place a property pin.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false,
+          "isIosBackgroundLocationEnabled": false
+        }
+      ],
       [
         "expo-audio",
         {

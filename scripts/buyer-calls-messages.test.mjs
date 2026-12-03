@@ -12,6 +12,7 @@
 // other script tests; network fully stubbed via global.fetch.
 process.env.TZ = "Asia/Kolkata";
 
+import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -22,7 +23,7 @@ const SRC = join(ROOT, "..", "src");
 const SHARED_API = join(SRC, "shared", "api");
 const BUYER_API = join(SRC, "features", "buyer", "api");
 const tmp = mkdtempSync(join(tmpdir(), "buyer-calls-messages-test-"));
-copyFileSync(join(SHARED_API, "client.js"), join(tmp, "client.js"));
+stageApiClient(tmp);
 copyFileSync(join(SHARED_API, "mappers.js"), join(tmp, "mappers.js"));
 for (const f of ["calls.js", "enquiries.js", "buyerMode.js", "buyerModeCore.js"]) {
   copyFileSync(join(BUYER_API, f), join(tmp, f));
@@ -207,7 +208,7 @@ const card = {
   const searchCall = searchSrc.slice(searchSrc.indexOf("const handleCall = (property) =>"), searchSrc.indexOf("const handleCall = (property) =>") + 1200);
   check("W12 search Call records the tap before the dialler opens", searchCall.indexOf("recordCallTap(property?.backendId)") > -1 && searchCall.indexOf("recordCallTap(property?.backendId)") < searchCall.indexOf("Linking.openURL(url)") && searchCall.includes("const url = ownerDialUrl(known.phone);"));
   check("W13 fabricated visit note removed", !modalSrc.includes("Requested via Property Details page."));
-  check("W14 buyer visits use shared status + names + reschedule prefill", savedSrc.includes('getVisitDisplay(item, "buyer")') && savedSrc.includes("item.ownerLabel") && savedSrc.includes("toScheduleModalInitial(selectedVisitForDetails || {})"));
+  check("W14 buyer visits use shared status + names, and no reschedule sheet (M6 D2)", savedSrc.includes('getVisitDisplay(item, "buyer")') && savedSrc.includes("item.ownerLabel") && !savedSrc.includes("toScheduleModalInitial") && !savedSrc.includes("ScheduleVisitModal"));
 }
 
 client.setAuthToken(null);

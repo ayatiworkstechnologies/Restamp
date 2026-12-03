@@ -3,16 +3,37 @@ import React, { useState } from "react";
 import { Platform, Alert } from "react-native";
 import { enableScreens } from "react-native-screens";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import AppNavigator from "./src/shared/navigation/AppNavigator";
+import AppNavigator from "./src/shared/navigation/AppNavigator.js";
 
 enableScreens(true);
-import { WishlistProvider } from "./src/features/buyer/context/WishlistContext";
-import { OwnerProvider } from "./src/features/owner/context/OwnerContext";
-import { AgentProvider } from "./src/features/dealerArea/context/DealerAreaContext";
-import { AuthProvider } from "./src/features/auth/context/AuthContext";
-import { RevaProvider, RevaChatbot } from "./src/features/reva";
-import AnimatedSplashScreen from "./src/shared/components/AnimatedSplashScreen";
-import { installWebAlert } from "./src/shared/utils/webAlert";
+import { WishlistProvider } from "./src/features/buyer/context/WishlistContext.js";
+import { OwnerProvider } from "./src/features/owner/context/OwnerContext.js";
+import { AgentProvider } from "./src/features/dealerArea/context/DealerAreaContext.js";
+import { AuthProvider } from "./src/features/auth/context/AuthContext.js";
+import { RevaProvider, RevaChatbot } from "./src/features/reva/index.js";
+import AnimatedSplashScreen from "./src/shared/components/AnimatedSplashScreen.js";
+import { installWebAlert } from "./src/shared/utils/webAlert.js";
+import { installForegroundNotificationHandler } from "./src/shared/data/expoPushRuntime.js";
+import { API_BASE_URL, API_CONFIG, isLocalHostUrl, isPrivateLanUrl } from "./src/config/api.js";
+
+installForegroundNotificationHandler();
+
+// Safe startup diagnostic (prints resolved API base URL + source only; never secrets/PII).
+const _apiOriginKind = !API_CONFIG.valid
+  ? "UNCONFIGURED"
+  : isPrivateLanUrl(API_BASE_URL)
+    ? "LOCAL_LAN"
+    : isLocalHostUrl(API_BASE_URL)
+      ? "LOCALHOST"
+      : API_CONFIG.isProduction
+        ? "PRODUCTION"
+        : "CUSTOM";
+console.info(
+  `[RESTAMP] API_BASE_URL=${API_BASE_URL || "<unset>"} (kind=${_apiOriginKind}, source=${API_CONFIG.source}, dev=${typeof __DEV__ !== "undefined" ? __DEV__ : false})`
+);
+if (API_CONFIG.warning) {
+  console.warn(`[RESTAMP] API config warning: ${API_CONFIG.warning}`);
+}
 
 // react-native-web's Alert.alert is a no-op: without this, web users never
 // see error messages and Alert-confirmed actions never run (see webAlert.js).

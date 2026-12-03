@@ -10,10 +10,20 @@ import {
   apiPutAuth as rawApiPutAuth,
   apiPatchAuth as rawApiPatchAuth,
   apiDelete as rawApiDelete,
+  apiUploadAuth as rawApiUploadAuth,
   getAuthTokenSync,
   API_BASE_URL,
 } from "../../../shared/api/client.js";
 import { setMyRole } from "../../../shared/api/users.js";
+import { locationFromListing, locationPayload } from "../../../shared/utils/propertyLocationCore.js";
+import { reraPayload, reraFromListing, reraDisplay } from "../../../shared/utils/reraCore.js";
+
+// M9 contact privacy refusal: 422 {"detail": {"code": "CONTACT_DETAILS_NOT_ALLOWED", ...}};
+// client.js puts the structured detail on error.data. Kept inline (no import) so
+// this module stays loadable on its own; must equal utils/contactPrivacy.js.
+const CONTACT_DETAILS_MESSAGE = "Phone numbers can be shared after the buyer unlocks your contact.";
+const isContactDetailsRefusal = (error) =>
+  !!error && error.status === 422 && !!error.data && error.data.code === "CONTACT_DETAILS_NOT_ALLOWED";
 
 // Owner-mode recovery. The server keeps ONE current role per account; buyer
 // screens (e.g. a dealer's Sales Hub) switch it to BUYER, after which every
@@ -48,41 +58,48 @@ const apiGetAuth = withOwnerRole(rawApiGetAuth);
 const apiPutAuth = withOwnerRole(rawApiPutAuth);
 const apiPatchAuth = withOwnerRole(rawApiPatchAuth);
 const apiDelete = withOwnerRole(rawApiDelete);
+const apiUploadAuth = withOwnerRole(rawApiUploadAuth);
 import { PARTNER_LABEL } from "../../../shared/constants/features.js";
 import { getCleanImageUrl } from "../../../shared/api/mappers.js";
 
 /**
- * Chennai-only pincode rule (temporary business rule, Phase 2). Single
- * frontend source of truth — every form gate and the payload builder share
- * it. Pincodes stay strings end-to-end (never int-converted) so leading
- * zeros survive; exactly six digits are required before the range check.
+ * Pan-India 6-digit pincode rule (Phase A). Single frontend source of truth —
+ * every form gate and the payload builder share it. Pincodes stay strings
+ * end-to-end (never int-converted) so digits stay intact.
  */
+export const INDIAN_PINCODE_PATTERN = /^[1-9]\d{5}$/;
+export const INDIAN_PINCODE_ERROR = "Please enter a valid 6-digit Indian pincode.";
+
 export const CHENNAI_PINCODE_MIN = 600001;
 export const CHENNAI_PINCODE_MAX = 600118;
-export const CHENNAI_PINCODE_ERROR =
-  "Please enter a valid pincode between 600001 and 600118.";
+export const CHENNAI_PINCODE_ERROR = INDIAN_PINCODE_ERROR;
 
 /**
- * True only for exactly-six-digit strings within the Chennai range.
- * Trims surrounding whitespace; null/undefined/"" are invalid (callers
- * needing "required" vs "invalid" wording branch on emptiness first).
+ * True only for valid 6-digit Indian PIN codes (first digit 1-9).
+ * Trims surrounding whitespace; null/undefined/"" are invalid.
  */
-export function isValidChennaiPincode(value) {
+export function isValidIndianPincode(value) {
   const s = String(value ?? "").trim();
-  if (!/^\d{6}$/.test(s)) return false;
-  const n = Number(s);
-  return n >= CHENNAI_PINCODE_MIN && n <= CHENNAI_PINCODE_MAX;
+  return INDIAN_PINCODE_PATTERN.test(s);
 }
 
 /**
- * Normalize a mandatory pincode: trimmed string, or null when missing.
- * Throws CHENNAI_PINCODE_ERROR for any present-but-invalid value.
+ * Normalize a mandatory Pan-India pincode: trimmed string, or null when missing.
+ * Throws INDIAN_PINCODE_ERROR for any present-but-invalid value.
  */
-export function requireChennaiPincode(value) {
+export function requireIndianPincode(value) {
   const s = String(value ?? "").trim();
   if (!s) return null;
-  if (!isValidChennaiPincode(s)) throw new Error(CHENNAI_PINCODE_ERROR);
+  if (!isValidIndianPincode(s)) throw new Error(INDIAN_PINCODE_ERROR);
   return s;
+}
+
+export function isValidChennaiPincode(value) {
+  return isValidIndianPincode(value);
+}
+
+export function requireChennaiPincode(value) {
+  return requireIndianPincode(value);
 }
 
 /**
@@ -115,6 +132,106 @@ export function normalizeOwnerEmail(value) {
   return s.slice(0, 255);
 }
 
+export const MAX_AREA_SQFT = 4294967295;
+export const MAX_TOTAL_FLOORS = 65535;
+export const MAX_PRICE_RUPEES = 999999999999;
+
+/**
+ * Parse a decimal or scientific numeric input strictly without stripping '.' or '-',
+ * so "1200.5 sq.ft" -> 1200.5 (not 12005), "1e4" -> 10000 (not 14), and "-5" -> -5.
+ * Returns null when blank/absent, NaN when malformed text.
+ */
+export function parseOwnerNumeric(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
+  let s = String(value).trim();
+  if (!s) return null;
+  s = s.replace(/^₹\s*/, "").replace(/\s*sq\.?\s*ft\.?$/i, "").replace(/,/g, "").trim();
+  if (!s) return null;
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)) return NaN;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/**
+ * Validate owner contact phone matching backend normalize_indian_phone:
+ * 10-digit Indian mobile (6-9 start, optional +91/91 prefix) or E.164 +<6-15 digits>.
+ */
+export function isValidOwnerPhone(value) {
+  const s = String(value ?? "").trim();
+  if (!s) return false;
+  const hasPlus = s.startsWith("+");
+  const digits = s.replace(/\D/g, "");
+  if (digits.startsWith("91") && digits.length === 12) {
+    return /^[6-9]\d{9}$/.test(digits.slice(2));
+  }
+  if (digits.length === 10) {
+    return /^[6-9]\d{9}$/.test(digits);
+  }
+  if (hasPlus && digits.length >= 6 && digits.length <= 15) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Return a copy of photos ordered with the cover photo at index 0 while
+ * preserving the relative order of remaining entries.
+ */
+export function orderPhotosWithCoverFirst(photosList, coverPhoto) {
+  const list = Array.isArray(photosList) ? photosList.filter(Boolean) : [];
+  if (list.length <= 1) return [...list];
+  const explicitCover =
+    coverPhoto ||
+    list.find((p) => p && p.isCover);
+  const coverUrl =
+    typeof explicitCover === "string"
+      ? explicitCover
+      : explicitCover && typeof explicitCover.url === "string"
+      ? explicitCover.url
+      : null;
+  const coverIdx = list.findIndex((p) =>
+    explicitCover && typeof explicitCover === "object" && p === explicitCover
+      ? true
+      : explicitCover && typeof explicitCover === "object" && explicitCover.id && p.id === explicitCover.id
+      ? true
+      : coverUrl && p.url === coverUrl
+  );
+  if (coverIdx <= 0) return [...list];
+  const chosen = list[coverIdx];
+  return [chosen, ...list.slice(0, coverIdx), ...list.slice(coverIdx + 1)];
+}
+
+/** Format BHK/RK value cleanly without duplicating "BHK" on "1 RK". */
+export function formatBhkChip(bhk) {
+  if (bhk === undefined || bhk === null) return null;
+  const raw = String(bhk).trim();
+  if (!raw || /^n\/?a$/i.test(raw)) return null;
+  if (/\b(bhk|rk)\b/i.test(raw)) return raw;
+  return `${raw} BHK`;
+}
+
+/** Resolve cover display title: user-entered Property Name always beats generated BHK/type fallback. */
+export function formatPropertyTitle({
+  propertyName,
+  title,
+  bhk,
+  category,
+  propertyType,
+  locality,
+} = {}) {
+  const explicit = String(propertyName || "").trim() || String(title || "").trim();
+  if (explicit) return explicit.slice(0, 255);
+  const typeLabel = String(propertyType || "").trim();
+  const isLand = /^(plot|land|agricultural[_\s]?land)$/i.test(typeLabel) || /\bland\b/i.test(typeLabel);
+  const isComm = String(category || "").toLowerCase() === "commercial" || typeLabel.toUpperCase() === "COMMERCIAL";
+  const bhkLabel = isLand || isComm ? "" : (formatBhkChip(bhk) || "");
+  const parts = isComm
+    ? [category || "Commercial", typeLabel !== "COMMERCIAL" ? typeLabel : ""]
+    : [bhkLabel, typeLabel || (category || ""), locality ? `in ${String(locality).trim()}` : ""];
+  return (parts.filter(Boolean).join(" ") || "Property").slice(0, 255);
+}
+
 /**
  * Map a UI property form object to the backend OwnerListingCreate schema.
  *
@@ -143,12 +260,15 @@ export function buildPayload(property) {
   const transaction_type = txMap[lookingTo] || "RENT";
 
   // --- Property type ---
-  const uiType = (property.propertyType || property.category || "APARTMENT").toUpperCase();
+  const rawUiType = String(property.propertyType || property.category || "APARTMENT").trim();
+  const uiType = rawUiType.toUpperCase();
   const propMap = {
     APARTMENT: "APARTMENT",
     "STUDIO APARTMENT": "APARTMENT",
     "BUILDER FLOOR": "APARTMENT",
     VILLA: "VILLA",
+    "HOME / VILLA": "VILLA",
+    "HOME/VILLA": "VILLA",
     "INDEPENDENT HOUSE / VILLA": "VILLA",
     "INDEPENDENT HOUSE": "HOUSE",
     HOME: "HOUSE",
@@ -168,12 +288,32 @@ export function buildPayload(property) {
     AGRICULTURAL_LAND: "AGRICULTURAL_LAND",
   };
   const property_type = propMap[uiType] || "APARTMENT";
+  const subtypeMap = {
+    "STUDIO APARTMENT": "Studio Apartment",
+    "BUILDER FLOOR": "Builder Floor",
+    OFFICE: "Office",
+    SHOP: "Shop",
+    SHOWROOM: "Showroom",
+    "COMMERCIAL BUILDING": "Commercial Building",
+    "WAREHOUSE / GODOWN": "Warehouse / Godown",
+    "COMMERCIAL LAND": "Commercial Land",
+    "CO-WORKING SPACE": "Co-working Space",
+  };
+  const explicitSubtype =
+    typeof property.propertySubtype === "string" && property.propertySubtype.trim()
+      ? property.propertySubtype.trim().slice(0, 64)
+      : typeof property.property_subtype === "string" && property.property_subtype.trim()
+      ? property.property_subtype.trim().slice(0, 64)
+      : subtypeMap[uiType] || null;
+  const property_subtype = explicitSubtype;
 
   // --- Price ---
-  let rawPrice = parseFloat(
-    String(property.price || property.rentAmount || property.salePrice || 0).replace(/[^0-9.]/g, "")
+  const rawPrice = parseOwnerNumeric(
+    property.price ?? property.rentAmount ?? property.salePrice ?? property.monthlyRent
   );
-  if (isNaN(rawPrice) || rawPrice <= 0) rawPrice = 1;
+  if (rawPrice === null || isNaN(rawPrice) || rawPrice < 1 || rawPrice > MAX_PRICE_RUPEES) {
+    throw new Error("Please enter a valid price greater than zero.");
+  }
   const price_rupees = Math.round(rawPrice);
 
   // --- Price period ---
@@ -191,44 +331,85 @@ export function buildPayload(property) {
     construction_status = "READY_TO_MOVE";
   }
 
-  // --- Location ---
-  // Pincode is required and Chennai-only (600001–600118): no fake default.
-  // Callers must collect a real in-range pincode before submit; we throw
-  // here so a missing/invalid pincode can never be silently replaced.
+  // --- Location (Pan-India: no hardcoded city fallback) ---
   const rawPincode = String(property.pincode ?? property.postalCode ?? "").trim();
-  const pincode = requireChennaiPincode(rawPincode);
+  const pincode = requireIndianPincode(rawPincode);
   if (pincode === null) {
-    throw new Error(CHENNAI_PINCODE_ERROR);
+    throw new Error(INDIAN_PINCODE_ERROR);
   }
-  const locality = (property.locality || property.area || "").trim() || "Unknown";
-  const city = (property.city || property.district || "Chennai").trim();
+  const locality = (property.locality || property.area || "").trim();
+  if (!locality) {
+    throw new Error("Locality is required.");
+  }
+  const city = (property.city || property.district || "").trim();
+  if (!city) {
+    throw new Error("City is required.");
+  }
   const address_line = (property.address || property.landmark || "").trim() || null;
 
+  const isLandPayload =
+    property_type === "PLOT" ||
+    property_type === "AGRICULTURAL_LAND" ||
+    property_subtype === "Commercial Land";
+
   // --- Dimensions ---
-  const rawArea = parseInt(String(property.builtUpArea || property.carpetArea || "").replace(/[^0-9]/g, ""), 10);
-  const area_value = isNaN(rawArea) || rawArea <= 0 ? null : rawArea;
+  // Prefer Carpet Area for area_value (matches toEditForm: area_value <-> carpetArea,
+  // built_up_area <-> builtUpArea); fall back to builtUpArea only if carpet is omitted.
+  const rawArea = parseOwnerNumeric(property.carpetArea || property.builtUpArea);
+  const roundedArea =
+    rawArea !== null && !isNaN(rawArea) && rawArea >= 1 && rawArea <= MAX_AREA_SQFT
+      ? Math.round(rawArea)
+      : null;
+  const area_value = roundedArea && roundedArea > 0 ? roundedArea : null;
   const area_unit = area_value ? "sqft" : null;
 
-  const rawBedrooms = parseInt(String(property.bedrooms || property.bhk || "").replace(/[^0-9]/g, ""), 10);
-  const bedrooms = isNaN(rawBedrooms) ? null : rawBedrooms;
-
-  const rawBathrooms = parseInt(String(property.bathrooms || "").replace(/[^0-9]/g, ""), 10);
-  const bathrooms = isNaN(rawBathrooms) ? null : rawBathrooms;
+  const parseBedOrBath = (val) => {
+    if (val === undefined || val === null) return null;
+    const s = String(val).trim();
+    if (!s || /^n\/?a$/i.test(s)) return null;
+    const m = /^(\d+)/.exec(s);
+    if (!m) return null;
+    const n = parseInt(m[1], 10);
+    return Number.isFinite(n) && n >= 0 && n <= 99 ? n : null;
+  };
+  const bedrooms = isLandPayload ? null : parseBedOrBath(property.bedrooms || property.bhk);
+  const bathrooms = isLandPayload ? null : parseBedOrBath(property.bathrooms);
 
   // --- Title ---
-  const bhkLabel = property.bhk || (bedrooms ? `${bedrooms} BHK` : "");
+  const bhkLabel = isLandPayload || property_type === "COMMERCIAL"
+    ? ""
+    : property.bhk && !/^n\/?a$/i.test(String(property.bhk).trim())
+      ? property.bhk
+      : bedrooms
+        ? `${bedrooms} BHK`
+        : "";
   const titleParts = [bhkLabel, property_type.charAt(0) + property_type.slice(1).toLowerCase(), "in", locality].filter(Boolean);
+  const explicitTitle =
+    (typeof property.propertyName === "string" && property.propertyName.trim()) ||
+    (typeof property.title === "string" && property.title.trim()) ||
+    "";
   const title =
-    (property.title || titleParts.join(" ") || "Property").slice(0, 255);
+    (explicitTitle || titleParts.join(" ") || "Property").slice(0, 255);
 
   // --- Description ---
   const desc = (property.description || "").trim() || null;
 
-  // --- Images (legacy URL list; cover first for backward compatibility) ---
-  const images = (property.images || []).filter((url) => typeof url === "string" && url.startsWith("http")).slice(0, 20);
-  if (property.coverPhoto && property.coverPhoto.startsWith("http") && !images.includes(property.coverPhoto)) {
-    images.unshift(property.coverPhoto);
-  }
+  // --- Images & Photos (cover first so order_index 0 matches chosen cover) ---
+  const rawCoverUrl =
+    typeof property.coverPhoto === "string"
+      ? property.coverPhoto
+      : property.coverPhoto && typeof property.coverPhoto.url === "string"
+      ? property.coverPhoto.url
+      : (Array.isArray(property.photos) ? property.photos.find((p) => p && p.isCover)?.url : null);
+  const coverUrl =
+    typeof rawCoverUrl === "string" && rawCoverUrl.startsWith("http")
+      ? rawCoverUrl
+      : null;
+  const rawImages = (property.images || []).filter((url) => typeof url === "string" && url.startsWith("http"));
+  const images = (coverUrl
+    ? [coverUrl, ...rawImages.filter((u) => u !== coverUrl)]
+    : rawImages
+  ).slice(0, 20);
 
   // --- Helpers (null-safe; 0 and false are legitimate values) ---
   const cleanStr = (value, max) => {
@@ -237,13 +418,18 @@ export function buildPayload(property) {
     if (!s) return null;
     return max ? s.slice(0, max) : s;
   };
-  const toIntOrNull = (value) => {
+  const toIntOrNull = (value, { max = Number.MAX_SAFE_INTEGER } = {}) => {
     if (value === undefined || value === null) return null;
-    if (typeof value === "number") return Number.isFinite(value) ? Math.trunc(value) : null;
-    const s = String(value).trim();
+    if (typeof value === "number") {
+      if (!Number.isFinite(value) || value < 0 || value > max) return null;
+      return Math.round(value);
+    }
+    let s = String(value).trim();
     if (!s) return null;
-    const n = parseInt(s.replace(/[^0-9]/g, ""), 10);
-    return isNaN(n) ? null : n;
+    if (/^\d+\+$/.test(s)) s = s.slice(0, -1);
+    const n = parseOwnerNumeric(s);
+    if (n === null || isNaN(n) || n < 0 || n > max) return null;
+    return Math.round(n);
   };
   const toBoolOrNull = (value) => {
     if (typeof value === "boolean") return value;
@@ -267,26 +453,39 @@ export function buildPayload(property) {
   const contact_email = normalizeOwnerEmail(contact.email ?? property.email);
 
   // --- Location extras (district falls back server-side to city) ---
+  const state = cleanStr(property.state, 100);
+  const state_code = cleanStr(property.stateCode ?? property.state_code, 10);
   const district = cleanStr(property.district, 255);
   const sub_locality = cleanStr(property.subLocality ?? property.sub_locality, 255);
   const society_name = cleanStr(property.apartmentSociety ?? property.society_name, 255);
   const house_no = cleanStr(property.houseNo ?? property.house_no, 100);
   const landmark = cleanStr(property.landmark, 255);
-  // No lat/lng state exists in the form yet; omit (never invent coordinates).
-  const latitude = property.latitude ?? property.lat ?? null;
-  const longitude = property.longitude ?? property.lng ?? null;
+  // Exact map pin (Google Maps). Only a COMPLETE, valid location produces
+  // the four backend keys; otherwise none are sent. That keeps PATCH from
+  // ever sending null coordinates (the backend refuses to clear a pin, and
+  // legacy listings without a pin must stay editable) and never invents a
+  // coordinate. A create without a location is blocked in the UI first and
+  // refused by the backend (422 "latitude and longitude are required").
+  const location = locationPayload(
+    property.propertyLocation ?? property.location ?? {
+      latitude: property.latitude ?? property.lat,
+      longitude: property.longitude ?? property.lng,
+      google_place_id: property.google_place_id ?? property.googlePlaceId,
+      formatted_address: property.formatted_address ?? property.formattedAddress,
+    }
+  );
 
   // --- Physical extras ---
-  const balconies = toIntOrNull(property.balconies);
-  const built_up_area = toIntOrNull(property.builtUpArea ?? property.built_up_area);
-  const super_built_up_area = toIntOrNull(property.superBuiltUpArea ?? property.super_built_up_area);
-  const total_floors = toIntOrNull(property.totalFloors ?? property.total_floors);
-  const floor_on = cleanStr(property.floor ?? property.floorOn ?? property.floor_on, 10);
-  const is_duplex = toBoolOrNull(property.isDuplex ?? property.duplex);
+  const balconies = isLandPayload ? null : toIntOrNull(property.balconies, { max: 99 });
+  const built_up_area = toIntOrNull(property.builtUpArea ?? property.built_up_area, { max: MAX_AREA_SQFT });
+  const super_built_up_area = toIntOrNull(property.superBuiltUpArea ?? property.super_built_up_area, { max: MAX_AREA_SQFT });
+  const total_floors = isLandPayload ? null : toIntOrNull(property.totalFloors ?? property.total_floors, { max: MAX_TOTAL_FLOORS });
+  const floor_on = isLandPayload ? null : cleanStr(property.floor ?? property.floorOn ?? property.floor_on, 10);
+  const is_duplex = isLandPayload ? null : toBoolOrNull(property.isDuplex ?? property.duplex);
   const property_age_band = cleanStr(property.propertyAge ?? property.property_age_band, 20);
-  const furnishing = cleanStr(property.furnishing, 50);
-  const covered_parking = toIntOrNull(property.coveredParking ?? property.covered_parking);
-  const open_parking = toIntOrNull(property.openParking ?? property.open_parking);
+  const furnishing = isLandPayload ? null : cleanStr(property.furnishing, 50);
+  const covered_parking = toIntOrNull(property.coveredParking ?? property.covered_parking, { max: 99 });
+  const open_parking = toIntOrNull(property.openParking ?? property.open_parking, { max: 99 });
   const open_sides = cleanStr(property.openSides ?? property.open_sides, 10);
   const overlooking = cleanStr(property.overlooking, 50);
   const power_backup = cleanStr(property.powerBackup ?? property.power_backup, 50);
@@ -297,10 +496,12 @@ export function buildPayload(property) {
   // Raw input strings are preferred so a legitimate 0 stays 0; the form's
   // precomputed deposit/maintenance numbers are the fallback.
   const security_deposit_rupees = toIntOrNull(
-    property.securityDeposit ?? property.security_deposit_rupees ?? property.deposit
+    property.securityDeposit ?? property.security_deposit_rupees ?? property.deposit,
+    { max: MAX_PRICE_RUPEES }
   );
   const maintenance_rupees = toIntOrNull(
-    property.maintenanceCharges ?? property.maintenance_rupees ?? property.maintenance
+    property.maintenanceCharges ?? property.maintenance_rupees ?? property.maintenance,
+    { max: MAX_PRICE_RUPEES }
   );
   const rent_terms = (transaction_type === "RENT" || transaction_type === "LEASE")
     ? {
@@ -324,12 +525,15 @@ export function buildPayload(property) {
   // --- Amenities / features / rooms (names only; server resolves by name) ---
   const amenities = toStrArray(property.amenities);
   const property_features = toStrArray(property.propertyFeatures ?? property.property_features);
-  const other_rooms = toStrArray(property.otherRooms ?? property.other_rooms);
+  const other_rooms = isLandPayload ? [] : toStrArray(property.otherRooms ?? property.other_rooms);
 
   // --- Photos (categorized; order = display order, index 0 = cover) ---
-  const photos = Array.isArray(property.photos) && property.photos.length > 0
-    ? property.photos
-        .filter((p) => p && typeof p.url === "string" && p.url.startsWith("http"))
+  const rawRemotePhotos = Array.isArray(property.photos) && property.photos.length > 0
+    ? property.photos.filter((p) => p && typeof p.url === "string" && p.url.startsWith("http"))
+    : [];
+  const orderedRemotePhotos = orderPhotosWithCoverFirst(rawRemotePhotos, coverUrl);
+  const photos = orderedRemotePhotos.length > 0
+    ? orderedRemotePhotos
         .slice(0, 20)
         .map((p) => ({ url: p.url, category: p.category || null }))
     : undefined;
@@ -338,6 +542,7 @@ export function buildPayload(property) {
     title,
     transaction_type,
     property_type,
+    property_subtype,
     price_rupees,
     price_period,
     description: desc,
@@ -345,14 +550,15 @@ export function buildPayload(property) {
     locality,
     city,
     district,
+    state,
+    state_code,
     pincode,
     address_line,
     sub_locality,
     society_name,
     house_no,
     landmark,
-    latitude,
-    longitude,
+    ...location,
     area_value,
     area_unit,
     bedrooms,
@@ -380,7 +586,70 @@ export function buildPayload(property) {
     other_rooms,
     images,
     ...(photos ? { photos } : {}),
+    // Optional RERA registration (Yes/No/unanswered; both keys together).
+    ...reraPayload(property.hasRera, property.reraNumber),
+    // Photo readiness: total photos this listing will have once every picked
+    // file is uploaded. Backend keeps the listing unverifiable until
+    // completeListingPhotos() confirms them (see photosExpectedFor).
+    ...(Number.isInteger(property.photosExpected) && property.photosExpected > 0
+      ? { photos_expected: Math.min(property.photosExpected, 20) }
+      : {}),
   };
+}
+
+/**
+ * Number of photos a listing will have after upload: remote photos already in
+ * the payload plus every user-picked device file. null when there are none.
+ */
+export function photosExpectedFor(photosList) {
+  const n = (Array.isArray(photosList) ? photosList : []).filter(
+    (p) => p && typeof p.url === "string" && (p.url.startsWith("http") || isLocalPhotoUri(p.url))
+  ).length;
+  return n > 0 ? Math.min(n, 20) : null;
+}
+
+/**
+ * Tell the backend every photo is uploaded. It re-counts the stored photos
+ * and checks each one; only then can the listing be verified (the 2-minute
+ * auto-verification wait starts here). Idempotent. Throws the ApiError on
+ * failure; 409 detail {code: "PHOTOS_INCOMPLETE", expected, stored,
+ * accessible} (on error.data) means some photos are still missing.
+ */
+export async function completeListingPhotos(listingId, { retryDiagnostics = false } = {}) {
+  if (retryDiagnostics) {
+    console.log("[PHOTO_RETRY] Completion request", { listingId });
+  }
+  try {
+    const res = await apiPost(`/owner/listings/${listingId}/photos/complete`, {});
+    if (retryDiagnostics) {
+      console.log("[PHOTO_RETRY] Completion response", {
+        listingId,
+        ok: true,
+        stored: res?.stored ?? null,
+        expected: res?.expected ?? null,
+      });
+    }
+    return res;
+  } catch (e) {
+    if (retryDiagnostics) {
+      const d = (e && (e.data || e.detail)) || {};
+      console.warn("[PHOTO_RETRY] Completion response", {
+        listingId,
+        ok: false,
+        status: e?.status ?? 0,
+        stored: d?.stored ?? null,
+        expected: d?.expected ?? null,
+        message: e?.message || "Completion failed",
+      });
+    }
+    throw e;
+  }
+}
+
+/** True when an error from completeListingPhotos means photos are missing. */
+export function isPhotosIncompleteError(e) {
+  const d = (e && (e.data || e.detail)) || null;
+  return !!(e && e.status === 409 && d && d.code === "PHOTOS_INCOMPLETE");
 }
 
 /**
@@ -420,13 +689,44 @@ const EXT_TO_MIME = {
  * - If size is known and exceeds the limit, throw locally.
  * Never renames the URI, never re-encodes bytes.
  */
-export function normalizeUploadFile({ name, type, size } = {}) {
+const MIME_TO_EXT = {
+  "image/jpeg": ".jpg",
+  "image/jpg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+};
+
+function resolveOwnerMediaUrl(url) {
+  if (typeof url !== "string") return url;
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("file:") || trimmed.startsWith("content:") || trimmed.startsWith("blob:") || trimmed.startsWith("data:")) {
+    return trimmed;
+  }
+  const base = String(API_BASE_URL || "").replace(/\/+$/, "");
+  if (!base) return trimmed;
+  return trimmed.startsWith("/") ? `${base}${trimmed}` : `${base}/${trimmed}`;
+}
+
+function inferExtFromUri(uri) {
+  if (typeof uri !== "string") return "";
+  const clean = uri.split(/[?#]/)[0];
+  const dot = clean.lastIndexOf(".");
+  return dot >= 0 ? clean.slice(dot).toLowerCase() : "";
+}
+
+export function normalizeUploadFile({ name, type, size, uri } = {}) {
   const cleanName = typeof name === "string" && name.trim() !== "" ? name : null;
   if (typeof size === "number" && Number.isFinite(size) && size > MAX_UPLOAD_BYTES) {
     throw new Error("Image exceeds the 10 MB limit.");
   }
+  const declared = typeof type === "string" && type.trim() !== "" ? type.split(";")[0].trim().toLowerCase() : "";
   const dot = cleanName ? cleanName.lastIndexOf(".") : -1;
-  const ext = dot >= 0 ? cleanName.slice(dot).toLowerCase() : "";
+  let ext = dot >= 0 ? cleanName.slice(dot).toLowerCase() : "";
+  if (!cleanName && !ext && uri) {
+    const uriExt = inferExtFromUri(uri);
+    if (EXT_TO_MIME[uriExt]) ext = uriExt;
+  }
   const extMime = EXT_TO_MIME[ext];
   if (!extMime) {
     throw new Error(
@@ -435,11 +735,13 @@ export function normalizeUploadFile({ name, type, size } = {}) {
         : "Photo is missing a file extension. Please choose a JPG, PNG, or WebP photo."
     );
   }
-  const declared = typeof type === "string" && type.trim() !== "" ? type.split(";")[0].trim().toLowerCase() : "";
   // Consistent pair wins; missing MIME derives from extension; conflicting
   // MIME normalizes to the extension (bytes untouched either way).
   const mime = !declared || declared === extMime ? declared || extMime : extMime;
-  return { name: cleanName || `photo-${Date.now()}.jpg`, type: mime };
+  const resolvedName = cleanName
+    ? (dot >= 0 ? cleanName : `${cleanName}${ext}`)
+    : `photo-${Date.now()}${ext}`;
+  return { name: resolvedName, type: mime };
 }
 
 /**
@@ -487,40 +789,89 @@ export async function toUploadableFile({ uri, name, type }) {
  * ({id, url, category, mime_type, byte_size, order_index, is_cover}).
  * Throws ApiError-compatible Error with `status` on HTTP failures.
  */
-export async function uploadListingPhoto(listingId, { uri, name, type, size, category }) {
-  const token = getAuthTokenSync();
-  const file = normalizeUploadFile({ name, type, size });
+export async function uploadListingPhoto(
+  listingId,
+  { uri, name, type, size, category, clientUploadId, verifyUri, retryDiagnostics = false }
+) {
+  let effectiveUri = uri;
+  let effectiveSize = size;
+  if (typeof verifyUri === "function") {
+    const verified = await verifyUri({ uri, name, type, size, clientUploadId });
+    if (verified && verified.uri) effectiveUri = verified.uri;
+    if (verified && typeof verified.size === "number") effectiveSize = verified.size;
+  }
+  const file = normalizeUploadFile({ name, type, size: effectiveSize, uri: effectiveUri });
   const form = new FormData();
-  form.append("file", await toUploadableFile({ uri, name: file.name, type: file.type }));
+  const filePart = await toUploadableFile({ uri: effectiveUri, name: file.name, type: file.type });
+  form.append("file", filePart);
   if (category) form.append("category", category);
-  let response;
-  try {
-    response = await fetch(`${API_BASE_URL}/owner/listings/${listingId}/photos`, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: form,
+  // Stable per-photo key: a retry after a lost response returns the photo
+  // already stored (replayed) instead of saving it twice.
+  const key = uploadKeyFor(clientUploadId);
+  if (key) form.append("client_upload_id", key);
+  if (retryDiagnostics) {
+    console.log("[PHOTO_RETRY] FormData prepared", {
+      listingId,
+      name: file.name,
+      type: file.type,
+      size: effectiveSize ?? null,
+      category: category || null,
+      clientUploadId: key,
     });
-  } catch {
+    console.log("[PHOTO_RETRY] Upload request starting", {
+      listingId,
+      clientUploadId: key,
+      name: file.name,
+    });
+  }
+  try {
+    const res = await apiUploadAuth(`/owner/listings/${listingId}/photos`, form);
+    if (retryDiagnostics) {
+      console.log("[PHOTO_RETRY] Upload response", {
+        listingId,
+        ok: true,
+        status: 201,
+        photoId: res?.id ?? null,
+        hasUrl: Boolean(res && res.url),
+      });
+    }
+    return res && res.url ? { ...res, url: resolveOwnerMediaUrl(res.url) } : res;
+  } catch (e) {
+    if (retryDiagnostics) {
+      console.warn("[PHOTO_RETRY] Upload response", {
+        listingId,
+        ok: false,
+        status: e?.status ?? 0,
+        kind: e?.kind || "retry",
+        message: e?.detail || e?.message || "Upload failed",
+      });
+    }
+    if (e && (e.kind === "timeout" || e.kind === "offline" || e.kind === "local_uri")) {
+      throw e;
+    }
     const err = new Error(
-      "No connection. Make sure the backend is running and reachable."
+      (e && e.detail) || (e && e.message) || `Photo upload failed (${(e && e.status) || 0}).`
     );
-    err.kind = "offline";
-    err.status = 0;
+    err.kind =
+      e?.status === 401
+        ? "login"
+        : e?.status === 403
+          ? "denied"
+          : (e?.kind || "retry");
+    err.status = e?.status ?? 0;
+    err.detail = e?.detail;
     throw err;
   }
-  const data = await response.json().catch(() => ({}));
-  if (response.ok) return data;
-  const err = new Error(
-    (data && data.detail) || `Photo upload failed (${response.status}).`
-  );
-  err.kind =
-    response.status === 401 ? "login" : response.status === 403 ? "denied" : "retry";
-  err.status = response.status;
-  err.detail = data && data.detail;
-  throw err;
+}
+
+/**
+ * Backend-safe upload key from a form photo id ([A-Za-z0-9_.:-], <= 64);
+ * null when there is no usable id.
+ */
+export function uploadKeyFor(photoId) {
+  if (photoId === null || photoId === undefined) return null;
+  const key = String(photoId).replace(/[^A-Za-z0-9_.:-]/g, "-").slice(0, 64);
+  return key ? key : null;
 }
 
 /**
@@ -733,8 +1084,8 @@ export function pickDefaultLeadProperty(properties, leads) {
 /** Display names for the backend property_type enum (property_listings.property_type). */
 const PROPERTY_TYPE_LABELS = {
   APARTMENT: "Apartment",
-  VILLA: "Villa",
-  HOUSE: "Independent House",
+  VILLA: "Home / Villa",
+  HOUSE: "Home / Villa",
   COMMERCIAL: "Commercial",
   PLOT: "Plot",
   AGRICULTURAL_LAND: "Agricultural Land",
@@ -910,6 +1261,8 @@ export function applyOwnerReply(lead, message) {
  * reply was sent.
  */
 export function ownerReplyErrorMessage(error) {
+  // M9: contact details before the buyer unlocked this listing (structured 422 on error.data).
+  if (isContactDetailsRefusal(error)) return CONTACT_DETAILS_MESSAGE;
   const status = error && error.status;
   const detail = error && typeof error.detail === "string" ? error.detail : "";
   if (status === 422 && detail === "Lead is closed") {
@@ -1175,9 +1528,12 @@ export async function updateListingStatus(listingId, { status, closedReason } = 
  * Resolve the persistent listing id for Edit mode from navigation params.
  * Returns a positive integer listing id, or null when the params carry no
  * usable identity (caller must stay in Add mode / refuse to edit).
- * Draft pseudo-ids ("draft-…") and local ids ("own-prop-…") resolve to null.
+ * Explicit create/draft modes and draft/local pseudo-ids resolve to null.
  */
 export function resolveEditingListingId(routeParams) {
+  if (routeParams?.mode === "create" || routeParams?.mode === "draft") {
+    return null;
+  }
   const p = routeParams?.editingProperty;
   const raw = p
     ? (p.listing_id ?? p.listingId ?? p.id)
@@ -1186,16 +1542,102 @@ export function resolveEditingListingId(routeParams) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+let _addParamsSeq = 0;
+function _nextAddStamp() {
+  _addParamsSeq += 1;
+  return Date.now() * 1000 + (_addParamsSeq % 1000);
+}
+
 /**
- * Fresh Add entry params shared by every "Add Property" entry point
- * (Dashboard, My Properties header + and EmptyState, PublishSuccess
- * "Add Another", edit-exit clearing). Carries a unique resetForm stamp so
- * the Add screen's reset effect always fires, starts at Step 1, and
- * explicitly nulls any stale editingProperty (React Navigation merges
- * params, so omitting the key would preserve the previous edit).
+ * Fresh Add entry params shared by every "New / Post Property" entry point
+ * (Bottom tab +, Dashboard, My Properties header + and EmptyState, Buyer Home
+ * Post Property, Reva, PublishSuccess "Add Another", and exit clearing).
+ * Explicitly sets mode="create" and nulls BOTH stale edit params AND stale
+ * draft params so React Navigation params and screen state never leak drafts.
  */
 export function freshAddParams() {
-  return { resetForm: Date.now(), initialStep: 1, editingProperty: null };
+  return {
+    mode: "create",
+    resetForm: _nextAddStamp(),
+    initialStep: 1,
+    editingProperty: null,
+    listingId: undefined,
+    listing_id: undefined,
+    draftId: null,
+    draft: null,
+    openStamp: undefined,
+  };
+}
+
+/**
+ * Explicit Draft Resume entry params — used ONLY by the Drafts section.
+ * Explicitly sets mode="draft" with the selected draftId and clears any
+ * previous edit/reset flags so the exact selected draft loads cleanly.
+ */
+export function draftResumeParams(draftId, draft = null) {
+  return {
+    mode: "draft",
+    draftId: draftId ?? draft?.id ?? null,
+    draft: draft || null,
+    editingProperty: null,
+    listingId: undefined,
+    listing_id: undefined,
+    resetForm: undefined,
+    openStamp: _nextAddStamp(),
+  };
+}
+
+/**
+ * Explicit Edit Property entry params — sets mode="edit" with listingId
+ * and clears any previous draft/reset params.
+ */
+export function editListingParams(editingProperty, initialStep = 1) {
+  const listingId = resolveEditingListingId({ editingProperty });
+  return {
+    mode: "edit",
+    editingProperty: editingProperty || null,
+    listingId: listingId ?? undefined,
+    listing_id: undefined,
+    initialStep,
+    draftId: null,
+    draft: null,
+    resetForm: undefined,
+    openStamp: undefined,
+  };
+}
+
+/**
+ * Deterministically resolve OwnerAddPropertyScreen's active mode:
+ * "create" | "draft" | "edit".
+ *
+ * Explicit resetForm/mode="create" always wins (even if stale keys coexist);
+ * explicit mode="draft" and mode="edit" are isolated from each other; legacy
+ * callers without `mode` keep working cleanly.
+ */
+export function resolveAddPropertyMode(routeParams) {
+  if (!routeParams || routeParams.resetForm || routeParams.mode === "create") {
+    return { mode: "create", listingId: null, draftId: null };
+  }
+  if (routeParams.mode === "draft") {
+    const draftId = routeParams.draftId ?? routeParams.draft?.id ?? null;
+    return { mode: "draft", listingId: null, draftId };
+  }
+  if (routeParams.mode === "edit") {
+    const listingId = resolveEditingListingId({
+      ...routeParams,
+      mode: "edit",
+    });
+    return { mode: "edit", listingId, draftId: null };
+  }
+  const listingId = resolveEditingListingId(routeParams);
+  if (listingId !== null || routeParams.editingProperty) {
+    return { mode: "edit", listingId, draftId: null };
+  }
+  const draftId = routeParams.draftId ?? routeParams.draft?.id ?? null;
+  if (draftId !== null) {
+    return { mode: "draft", listingId: null, draftId };
+  }
+  return { mode: "create", listingId: null, draftId: null };
 }
 
 /**
@@ -1267,7 +1709,7 @@ function _paiseToStr(paise) {
 }
 
 function _isoToFormDate(iso) {
-  if (!iso) return "Immediately";
+  if (!iso) return "";
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
   if (!m) return String(iso);
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
@@ -1314,23 +1756,26 @@ export function toEditForm(detail) {
   const tx = String(detail.transaction_type || "RENT").toUpperCase();
   const lookingTo = tx === "LEASE" ? "Lease" : tx === "RESALE" ? "Resale" : tx === "BUY" ? "New" : "Rent";
   const category = detail.property_type === "COMMERCIAL" ? "Commercial" : "Residential";
+  const rawSubtype = typeof detail.property_subtype === "string" ? detail.property_subtype.trim() : "";
   let propertyType = "Apartment";
   if (category === "Commercial") {
-    propertyType = "Office";
-  } else if (detail.property_type === "VILLA") {
-    propertyType = "Villa";
-  } else if (detail.property_type === "HOUSE") {
-    propertyType = "Home";
+    propertyType = rawSubtype || "Office";
+  } else if (detail.property_type === "VILLA" || detail.property_type === "HOUSE") {
+    propertyType = "Home / Villa";
   } else if (detail.property_type === "PLOT") {
     propertyType = "Plot";
   } else if (detail.property_type === "AGRICULTURAL_LAND") {
     propertyType = "Land";
+  } else if (rawSubtype === "Builder Floor" || (!rawSubtype && /\bbuilder\s*floor\b/i.test(String(detail.title || "")))) {
+    propertyType = "Builder Floor";
+  } else if (rawSubtype === "Studio Apartment" || (!rawSubtype && /\bstudio\s*apartment\b/i.test(String(detail.title || "")))) {
+    propertyType = "Studio Apartment";
   }
   const bd = detail.bedrooms;
   const bhk = category !== "Residential" || propertyType === "Plot" || propertyType === "Land"
     ? "N/A"
     : bd === 1 ? "1 BHK" : bd === 2 ? "2 BHK" : bd === 3 ? "3 BHK"
-    : bd === 4 ? "4 BHK" : typeof bd === "number" && bd >= 5 ? "4+ BHK" : "2 BHK";
+    : bd === 4 ? "4 BHK" : typeof bd === "number" && bd >= 5 ? "4+ BHK" : "";
   const terms = detail.rent_terms || {};
   const furnishingMap = { UNFURNISHED: "Unfurnished", SEMI_FURNISHED: "Semi-Furnished", FURNISHED: "Furnished" };
   const powerMap = { NONE: "None", PARTIAL: "Partial", FULL: "Full" };
@@ -1352,6 +1797,8 @@ export function toEditForm(detail) {
     bhk,
     phoneNumber: detail.contact_phone || "",
     email: detail.contact_email || "",
+    state: detail.state || "",
+    stateCode: detail.state_code || "",
     city: detail.city || "",
     district: detail.district || "",
     locality: detail.locality || "",
@@ -1360,6 +1807,10 @@ export function toEditForm(detail) {
     apartmentSociety: detail.society_name || "",
     houseNo: detail.house_no || "",
     landmark: detail.landmark || "",
+    // Saved RERA answer: hasRera "Yes" | "No" | "" (not answered).
+    ...reraFromListing(detail),
+    // Saved exact pin (null for legacy listings without one).
+    propertyLocation: locationFromListing(detail),
     bedrooms: detail.bedrooms === undefined || detail.bedrooms === null ? "" : String(detail.bedrooms),
     bathrooms: _countChip(detail.bathrooms, 5, "4+"),
     balconies: _countChip(detail.balconies, 4, "3+"),
@@ -1370,9 +1821,9 @@ export function toEditForm(detail) {
     totalFloors: detail.total_floors === undefined || detail.total_floors === null ? "" : String(detail.total_floors),
     floorOn: detail.floor_on || "",
     duplex: detail.is_duplex ? "Yes" : "No",
-    availabilityStatus: availMap[detail.construction_status] || "Ready to Move",
+    availabilityStatus: availMap[detail.construction_status] || "",
     propertyAge: detail.property_age_band || "",
-    monthlyRent: _paiseToStr(detail.price_paise) || "0",
+    monthlyRent: _paiseToStr(detail.price_paise),
     securityDeposit: _paiseToStr(terms.security_deposit_paise),
     maintenanceCharges: _paiseToStr(terms.maintenance_paise),
     maintenanceFrequency: maintMap[terms.maintenance_period] || "",
@@ -1397,7 +1848,7 @@ export function toEditForm(detail) {
     photosList: photos.map((p, idx) => ({
       id: p && p.id !== undefined && p.id !== null ? `remote-${p.id}` : `remote-idx-${idx}`,
       mediaId: p && p.id !== undefined && p.id !== null ? p.id : null,
-      url: p ? p.url : "",
+      url: p && p.url ? resolveOwnerMediaUrl(p.url) : "",
       fileName: null,
       mimeType: null,
       fileSize: null,
@@ -1437,12 +1888,23 @@ export function toOwnerProperty(apiListing) {
     purpose: apiListing.transaction_type,
     category: apiListing.property_type === "COMMERCIAL" ? "Commercial" : "Residential",
     propertyType: apiListing.property_type,
+    propertySubtype: apiListing.property_subtype || null,
     price: isRent ? apiListing.price_paise / 100 : apiListing.price_paise / 100,
     priceFormatted: apiListing.price_display,
     priceUnit: isRent ? "/ month" : "",
-    city: apiListing.city,
-    locality: apiListing.locality,
+    state: apiListing.state || "",
+    stateCode: apiListing.state_code || "",
+    district: apiListing.district || "",
+    city: apiListing.city || "",
+    locality: apiListing.locality || "",
+    subLocality: apiListing.sub_locality || "",
+    pincode: apiListing.pincode || "",
     address: apiListing.address_line || "",
+    // Saved exact map pin (null for legacy listings without one).
+    location: locationFromListing(apiListing),
+    // RERA (number / "Not registered" / null) and photo-upload readiness.
+    reraLabel: reraDisplay(apiListing),
+    photoUploadPending: apiListing.photo_upload_pending === true,
     builtUpArea: apiListing.area_value ? `${apiListing.area_value} ${apiListing.area_unit || "sqft"}` : "",
     bedrooms: apiListing.bedrooms !== null ? String(apiListing.bedrooms) : "",
     bathrooms: apiListing.bathrooms !== null ? String(apiListing.bathrooms) : "",
@@ -1468,7 +1930,7 @@ export function toOwnerProperty(apiListing) {
     maintenance: apiListing.rent_terms?.maintenance_paise ? apiListing.rent_terms.maintenance_paise / 100 : null,
     availableFrom: apiListing.rent_terms?.available_from || "",
     amenities: (apiListing.amenities || []).map((a) => (typeof a === "string" ? a : a?.name || a?.label)).filter(Boolean),
-    photos: (apiListing.photos || []).map((p) => ({ url: p.url, category: p.category })),
+    photos: (apiListing.photos || []).map((p) => ({ url: resolveOwnerMediaUrl(p.url), category: p.category })),
     // UI status buckets mirror the backend state machine: terminal
     // SOLD/RENTED/LEASED read as closed (off-market); only VERIFIED+AVAILABLE
     // is active. PENDING/REJECTED/CLOSED/EXPIRED keep their own buckets.
@@ -1482,8 +1944,13 @@ export function toOwnerProperty(apiListing) {
     verification_status: apiListing.verification_status,
     listing_status: apiListing.listing_status,
     removed: apiListing.removed === true,
-    images: Array.isArray(apiListing.gallery) && apiListing.gallery.length ? apiListing.gallery : [coverPhoto],
-    coverPhoto,
+    images:
+      Array.isArray(apiListing.gallery) && apiListing.gallery.length
+        ? apiListing.gallery.map(resolveOwnerMediaUrl).filter(Boolean)
+        : coverPhoto
+        ? [resolveOwnerMediaUrl(coverPhoto)]
+        : [],
+    coverPhoto: resolveOwnerMediaUrl(coverPhoto),
     description: apiListing.description || "",
     // Enquiry/visit totals come from the backend's owner-scoped counters
     // (all statuses); views have no backend counter yet. `calls` is the

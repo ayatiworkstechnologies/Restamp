@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -18,29 +18,33 @@ import {
   CheckCircle2,
   Clock,
   MapPin,
-  RotateCcw,
   User,
   XCircle,
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
-import ScheduleVisitModal from "../../buyer/components/ScheduleVisitModal.js";
 import StatusBadge from "../components/StatusBadge.js";
 import LeadSourceBadge from "../components/LeadSourceBadge.js";
 import EmptyState from "../components/EmptyState.js";
 import {
+  VISIT_ACTION_STATUS,
+  fetchOwnerVisit,
   fetchOwnerVisits,
+  hasAnyVisitAction,
   toUiVisit,
-  toVisitPayload,
-  toScheduleModalInitial,
   updateOwnerVisit,
 } from "../../../shared/api/visits.js";
 import { getVisitDisplay } from "../../../shared/utils/visitStatus.js";
 import {
-  ownerRescheduleLabel,
-  ownerRescheduleSuccess,
+  OWNER_VISITS_PAGE_SIZE,
+  hasMoreOwnerVisits,
+  highlightVisitId,
+  matchesOwnerVisitFilter,
+  mergeVisitPages,
   ownerVisitActions,
-  isClosedLeadError,
   ownerVisitErrorMessage,
+  ownerVisitSuccess,
+  pinHighlightedVisit,
+  replaceVisit,
 } from "../utils/ownerVisits.js";
 
 const FILTERS = [
@@ -51,34 +55,88 @@ const FILTERS = [
   { id: "closed", label: "Closed" },
 ];
 
-function matchesFilter(visit, filter) {
-  const status = String(visit?.serverStatus || "").toUpperCase();
-  if (filter === "all") return true;
-  if (filter === "awaiting") return status === "REQUESTED" || status === "PROPOSED";
-  if (filter === "upcoming") return status === "CONFIRMED";
-  if (filter === "completed") return status === "COMPLETED";
-  if (filter === "closed") return status === "DECLINED" || status === "CANCELLED";
-  return true;
+// Confirmation dialog copy per action. Every action sends exactly the one
+// status in VISIT_ACTION_STATUS, and only when the server offered its flag.
+const ACTION_COPY = {
+  confirm: { title: "Confirm Site Visit", button: "Confirm", destructive: false },
+  reject: { title: "Reject Visit Request", button: "Reject", destructive: true },
+  decline: { title: "Decline Visit Request", button: "Decline", destructive: true },
+  cancel: { title: "Cancel Site Visit", button: "Cancel Visit", destructive: true },
+  complete: { title: "Complete Site Visit", button: "Complete", destructive: false },
+};
+
+function actionMessage(action, visit) {
+  switch (action) {
+    case "confirm":
+      return `Confirm the visit on ${visit.date} at ${visit.time}?`;
+    case "reject":
+      return "Reject this visit request? The buyer will be notified.";
+    case "decline":
+      return "Decline this visit request? The buyer will be notified.";
+    case "complete":
+      return "Mark this confirmed visit as completed?";
+    default:
+      return "Cancel this site visit? The buyer will be notified.";
+  }
 }
 
-export default function OwnerVisitsScreen({ navigation }) {
+export default function OwnerVisitsScreen({ navigation, route }) {
+  // D5: a visit notification opens this screen with its visit id; that
+  // visit is highlighted and shown first (fetched on its own if it is not
+  // on a loaded page).
+  const targetVisitId = highlightVisitId(route?.params?.visitId);
   const [visits, setVisits] = useState([]);
+  const [total, setTotal] = useState(null);
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [filter, setFilter] = useState("awaiting");
+  const [moreError, setMoreError] = useState(false);
+  const [filter, setFilter] = useState(targetVisitId ? "all" : "awaiting");
   const [busyVisitId, setBusyVisitId] = useState(null);
-  const [rescheduleVisit, setRescheduleVisit] = useState(null);
+  const [highlightId, setHighlightId] = useState(targetVisitId);
+  const [highlightMissing, setHighlightMissing] = useState(false);
+  // Synchronous in-flight guard: state updates are async, so a fast double
+  // tap could otherwise send the same PATCH twice.
+  const inFlight = useRef(false);
 
+  // A new notification tap while the screen is open retargets it.
+  useEffect(() => {
+    if (targetVisitId) {
+      setHighlightId(targetVisitId);
+      setHighlightMissing(false);
+      setFilter("all");
+    }
+  }, [targetVisitId]);
+
+  // Fetch the highlighted visit on its own when the loaded pages miss it.
+  const ensureHighlighted = useCallback((rows, id) => {
+    if (!id || rows.some((v) => v.id === id)) return;
+    fetchOwnerVisit(id).then(
+      (row) => {
+        setVisits((current) => replaceVisit(current, id, toUiVisit(row)));
+        setHighlightMissing(false);
+      },
+      () => setHighlightMissing(true)
+    );
+  }, []);
+
+  // Page 1 (first load, focus, pull-to-refresh) resets the list.
   const loadVisits = useCallback((isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
-    return fetchOwnerVisits({ page: 1, pageSize: 50 }).then(
+    return fetchOwnerVisits({ page: 1, pageSize: OWNER_VISITS_PAGE_SIZE }).then(
       (response) => {
-        setVisits((response?.items || []).map(toUiVisit));
+        const rows = (response?.items || []).map(toUiVisit);
+        setVisits(rows);
+        setTotal(Number.isFinite(Number(response?.total)) ? Number(response.total) : rows.length);
+        setPage(1);
         setLoadError(false);
+        setMoreError(false);
         setLoading(false);
         setRefreshing(false);
+        ensureHighlighted(rows, highlightId);
       },
       () => {
         setLoadError(true);
@@ -86,7 +144,26 @@ export default function OwnerVisitsScreen({ navigation }) {
         setRefreshing(false);
       }
     );
-  }, []);
+  }, [ensureHighlighted, highlightId]);
+
+  // D6: the next server page, merged without duplicates.
+  const loadMore = useCallback(() => {
+    if (loadingMore || !hasMoreOwnerVisits(visits.length, total)) return;
+    setLoadingMore(true);
+    fetchOwnerVisits({ page: page + 1, pageSize: OWNER_VISITS_PAGE_SIZE }).then(
+      (response) => {
+        setVisits((current) => mergeVisitPages(current, (response?.items || []).map(toUiVisit)));
+        if (Number.isFinite(Number(response?.total))) setTotal(Number(response.total));
+        setPage((p) => p + 1);
+        setMoreError(false);
+        setLoadingMore(false);
+      },
+      () => {
+        setMoreError(true);
+        setLoadingMore(false);
+      }
+    );
+  }, [loadingMore, page, total, visits.length]);
 
   useFocusEffect(
     useCallback(() => {
@@ -94,152 +171,105 @@ export default function OwnerVisitsScreen({ navigation }) {
     }, [loadVisits])
   );
 
+  // Re-read ONE visit from the server (after a write, or after a refusal),
+  // so its status and buttons are the server's current truth. A 404 means it
+  // is no longer ours to see: drop it.
+  const refreshVisit = useCallback(async (visitId) => {
+    try {
+      const row = await fetchOwnerVisit(visitId);
+      setVisits((current) => replaceVisit(current, visitId, toUiVisit(row)));
+    } catch (error) {
+      if (error?.status === 404) setVisits((current) => replaceVisit(current, visitId, null));
+    }
+  }, []);
+
   const counts = useMemo(() => {
     const next = {};
     FILTERS.forEach((item) => {
-      next[item.id] = visits.filter((visit) => matchesFilter(visit, item.id)).length;
+      next[item.id] = visits.filter((visit) => matchesOwnerVisitFilter(visit, item.id)).length;
     });
     return next;
   }, [visits]);
 
   const visibleVisits = useMemo(
-    () => visits.filter((visit) => matchesFilter(visit, filter)),
-    [visits, filter]
+    () => pinHighlightedVisit(visits.filter((visit) => matchesOwnerVisitFilter(visit, filter)), highlightId),
+    [visits, filter, highlightId]
   );
 
-  const applyStatus = async (visit, status, action) => {
-    if (typeof visit?.id !== "number" || busyVisitId !== null) return;
+  const applyAction = async (visit, action) => {
+    const status = VISIT_ACTION_STATUS[action];
+    // Re-check the flag at send time: only a server-offered action is sent.
+    if (typeof visit?.id !== "number" || !status || !ownerVisitActions(visit)[action]) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusyVisitId(visit.id);
     try {
-      await updateOwnerVisit(visit.id, { status });
-      await loadVisits();
+      const row = await updateOwnerVisit(visit.id, { status });
+      if (row && row.id === visit.id) {
+        setVisits((current) => replaceVisit(current, visit.id, toUiVisit(row)));
+      } else {
+        await refreshVisit(visit.id);
+      }
+      const done = ownerVisitSuccess(status);
+      Alert.alert(done.title, done.message);
     } catch (error) {
       const copy = ownerVisitErrorMessage(error, action);
       Alert.alert(copy.title, copy.message);
-      // Closed with its lead (possibly from another screen): show real state.
-      if (isClosedLeadError(error)) loadVisits();
+      // The visit may have changed elsewhere (refused transition, closed
+      // lead, buyer cancelled): show its real state and fresh buttons.
+      if (error?.status !== 401 && error?.kind !== "login") await refreshVisit(visit.id);
     } finally {
+      inFlight.current = false;
       setBusyVisitId(null);
     }
   };
 
-  const confirmStatus = (visit, status, action) => {
-    const isComplete = status === "COMPLETED";
-    const isDecline = status === "DECLINED";
-    const title = isComplete
-      ? "Complete Site Visit"
-      : isDecline
-        ? "Decline Visit Request"
-        : status === "CONFIRMED"
-          ? "Confirm Site Visit"
-          : "Cancel Site Visit";
-    const message = isComplete
-      ? "Mark this confirmed visit as completed?"
-      : isDecline
-        ? "Decline this buyer-requested visit? The buyer can request another time."
-        : status === "CONFIRMED"
-          ? `Confirm the visit on ${visit.date} at ${visit.time}?`
-          : "Cancel this site visit?";
-    Alert.alert(title, message, [
+  const confirmAction = (visit, action) => {
+    const copy = ACTION_COPY[action];
+    if (!copy || inFlight.current) return;
+    Alert.alert(copy.title, actionMessage(action, visit), [
       { text: "Not Now", style: "cancel" },
       {
-        text: isComplete ? "Complete" : isDecline ? "Decline" : status === "CONFIRMED" ? "Confirm" : "Cancel Visit",
-        style: isDecline || status === "CANCELLED" ? "destructive" : "default",
-        onPress: () => applyStatus(visit, status, action),
+        text: copy.button,
+        style: copy.destructive ? "destructive" : "default",
+        onPress: () => applyAction(visit, action),
       },
     ]);
   };
 
-  const submitReschedule = async (data) => {
-    const visit = rescheduleVisit;
-    if (!visit || typeof visit.id !== "number") return;
-    let scheduledAtISO;
-    try {
-      scheduledAtISO = toVisitPayload({ date: data?.date || data?.fullDate, time: data?.time }).scheduled_at;
-    } catch (error) {
-      Alert.alert("Invalid Date/Time", error?.message || "Please choose a future date and time.");
-      return;
-    }
-    setRescheduleVisit(null);
-    setBusyVisitId(visit.id);
-    try {
-      // §E: explicit UTC for the time; the note rides along only when the
-      // owner edited it in the modal (an emptied note is PATCHed as "" so the
-      // server clears it). A pure time change never rewrites the note.
-      const noteChanged = String(data?.note ?? "") !== String(visit.note ?? "");
-      await updateOwnerVisit(visit.id, {
-        scheduledAtISO,
-        ...(noteChanged ? { note: data?.note ?? "" } : {}),
-      });
-      await loadVisits();
-      const done = ownerRescheduleSuccess(visit.serverStatus);
-      Alert.alert(done.title, done.message);
-    } catch (error) {
-      const copy = ownerVisitErrorMessage(error, "reschedule");
-      Alert.alert(copy.title, copy.message);
-      if (isClosedLeadError(error)) loadVisits();
-    } finally {
-      setBusyVisitId(null);
-    }
-  };
-
   const renderActions = (visit) => {
-    const actions = ownerVisitActions(visit.serverStatus);
-    if (!actions.confirm && !actions.decline && !actions.reschedule && !actions.complete && !actions.cancel) {
-      return null;
-    }
+    // D1: exactly the server's per-viewer flags; none -> no buttons.
+    const actions = ownerVisitActions(visit);
+    if (!hasAnyVisitAction(actions)) return null;
+    const busy = busyVisitId !== null;
+    const button = (action, label, kind) => {
+      const primary = kind === "primary";
+      return (
+        <TouchableOpacity
+          key={action}
+          style={[primary ? styles.primaryAction : styles.dangerAction, busy && styles.actionDisabled]}
+          onPress={() => confirmAction(visit, action)}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: busy }}
+        >
+          {primary ? (
+            <CheckCircle2 size={14} color="#FFFFFF" style={{ marginRight: 5 }} />
+          ) : (
+            <XCircle size={14} color="#DC2626" style={{ marginRight: 5 }} />
+          )}
+          <Text style={primary ? styles.primaryActionText : styles.dangerActionText}>{label}</Text>
+        </TouchableOpacity>
+      );
+    };
     return (
       <View style={styles.actionsRow}>
-        {actions.confirm && (
-          <TouchableOpacity
-            style={styles.primaryAction}
-            onPress={() => confirmStatus(visit, "CONFIRMED", "confirm")}
-            disabled={busyVisitId !== null}
-          >
-            <CheckCircle2 size={14} color="#FFFFFF" style={{ marginRight: 5 }} />
-            <Text style={styles.primaryActionText}>Confirm</Text>
-          </TouchableOpacity>
-        )}
-        {actions.complete && (
-          <TouchableOpacity
-            style={styles.primaryAction}
-            onPress={() => confirmStatus(visit, "COMPLETED", "complete")}
-            disabled={busyVisitId !== null}
-          >
-            <CheckCircle2 size={14} color="#FFFFFF" style={{ marginRight: 5 }} />
-            <Text style={styles.primaryActionText}>Complete</Text>
-          </TouchableOpacity>
-        )}
-        {actions.reschedule && (
-          <TouchableOpacity
-            style={styles.secondaryAction}
-            onPress={() => setRescheduleVisit(visit)}
-            disabled={busyVisitId !== null}
-          >
-            <RotateCcw size={14} color={COLORS.primary} style={{ marginRight: 5 }} />
-            <Text style={styles.secondaryActionText}>{ownerRescheduleLabel(visit.serverStatus)}</Text>
-          </TouchableOpacity>
-        )}
-        {actions.decline && (
-          <TouchableOpacity
-            style={styles.dangerAction}
-            onPress={() => confirmStatus(visit, "DECLINED", "decline")}
-            disabled={busyVisitId !== null}
-          >
-            <XCircle size={14} color="#DC2626" style={{ marginRight: 5 }} />
-            <Text style={styles.dangerActionText}>Decline</Text>
-          </TouchableOpacity>
-        )}
-        {actions.cancel && (
-          <TouchableOpacity
-            style={styles.dangerAction}
-            onPress={() => confirmStatus(visit, "CANCELLED", "cancel")}
-            disabled={busyVisitId !== null}
-          >
-            <XCircle size={14} color="#DC2626" style={{ marginRight: 5 }} />
-            <Text style={styles.dangerActionText}>Cancel</Text>
-          </TouchableOpacity>
-        )}
+        {actions.confirm && button("confirm", "Confirm", "primary")}
+        {actions.complete && button("complete", "Complete", "primary")}
+        {actions.reject && button("reject", "Reject", "danger")}
+        {actions.decline && button("decline", "Decline", "danger")}
+        {actions.cancel && button("cancel", "Cancel", "danger")}
+        {busyVisitId === visit.id ? <ActivityIndicator size="small" color={COLORS.primary} /> : null}
       </View>
     );
   };
@@ -272,7 +302,7 @@ export default function OwnerVisitsScreen({ navigation }) {
           ) : null}
           <Text style={styles.pageTitle}>Site Visits</Text>
           <Text style={styles.pageSubtitle}>
-            Confirm buyer requests, propose times, and close completed visits.
+            Confirm or reject visit requests and close completed visits.
           </Text>
         </View>
 
@@ -312,7 +342,15 @@ export default function OwnerVisitsScreen({ navigation }) {
             buttonTitle="Retry"
             onButtonPress={() => loadVisits()}
           />
-        ) : visibleVisits.length === 0 ? (
+        ) : null}
+
+        {highlightMissing ? (
+          <Text style={styles.inlineNotice}>
+            That visit is no longer available. It may have been removed or closed.
+          </Text>
+        ) : null}
+
+        {(loading && visits.length === 0) || (loadError && visits.length === 0) ? null : visibleVisits.length === 0 ? (
           <EmptyState
             icon={Calendar}
             title="No site visits here"
@@ -323,14 +361,17 @@ export default function OwnerVisitsScreen({ navigation }) {
           <View style={styles.list}>
             {visibleVisits.map((visit) => {
               // §C display state: labels/colors from visitStatus.js (owner
-              // wording), including "Rescheduled". Actions follow the server
-              // status, never this display label.
+              // wording). Actions follow the server's flags, never this label.
               const visitDisplay = getVisitDisplay(visit, "owner");
+              const highlighted = highlightId != null && visit.id === highlightId;
               const locationParts = [visit.propertyLocality, visit.propertyCity]
                 .filter(Boolean)
                 .join(", ");
               return (
-              <View key={visit.id} style={[styles.card, visit.requesterRole && styles.cardTagged]}>
+              <View
+                key={visit.id}
+                style={[styles.card, visit.requesterRole && styles.cardTagged, highlighted && styles.cardHighlighted]}
+              >
                 {/* Corner tag: requested by a Buyer or an Agent (backend requester_role). */}
                 <LeadSourceBadge sourceRole={visit.requesterRole} inset={14} />
                 <View style={styles.cardHeader}>
@@ -383,19 +424,30 @@ export default function OwnerVisitsScreen({ navigation }) {
             })}
           </View>
         )}
-      </ScrollView>
 
-      <ScheduleVisitModal
-        key={rescheduleVisit ? `visit-${rescheduleVisit.id}-${rescheduleVisit.scheduledAt}` : "none"}
-        visible={!!rescheduleVisit}
-        onClose={() => setRescheduleVisit(null)}
-        title="Reschedule Visit"
-        property={{ title: rescheduleVisit?.propertyTitle || "Property visit", location: "" }}
-        // §C/§E: a reschedule starts from the visit's own agreed values —
-        // date, slot time, and the existing shared note — via toScheduleModalInitial.
-        {...toScheduleModalInitial(rescheduleVisit || {})}
-        onConfirm={submitReschedule}
-      />
+        {/* D6: more server pages (counts above cover the loaded rows). */}
+        {!loadError && hasMoreOwnerVisits(visits.length, total) ? (
+          <View style={styles.moreBox}>
+            {moreError ? (
+              <Text style={styles.inlineNotice}>Couldn't load more visits. Check your connection.</Text>
+            ) : null}
+            <TouchableOpacity
+              style={[styles.moreButton, loadingMore && styles.actionDisabled]}
+              onPress={loadMore}
+              disabled={loadingMore}
+              accessibilityRole="button"
+            >
+              {loadingMore ? (
+                <ActivityIndicator size="small" color={COLORS.primary} />
+              ) : (
+                <Text style={styles.moreButtonText}>
+                  {moreError ? "Retry" : `Load more (${visits.length} of ${total})`}
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        ) : null}
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -520,4 +572,18 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   dangerActionText: { color: "#DC2626", fontSize: 12, fontWeight: "600" },
+  actionDisabled: { opacity: 0.5 },
+  cardHighlighted: { borderColor: COLORS.primary, borderWidth: 2, backgroundColor: COLORS.primaryLight },
+  inlineNotice: { paddingHorizontal: 20, paddingVertical: 8, fontSize: 12, color: COLORS.textSecondary },
+  moreBox: { paddingHorizontal: 20, paddingTop: 16, alignItems: "center" },
+  moreButton: {
+    minWidth: 160,
+    alignItems: "center",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  moreButtonText: { color: COLORS.primary, fontSize: 13, fontWeight: "600" },
 });

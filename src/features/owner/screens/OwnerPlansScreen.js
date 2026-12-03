@@ -11,6 +11,8 @@ import {
   ShieldCheck,
 } from "../../../shared/components/HugeIcon.js";
 import { useOwner } from "../context/OwnerContext.js";
+import { useAuth } from "../../auth/context/AuthContext.js";
+import { enterBuyerFlow } from "../../../shared/api/users.js";
 import PlanCard from "../../../shared/components/PlanCard.js";
 import PaymentHeader from "../../../shared/components/PaymentHeader.js";
 
@@ -30,6 +32,7 @@ export { OWNER_PLANS };
 export default function OwnerPlansScreen({ navigation }) {
   const [propertyCategory, setPropertyCategory] = useState("residential");
   const { setSelectedPlanForCheckout } = useOwner();
+  const auth = useAuth();
 
   const currentPlans = OWNER_PLANS_LIST;
 
@@ -41,11 +44,11 @@ export default function OwnerPlansScreen({ navigation }) {
     navigation.navigate("OwnerPlanConfirm", { plan });
   };
 
-  const handleBackToBuyer = () => {
+  const handleBackToBuyer = async () => {
     if (navigation.canGoBack()) {
       navigation.goBack();
     } else {
-      navigation.reset({ index: 0, routes: [{ name: "MainTabs" }] });
+      await enterBuyerFlow(navigation, auth);
     }
   };
 

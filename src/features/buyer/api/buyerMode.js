@@ -18,17 +18,92 @@
  */
 import { apiGetAuth, apiPost, getAuthTokenSync } from "../../../shared/api/client.js";
 import {
+  buyerModeError,
   createBuyerModeGuard,
   isRoleGateError,
   isBuyerRole,
   isBuyerCapableRole,
 } from "./buyerModeCore.js";
 
+// Subscribers to the server-confirmed role (the notification store binds its
+// audience to it, so a mode can never be read from a stale profile).
+let roleListeners = [];
+
 const guard = createBuyerModeGuard({
   getToken: getAuthTokenSync,
   fetchRole: () => apiGetAuth("/users/me/role"),
   setRole: (role) => apiPost("/users/me/role", { role }),
+  onChange: (state) => {
+    roleListeners.forEach((fn) => {
+      try {
+        fn(state);
+      } catch {
+        // a listener failure never breaks role handling
+      }
+    });
+  },
 });
+
+/**
+ * Current server-confirmed role state: { role, known, epoch }. `known` is
+ * false after logout, a new login (until /auth/me answers) and any failed or
+ * uncertain role switch — consumers must then wait, not guess.
+ */
+export function getServerRoleState() {
+  return guard.getRoleState();
+}
+
+export function subscribeServerRole(fn) {
+  roleListeners.push(fn);
+  return () => {
+    roleListeners = roleListeners.filter((l) => l !== fn);
+  };
+}
+
+/** Epoch to pass to noteServerRoleIfCurrent for an answer requested now. */
+export function getRoleEpoch() {
+  return guard.getEpoch();
+}
+
+/**
+ * Record a server role answer only if nothing invalidated the role since the
+ * request started (logout, a new login, an uncertain switch). Returns whether
+ * it was recorded.
+ */
+export function noteServerRoleIfCurrent(role, startEpoch) {
+  return guard.noteServerRoleIfCurrent(role, startEpoch);
+}
+
+let resolveInFlight = null;
+let resolveInFlightEpoch = -1;
+
+/**
+ * Re-read the current role from the server (GET /users/me/role — read-only,
+ * it never changes the role). Used when the role is unknown; concurrent
+ * callers share one request. Resolves the role, or rejects (role stays
+ * unknown). A late answer from before a logout/login is ignored.
+ */
+export function resolveServerRole() {
+  if (!getAuthTokenSync()) return Promise.reject(buyerModeError("Not signed in", "login"));
+  const startEpoch = guard.getEpoch();
+  // Share only a request from the SAME role epoch: one started before a
+  // logout/login/invalidation can only answer stale and must not be reused.
+  if (resolveInFlight && resolveInFlightEpoch === startEpoch) return resolveInFlight;
+  const p = apiGetAuth("/users/me/role")
+    .then((resp) => {
+      const role = resp && resp.role;
+      if (!guard.noteServerRoleIfCurrent(role, startEpoch)) {
+        throw buyerModeError("Role answer is stale", "stale");
+      }
+      return guard.getConfirmedRole();
+    })
+    .finally(() => {
+      if (resolveInFlight === p) resolveInFlight = null;
+    });
+  resolveInFlight = p;
+  resolveInFlightEpoch = startEpoch;
+  return p;
+}
 
 /**
  * Record a role the server has just confirmed (login, profile refresh, or an

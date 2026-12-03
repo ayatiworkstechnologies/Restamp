@@ -1,14 +1,16 @@
 // Regression tests for the shared visit helpers (CONTRACT.md §C/§E, P0).
 // Run with: node scripts/visit-status.test.mjs  (plain node, no deps)
 // Covers: src/utils/visitStatus.js labels/colors for every status and viewer,
-// the "Rescheduled" display rule; src/api/visits.js names (chosen names only,
-// never phone-shaped), locality/type, rescheduled_at as UTC, PATCH `note`
-// handling, and toScheduleModalInitial; source wiring of StatusBadge and
-// ScheduleVisitModal (React components cannot run in this harness).
+// the "Rescheduled" display rule (legacy rows), PENDING/REJECTED (M6);
+// src/api/visits.js names (chosen names only, never phone-shaped),
+// locality/type, rescheduled_at as UTC, the server `actions` flags, and
+// status-only PATCH bodies (no rescheduling, no note edits); source wiring of
+// StatusBadge and ScheduleVisitModal (React components cannot run here).
 //
 // Deterministic time zone (Asia/Kolkata); network stubbed via global.fetch.
 process.env.TZ = "Asia/Kolkata";
 
+import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -18,7 +20,7 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
 const tmp = mkdtempSync(join(tmpdir(), "visit-status-test-"));
 for (const d of ["api", "utils", "constants"]) mkdirSync(join(tmp, d));
-copyFileSync(join(SRC, "shared", "api", "client.js"), join(tmp, "api", "client.js"));
+stageApiClient(join(tmp, "api"));
 copyFileSync(join(SRC, "features", "buyer", "api", "buyerMode.js"), join(tmp, "api", "buyerMode.js"));
 copyFileSync(join(SRC, "features", "buyer", "api", "buyerModeCore.js"), join(tmp, "api", "buyerModeCore.js"));
 writeFileSync(
@@ -40,6 +42,8 @@ writeFileSync(
     .replace(/from "[^"]*colors(\.js)?"/g, 'from "../constants/colors.js"')
 );
 copyFileSync(join(SRC, "shared", "constants", "colors.js"), join(tmp, "constants", "colors.js"));
+// visits.js imports ../constants/features.js (PARTNER_LABEL): stage the real module.
+copyFileSync(join(SRC, "shared", "constants", "features.js"), join(tmp, "constants", "features.js"));
 
 const client = await import(join(tmp, "api", "client.js"));
 const buyerMode = await import(join(tmp, "api", "buyerMode.js"));
@@ -64,6 +68,8 @@ const { getVisitDisplay, isVisitRescheduled, VISIT_TONES } = status;
 // --- 1. Display state and colors (contract §C table) -------------------------------
 {
   const expect = {
+    PENDING: ["visit_pending", "orange"],
+    REJECTED: ["visit_rejected", "red"],
     REQUESTED: ["requested", "orange"],
     PROPOSED: ["proposed", "orange"],
     CONFIRMED: ["confirmed", "green"],
@@ -86,6 +92,23 @@ const { getVisitDisplay, isVisitRescheduled, VISIT_TONES } = status;
       getVisitDisplay({ serverStatus: "REQUESTED" }, "owner").label === "Requested by buyer" &&
       getVisitDisplay({ serverStatus: "REQUESTED" }, "buyer").label === "Requested"
   );
+  check(
+    "S6b M6 D7: PENDING reads 'Awaiting owner' to the buyer, 'Awaiting your decision' to the owner/Dealer",
+    getVisitDisplay({ serverStatus: "PENDING" }, "buyer").label === "Awaiting owner" &&
+      getVisitDisplay({ serverStatus: "PENDING" }, "owner").label === "Awaiting your decision"
+  );
+  check("S6c REJECTED is labelled 'Rejected' for both sides", getVisitDisplay({ serverStatus: "REJECTED" }, "buyer").label === "Rejected" && getVisitDisplay({ serverStatus: "REJECTED" }, "owner").label === "Rejected");
+  check("S6d PENDING/REJECTED are no longer 'Status unavailable'", getVisitDisplay({ status: "pending" }).key !== "unknown" && getVisitDisplay({ status: "rejected" }).key !== "unknown");
+  check(
+    "S6e open vs terminal sets: PENDING open, REJECTED terminal",
+    status.isOpenVisitStatus("PENDING") && status.isOpenVisitStatus("pending") && !status.isOpenVisitStatus("REJECTED") &&
+      status.TERMINAL_VISIT_STATUSES.includes("REJECTED") && ["REQUESTED", "PROPOSED", "CONFIRMED"].every(status.isOpenVisitStatus) &&
+      ["DECLINED", "CANCELLED", "COMPLETED"].every((x) => !status.isOpenVisitStatus(x)) && !status.isOpenVisitStatus(undefined)
+  );
+  check(
+    "S6f visit keys never collide with listing badge keys 'pending'/'rejected'",
+    !("pending" in status.VISIT_TONE_BY_KEY) && !("rejected" in status.VISIT_TONE_BY_KEY)
+  );
   check("S7 raw VisitOut shape accepted (status/rescheduled_at)", getVisitDisplay({ status: "confirmed" }).key === "confirmed");
   const unknown = getVisitDisplay({ serverStatus: "WEIRD" });
   check("S8 unknown/missing status -> honest grey 'Status unavailable'", unknown.key === "unknown" && unknown.label === "Status unavailable" && getVisitDisplay(null).key === "unknown");
@@ -101,6 +124,7 @@ const { getVisitDisplay, isVisitRescheduled, VISIT_TONES } = status;
   for (const s of ["DECLINED", "CANCELLED", "COMPLETED"]) {
     check(`R2 closed ${s} never shows Rescheduled`, getVisitDisplay({ serverStatus: s, rescheduledAt: at }).key === s.toLowerCase() && !isVisitRescheduled({ serverStatus: s, rescheduledAt: at }));
   }
+  check("R2b REJECTED never shows Rescheduled", getVisitDisplay({ serverStatus: "REJECTED", rescheduledAt: at }).key === "visit_rejected");
   check("R3 no rescheduled_at -> plain status", getVisitDisplay({ serverStatus: "CONFIRMED", rescheduledAt: null }).key === "confirmed");
   check("R4 raw rescheduled_at field also works", getVisitDisplay({ status: "CONFIRMED", rescheduled_at: at }).key === "rescheduled");
 }
@@ -120,15 +144,26 @@ const { getVisitDisplay, isVisitRescheduled, VISIT_TONES } = status;
   check("N7 display works on a toUiVisit row", getVisitDisplay(named, "owner").key === "rescheduled" && getVisitDisplay(anon, "owner").key === "confirmed");
   check("N8 old backend without new fields keeps working", visits.toUiVisit({ id: 1, status: "REQUESTED", scheduled_at: null, listing: {} }).propertyLocality === "");
 
-  // --- 4. toScheduleModalInitial: reschedule starts from the agreed visit ----------
-  const init = visits.toScheduleModalInitial(named);
-  check("M1 initial date is the visit instant", init.initialDate instanceof Date && init.initialDate.toISOString() === "2030-12-30T11:00:00.000Z");
-  check("M2 initial time in the modal's slot format", init.initialTime === "04:30 pm", init.initialTime);
-  check("M3 existing note pre-filled", init.initialNote === "Gate 2");
-  const round = visits.toVisitPayload({ date: named.date, time: init.initialTime });
-  check("M4 confirming unchanged values keeps the same UTC instant", round.scheduled_at === "2030-12-30T11:00:00.000Z", round);
-  const empty = visits.toScheduleModalInitial({ scheduledAt: null, note: null });
-  check("M5 no visit time -> modal defaults kept", empty.initialDate === undefined && empty.initialTime === undefined && empty.initialNote === "");
+  // --- 4. Rescheduling removed (M6 D2) ---------------------------------------------
+  check("M1 the reschedule prefill helper is gone", visits.toScheduleModalInitial === undefined);
+  check("M2 REJECTED maps to the closed UI bucket (never 'upcoming')", visits.toUiVisit({ ...base, status: "REJECTED" }).status === "cancelled");
+  check("M3 PENDING maps to the open UI bucket", visits.toUiVisit({ ...base, status: "PENDING" }).status === "upcoming");
+
+  // --- 4b. Server action flags (M6 D1) -----------------------------------------------
+  const all = { can_confirm: true, can_reject: true, can_decline: true, can_cancel: true, can_complete: true };
+  const flagged = visits.toUiVisit({ ...base, actions: all });
+  check("A1 every server flag is preserved", JSON.stringify(flagged.actions) === JSON.stringify({ confirm: true, reject: true, decline: true, cancel: true, complete: true }), flagged.actions);
+  check("A2 missing actions object -> all false", Object.values(anon.actions).every((v) => v === false) && Object.keys(anon.actions).length === 5);
+  const partial = visits.toUiVisit({ ...base, actions: { can_cancel: true } });
+  check("A3 missing individual flags -> false", partial.actions.cancel === true && partial.actions.confirm === false && partial.actions.reject === false);
+  const junk = visits.toUiVisit({ ...base, actions: { can_confirm: "true", can_cancel: 1, can_reject: null, can_complete: {}, can_decline: false } });
+  check("A4 non-boolean flags are false (only exact true counts)", Object.values(junk.actions).every((v) => v === false), junk.actions);
+  check("A5 an array or string actions value -> all false", Object.values(visits.normalizeVisitActions([true])).every((v) => !v) && Object.values(visits.normalizeVisitActions("all")).every((v) => !v));
+  check("A6 hasAnyVisitAction", visits.hasAnyVisitAction(partial.actions) && !visits.hasAnyVisitAction(anon.actions) && !visits.hasAnyVisitAction(null));
+  check(
+    "A7 each action maps to exactly one PATCH status",
+    JSON.stringify(visits.VISIT_ACTION_STATUS) === JSON.stringify({ confirm: "CONFIRMED", reject: "REJECTED", decline: "DECLINED", cancel: "CANCELLED", complete: "COMPLETED" })
+  );
 }
 
 // --- 5. PATCH bodies: note only when given -------------------------------------------
@@ -142,12 +177,16 @@ const { getVisitDisplay, isVisitRescheduled, VISIT_TONES } = status;
   buyerMode.noteServerRole("BUYER");
   await visits.updateOwnerVisit(7, { status: "CONFIRMED" });
   check("P1 status-only PATCH never touches the note", JSON.stringify(sent.at(-1).body) === '{"status":"CONFIRMED"}', sent.at(-1));
-  await visits.updateOwnerVisit(7, { scheduledAtISO: "2030-12-31T05:00:00.000Z", note: "Bring documents" });
-  check("P2 reschedule + note", sent.at(-1).url.endsWith("/owner/visits/7") && sent.at(-1).body.scheduled_at === "2030-12-31T05:00:00.000Z" && sent.at(-1).body.note === "Bring documents");
-  await visits.updateOwnerVisit(7, { note: "" });
-  check("P3 empty string clears the note", sent.at(-1).body.note === "");
-  await visits.updateBuyerVisit(8, { scheduledAtISO: "2030-12-31T05:00:00.000Z", note: "x".repeat(2100) });
-  check("P4 buyer PATCH carries note, capped at 2000", sent.at(-1).url.endsWith("/buyer/visits/8") && sent.at(-1).body.note.length === 2000);
+  await visits.updateOwnerVisit(7, { status: "REJECTED", scheduledAtISO: "2030-12-31T05:00:00.000Z", note: "Bring documents" });
+  check("P2 a time/note passed by mistake is never sent (no rescheduling)", JSON.stringify(sent.at(-1).body) === '{"status":"REJECTED"}', sent.at(-1));
+  await visits.updateBuyerVisit(8, { status: "cancelled" });
+  check("P3 buyer PATCH sends the upper-cased status only", sent.at(-1).url.endsWith("/buyer/visits/8") && JSON.stringify(sent.at(-1).body) === '{"status":"CANCELLED"}');
+  const before = sent.length;
+  let refused = 0;
+  for (const bad of [undefined, "", "PENDING", "RESCHEDULED", "PROPOSED"]) {
+    try { await visits.updateOwnerVisit(7, { status: bad }); } catch { refused += 1; }
+  }
+  check("P4 an unknown/missing status is refused before any request", refused === 5 && sent.length === before);
   client.setAuthToken(null);
 }
 

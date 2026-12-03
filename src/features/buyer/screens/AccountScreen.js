@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -26,13 +26,58 @@ import {
   ChevronRight,
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
+import { useAuth } from "../../auth/context/AuthContext.js";
 import { useWishlist } from "../context/WishlistContext.js";
+import { usePushState } from "../../../shared/data/usePushNotifications.js";
+import {
+  areAnyPushPreferencesEnabled,
+  toggleAllPushPreferences,
+} from "../../../shared/data/pushCore.js";
+import {
+  refreshPushStatus,
+  registerCurrentPushDevice,
+  updatePushPreferences,
+} from "../../../shared/data/pushStore.js";
 
 export default function AccountScreen() {
+  const { isAuthenticated, logout } = useAuth();
   const { wishlist } = useWishlist();
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const pushState = usePushState();
   const [locationEnabled, setLocationEnabled] = useState(true);
   const [currency, setCurrency] = useState("INR (₹)");
+  const [pushError, setPushError] = useState(null);
+
+  const notificationsEnabled = areAnyPushPreferencesEnabled(pushState.preferences);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      refreshPushStatus({ silent: true }).catch(() => {});
+    }
+  }, [isAuthenticated]);
+
+  const handleTogglePushNotifications = async (nextValue) => {
+    setPushError(null);
+    if (!isAuthenticated) {
+      Alert.alert("Sign in required", "Please log in to manage push notification preferences.");
+      return;
+    }
+    const res = await updatePushPreferences(toggleAllPushPreferences(nextValue));
+    if (!res.ok) {
+      const msg = res.error || "Couldn't update push notification preferences.";
+      setPushError(msg);
+      Alert.alert("Push Notifications", msg);
+      return;
+    }
+    if (nextValue) {
+      const reg = await registerCurrentPushDevice({ promptIfNeeded: true });
+      if (reg && reg.reason === "permission_denied") {
+        Alert.alert(
+          "Notifications disabled in settings",
+          "Preferences are saved, but OS notifications are disabled for RESTAMP on this device."
+        );
+      }
+    }
+  };
 
   const currencies = ["INR (₹)", "USD ($)", "EUR (€)", "AED (د.إ)"];
 
@@ -48,7 +93,9 @@ export default function AccountScreen() {
       {
         text: "Log Out",
         style: "destructive",
-        onPress: () => Alert.alert("Logged Out", "You have successfully signed out."),
+        onPress: () => {
+          logout?.().catch?.(() => {});
+        },
       },
     ]);
   };
@@ -185,10 +232,18 @@ export default function AccountScreen() {
               <View style={[styles.iconBox, { backgroundColor: COLORS.primaryLight }]}>
                 <Bell size={18} color={COLORS.primary} />
               </View>
-              <Text style={styles.rowTitle}>Push Notifications</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rowTitle}>Push Notifications</Text>
+                {pushError ? (
+                  <Text style={styles.rowErrorSub}>{pushError}</Text>
+                ) : pushState.permissionStatus === "denied" ? (
+                  <Text style={styles.rowSub}>OS permission denied on this device</Text>
+                ) : null}
+              </View>
               <Switch
                 value={notificationsEnabled}
-                onValueChange={setNotificationsEnabled}
+                onValueChange={handleTogglePushNotifications}
+                disabled={pushState.savingPrefs || pushState.registering}
                 trackColor={{ false: "#D9D9D9", true: COLORS.primary }}
                 thumbColor={COLORS.white}
               />
@@ -453,6 +508,16 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: "500",
     color: COLORS.textPrimary,
+  },
+  rowSub: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  rowErrorSub: {
+    fontSize: 11,
+    color: COLORS.danger,
+    marginTop: 2,
   },
   rowValue: {
     fontSize: 12.5,

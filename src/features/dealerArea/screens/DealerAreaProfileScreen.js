@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   Image,
   Alert,
-  Switch,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -21,6 +20,7 @@ import {
   CreditCard,
   FileText,
   Bell,
+  Mail,
   Globe,
   HelpCircle,
   ChevronRight,
@@ -38,6 +38,8 @@ import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
 import { useAgent } from "../context/DealerAreaContext.js";
 import { planAllowance } from "../utils/dealerAreaCore.js";
 import ConfirmationModal from "../../owner/components/ConfirmationModal.js";
+import { useEmailStatus } from "../../../shared/data/useEmailStatus.js";
+import { emailHeaderText } from "../../../shared/data/emailCore.js";
 
 export default function AgentProfileScreen({ navigation }) {
   const {
@@ -50,9 +52,10 @@ export default function AgentProfileScreen({ navigation }) {
     isPlanExpired,
   } = useAgent();
   const allowance = planAllowance(agentPlan, selectedLocalities, { hasActivePlan, isPlanExpired });
+  // Server-confirmed contact email (same hook as the buyer and owner profiles).
+  const { status: emailStatus } = useEmailStatus();
 
   const [showLogoutModal, setShowLogoutModal] = useState(false);
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
 
   const handleManagePlan = () => {
     navigation.navigate("RolePlans", { lockedTab: "agent" });
@@ -104,7 +107,7 @@ export default function AgentProfileScreen({ navigation }) {
             </View>
 
             <Text style={styles.phoneText}>{agentProfile?.phone || "No phone on file"}</Text>
-            {agentProfile?.email ? <Text style={styles.emailText}>{agentProfile.email}</Text> : null}
+            {emailStatus && emailStatus.email ? <Text style={styles.emailText}>{emailHeaderText(emailStatus)}</Text> : null}
 
             <View style={styles.verifiedBadge}>
               <ShieldCheck size={12} color="#16A34A" style={{ marginRight: 4 }} />
@@ -329,18 +332,19 @@ export default function AgentProfileScreen({ navigation }) {
         <View style={styles.menuGroup}>
           <Text style={styles.groupHeading}>NOTIFICATIONS</Text>
 
-          <View style={[styles.menuRow, { borderBottomWidth: 0 }]}>
+          {/* The old switch here was local-only (nothing was saved). Email
+              preferences are real and server-backed on the shared screen. */}
+          <TouchableOpacity
+            style={[styles.menuRow, { borderBottomWidth: 0 }]}
+            onPress={() => navigation.navigate("EmailSettings")}
+            activeOpacity={0.7}
+          >
             <View style={styles.menuLeft}>
-              <Bell size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>Lead Alerts & Visit Reminders</Text>
+              <Mail size={18} color="#334155" style={styles.menuIcon} />
+              <Text style={styles.menuLabel}>Email & notifications</Text>
             </View>
-            <Switch
-              value={notificationsEnabled}
-              onValueChange={setNotificationsEnabled}
-              trackColor={{ false: "#CBD5E1", true: "#BFDBFE" }}
-              thumbColor={notificationsEnabled ? COLORS.primary : "#F1F5F9"}
-            />
-          </View>
+            <ChevronRight size={16} color="#94A3B8" />
+          </TouchableOpacity>
         </View>
 
         {/* 7. HELP & SUPPORT */}

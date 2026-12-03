@@ -23,8 +23,12 @@ import {
 import COLORS from "../../../shared/constants/colors.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import { formatListingLimit } from "../data/ownerPlans.js";
+import { formatActiveOwnerPlanMessage } from "../../../shared/api/ownerPlans.js";
+import ConfirmationModal from "../components/ConfirmationModal.js";
+import { useOwner } from "../context/OwnerContext.js";
 
 export default function OwnerPlanConfirmScreen({ route, navigation }) {
+  const { subscription, hasOwnerPlan, canPurchaseOwnerPlan, remainingOwnerCredits } = useOwner();
   const plan = route?.params?.plan || {
     id: "owner-super",
     name: "Super Plan",
@@ -41,11 +45,14 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
   const [couponCode, setCouponCode] = useState("");
   const [discount, setDiscount] = useState(0);
   const [couponApplied, setCouponApplied] = useState(false);
+  const [activePlanModalVisible, setActivePlanModalVisible] = useState(false);
 
   const isDealer = plan.kind === "dealer";
-  const basePrice = plan.priceNumeric || 999;
-  // Dealer totals are rate × pincodes and are charged as-is (no coupon).
-  const totalAmount = Math.max(0, basePrice - (isDealer ? 0 : discount));
+  const isBuyer = plan.kind === "buyer";
+  const ownerPurchaseBlocked = !isDealer && !isBuyer && hasOwnerPlan && !canPurchaseOwnerPlan;
+  const basePrice = plan.priceNumeric ?? 999;
+  // Dealer & Buyer totals are fixed server-configured prices (no promo discount).
+  const totalAmount = Math.max(0, basePrice - (isDealer || isBuyer ? 0 : discount));
 
   const handleApplyCoupon = () => {
     const code = couponCode.trim().toUpperCase();
@@ -62,13 +69,19 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
   const requireAuth = useRequireAuth(navigation);
 
   const handleProceedToPayment = () => {
+    if (ownerPurchaseBlocked) {
+      setActivePlanModalVisible(true);
+      return;
+    }
     requireAuth(() => {
+      const idempotencyKey = `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
       navigation.navigate("OwnerPayment", {
         plan,
         basePrice,
-        discount: isDealer ? 0 : discount,
+        discount: isDealer || isBuyer ? 0 : discount,
         totalAmount,
         formattedAmount: `₹${totalAmount.toLocaleString("en-IN")}`,
+        idempotencyKey,
       });
     });
   };
@@ -83,7 +96,13 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
         onRightPress={() =>
             Alert.alert(
               "Plan Information",
-              `${plan.name} gives you up to ${formatListingLimit(plan.listingLimit)} active listings with 0% brokerage assurance.`
+              isBuyer
+                ? plan.credits == null
+                  ? `${plan.name} unlocks unlimited owner contact numbers for ${plan.validity}.`
+                  : `${plan.name} grants ${plan.credits} owner contact credits that never expire.`
+                : isDealer
+                ? `${plan.name} gives you Sales Hub access across ${plan.groupIds?.length || plan.pincodes?.length || 0} selected PIN code area(s) for ${plan.validity}.`
+                : `${plan.name} gives you up to ${formatListingLimit(plan.listingLimit)} active listings with 0% brokerage assurance.`
             )
           }
       />
@@ -93,6 +112,17 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {ownerPurchaseBlocked && (
+          <View style={styles.assuranceBox}>
+            <ShieldCheck size={16} color="#B45309" style={{ marginRight: 8 }} />
+            <Text style={[styles.assuranceText, { color: "#92400E" }]}>
+              {remainingOwnerCredits == null
+                ? `Active plan: ${subscription?.planName || "Owner plan"} (Unlimited posting allowance). Another Owner plan cannot be purchased while unlimited credits are active.`
+                : `Active plan: ${subscription?.planName || "Owner plan"} · ${remainingOwnerCredits} posting credit${remainingOwnerCredits === 1 ? "" : "s"} remaining. You can purchase another Owner plan after your current posting allowance is exhausted.`}
+            </Text>
+          </View>
+        )}
+
         {/* CARD 1: SELECTED PLAN CONTAINER */}
         <View style={styles.planCard}>
           <View style={styles.planMainRow}>
@@ -105,7 +135,11 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
             <View style={styles.planInfo}>
               <Text style={styles.planTitle}>{plan.name}</Text>
               <Text style={styles.planSubtitle}>
-                {isDealer
+                {isBuyer
+                  ? plan.credits == null
+                    ? `${plan.validity} • Unlimited Contacts`
+                    : `${plan.credits} Contact Credits • ${plan.validity || "No expiry"}`
+                  : isDealer
                   ? `${plan.validity} • ${plan.pincodes?.length || 0} pincode${(plan.pincodes?.length || 0) === 1 ? "" : "s"}`
                   : `${plan.validity} • Up to ${formatListingLimit(plan.listingLimit)} Listings`}
               </Text>
@@ -139,7 +173,7 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
         </View>
 
         {/* CARD 2: PROMO CODE ENTRY (owner plans only) */}
-        {!isDealer && (
+        {!isDealer && !isBuyer && (
         <View style={styles.promoCard}>
           <View style={styles.promoInputRow}>
             <Tag size={18} color="#64748B" style={{ marginRight: 10 }} />
@@ -187,6 +221,15 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
             <Text style={styles.summaryVal}>₹{basePrice.toFixed(2)}</Text>
           </View>
 
+          {isBuyer && (
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryKey}>Credits Received</Text>
+              <Text style={styles.summaryVal}>
+                {plan.credits == null ? "Unlimited Contacts" : `${plan.credits} Contact Credits`}
+              </Text>
+            </View>
+          )}
+
           {isDealer && (
             <View style={styles.summaryRow}>
               <Text style={styles.summaryKey}>Rate</Text>
@@ -196,7 +239,7 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
             </View>
           )}
 
-          {!isDealer && (
+          {!isDealer && !isBuyer && (
           <View style={styles.summaryRow}>
             <Text style={styles.summaryKey}>Promo-code</Text>
             <Text style={[styles.summaryVal, { color: discount > 0 ? "#16A34A" : "#111111" }]}>
@@ -205,7 +248,7 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
           </View>
           )}
 
-          {!isDealer && (
+          {!isDealer && !isBuyer && (
           <View style={styles.summaryRow}>
             <Text style={styles.summaryKey}>Listing Limit</Text>
             <Text style={styles.summaryVal}>Up to {formatListingLimit(plan.listingLimit)} Properties</Text>
@@ -234,14 +277,31 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
         <View style={styles.assuranceBox}>
           <ShieldCheck size={16} color="#16A34A" style={{ marginRight: 8 }} />
           <Text style={styles.assuranceText}>
-            100% money-back guarantee if you don't receive buyer inquiries in 30 days.
+            {isBuyer
+              ? "Buyer credits activate immediately and never expire based on time."
+              : "100% money-back guarantee if you don't receive buyer inquiries in 30 days."}
           </Text>
         </View>
 
         <View style={{ height: 24 }} />
       </ScrollView>
 
-      <PaymentFooter primaryLabel="Proceed to Payment" onPrimary={handleProceedToPayment} />
+      <PaymentFooter
+        primaryLabel={ownerPurchaseBlocked ? "Posting Credits Remaining" : "Proceed to Payment"}
+        onPrimary={handleProceedToPayment}
+        disabled={ownerPurchaseBlocked}
+      />
+
+      <ConfirmationModal
+        visible={activePlanModalVisible}
+        title="Active Plan"
+        message={formatActiveOwnerPlanMessage(remainingOwnerCredits)}
+        icon={Crown}
+        confirmText="Got it"
+        cancelText={null}
+        onConfirm={() => setActivePlanModalVisible(false)}
+        onCancel={() => setActivePlanModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }

@@ -11,7 +11,7 @@
 // deletes a property, so the database is left untouched.
 //
 // Run with:
-//   EXPO_PUBLIC_API_URL=http://127.0.0.1:8000 node scripts/e2e-owner-isolation.mjs
+//   EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:8000 node scripts/e2e-owner-isolation.mjs
 // Optional env:
 //   RESTAMP_ROSHAN_PHONE (default +917530006460)
 //   RESTAMP_TEST1_PHONE  (default +919884105435)
@@ -35,6 +35,7 @@ const SRC = join(ROOT, "..", "src");
 // directory and add the ".js" extension so Node can load the REAL app code.
 const tmp = mkdtempSync(join(tmpdir(), "restamp-e2e-"));
 const FILES = [
+  join(SRC, "config", "api.js"),
   join(SRC, "features", "auth", "api", "auth.js"),
   join(SRC, "shared", "api", "client.js"),
   join(SRC, "features", "owner", "api", "owner.js"),
@@ -43,8 +44,8 @@ const FILES = [
 ];
 for (const file of FILES) {
   let code = readFileSync(file, "utf8");
-  for (const name of ["client", "auth", "owner", "mappers", "session"]) {
-    code = code.replace(new RegExp(`from "[^"]*${name}(\\.js)?"`, 'g'), `from "./${name}.js"`);
+  for (const name of ["api", "client", "auth", "owner", "mappers", "session"]) {
+    code = code.replace(new RegExp(`from "[^"]*\\/${name}(\\.js)?"`, 'g'), `from "./${name}.js"`);
   }
   writeFileSync(join(tmp, file.split("/").pop()), code);
 }

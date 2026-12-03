@@ -59,6 +59,7 @@ import { fetchSavedWishlist } from "../../buyer/api/saved.js";
 import ViewNumberButton from "../../buyer/components/ViewNumberButton.js";
 import { fetchBuyerVisits, toUiVisit } from "../../../shared/api/visits.js";
 import { enterOwnerFlow } from "../../../shared/api/users.js";
+import { freshAddParams } from "../../owner/api/owner.js";
 
 // Screens where the Reva button and chat must not appear.
 const HIDDEN_ROUTES = new Set(["Login"]);
@@ -86,10 +87,12 @@ export default function RevaChatbot() {
     setActiveRole,
     initialPrompt,
     setInitialPrompt,
+    fabBottomFloor,
   } = useReva();
   const auth = useAuth();
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(insets.bottom, Platform.OS === "ios" ? 16 : 0);
+  const fabBottom = Math.max(76 + bottomInset, Number(fabBottomFloor || 0));
 
   // Track the current screen so Reva can stay hidden on the login screen.
   const [routeName, setRouteName] = useState(() =>
@@ -464,7 +467,7 @@ export default function RevaChatbot() {
       if (action.route === "Search") {
         navigationRef.navigate("MainTabs", { screen: "Search" });
       } else if (action.route === "OwnerAdd") {
-        enterOwnerFlow(navigationRef, auth, "Add");
+        enterOwnerFlow(navigationRef, auth, "Add", freshAddParams());
       } else if (action.route === "OwnerDashboard") {
         enterOwnerFlow(navigationRef, auth, "Dashboard");
       } else if (action.route === "OwnerPlans") {
@@ -518,7 +521,7 @@ export default function RevaChatbot() {
     <>
       {/* Floating Action Button (FAB) */}
       {!isOpen && (
-        <Animated.View style={[styles.fabWrap, { bottom: 76 + bottomInset, transform: [{ scale: fabScale }] }]}>
+        <Animated.View style={[styles.fabWrap, { bottom: fabBottom, transform: [{ scale: fabScale }] }]}>
           <PulseRing size={58} color={REVA_THEME.primary} />
           <TouchableOpacity
             style={styles.fab}

@@ -12,7 +12,8 @@
 import { Alert } from "react-native";
 import { apiGetAuth, apiPost, getAuthTokenSync } from "./client.js";
 import { createRoleGuard } from "./roleSwitchCore.js";
-import { noteServerRole } from "../../features/buyer/api/buyerMode.js";
+import { getRoleEpoch, invalidateBuyerMode, noteServerRoleIfCurrent } from "../../features/buyer/api/buyerMode.js";
+import { planRoleSwitchExecution } from "../../features/auth/loginRouting.js";
 
 /**
  * Update the authenticated user's role on the backend.
@@ -25,8 +26,21 @@ import { noteServerRole } from "../../features/buyer/api/buyerMode.js";
  * @returns {Promise<{user_id: number, role: string}>}
  */
 export async function setMyRole(role) {
-  const result = await apiPost("/users/me/role", { role });
-  noteServerRole(result && result.role ? result.role : role);
+  const startEpoch = getRoleEpoch();
+  let result;
+  try {
+    result = await apiPost("/users/me/role", { role });
+  } catch (error) {
+    // Failed or timed out: the switch may or may not have reached the server,
+    // so the current role is no longer known. Role-dependent state (e.g. the
+    // notification audience) waits for a fresh server answer instead of
+    // continuing with the pre-switch role.
+    invalidateBuyerMode();
+    throw error;
+  }
+  // Recorded only if nothing invalidated the role meanwhile (logout, a new
+  // login, a timed-out switch): a late answer never overrides newer state.
+  noteServerRoleIfCurrent(result && result.role ? result.role : role, startEpoch);
   return result;
 }
 
@@ -60,7 +74,14 @@ const roleGuard = createRoleGuard({
  * @returns {Promise<{ already: boolean }>}
  */
 export async function ensureRole(auth, role) {
-  return roleGuard.ensureRole(auth, role);
+  try {
+    return await roleGuard.ensureRole(auth, role);
+  } catch (error) {
+    // A timed-out switch leaves the server's role uncertain (the POST may
+    // still land): drop the confirmed role until the server is asked again.
+    if (error && error.kind === "timeout") invalidateBuyerMode();
+    throw error;
+  }
 }
 
 /**
@@ -75,7 +96,7 @@ export async function ensureOwnerRole(auth) {
 }
 
 function roleSwitchErrorMessage(e, role) {
-  const mode = role === "BUYER" ? "Buyer mode" : "Owner mode";
+  const mode = role === "BUYER" ? "Buyer mode" : role === "BROKER" ? "Dealer mode" : "Owner mode";
   if (!e) return `Could not switch to ${mode}. Please try again.`;
   if (e.kind === "offline") {
     return "No connection. Make sure the backend is running and reachable, then try again.";
@@ -122,12 +143,103 @@ export async function enterOwnerFlow(navigation, auth, ownerScreen = "Dashboard"
     Alert.alert("Could not open Owner mode", roleSwitchErrorMessage(e, "OWNER"));
     return false;
   }
+  const resolvedParams =
+    ownerScreen === "Add" && !ownerParams
+      ? {
+          mode: "create",
+          resetForm: Date.now(),
+          initialStep: 1,
+          editingProperty: null,
+          listingId: undefined,
+          listing_id: undefined,
+          draftId: null,
+          draft: null,
+        }
+      : ownerParams;
+  const ownerRouteParams = {
+    screen: ownerScreen,
+    ...(resolvedParams ? { params: resolvedParams } : {}),
+  };
   try {
-    navigation.navigate("OwnerNavigator", { screen: ownerScreen, ...(ownerParams ? { params: ownerParams } : {}) });
+    const rootNav = navigation?.getParent?.() || navigation;
+    if (rootNav?.reset) {
+      rootNav.reset({
+        index: 0,
+        routes: [{ name: "OwnerNavigator", params: ownerRouteParams }],
+      });
+      return true;
+    }
+    navigation.navigate("OwnerNavigator", ownerRouteParams);
     return true;
   } catch (e) {
-    Alert.alert("Could not open Owner mode", "Navigation failed. Please try again.");
+    try {
+      navigation.navigate("OwnerNavigator", ownerRouteParams);
+      return true;
+    } catch {
+      Alert.alert("Could not open Owner mode", "Navigation failed. Please try again.");
+      return false;
+    }
+  }
+}
+
+/** Single canonical navigator route for Dealer mode across the entire app. */
+export const DEALER_NAVIGATOR_ROUTE = "DealerNavigator";
+export const DEALER_DASHBOARD_SCREEN = "Dashboard";
+
+/**
+ * Single reusable Dealer entry point for ALL entry transitions
+ * (first-time onboarding, returning login, multi-role selection, Menu active plan,
+ * and post-purchase activation).
+ *
+ * Ensures backend active role is BROKER (DEALER) first and ONLY then enters the
+ * canonical 5-tab DealerNavigator experience.
+ *
+ * @param {object} navigation - React Navigation object
+ * @param {object} auth - the value returned by useAuth()
+ * @param {"HomeLink" | "Dashboard" | "AreaProperties" | "Leads" | "Profile"} dealerScreen
+ * @param {object} dealerParams - optional params forwarded to the DealerNavigator screen
+ * @param {{ reset?: boolean }} [opts]
+ * @returns {Promise<boolean>} true when navigation happened
+ */
+export async function enterDealerFlow(
+  navigation,
+  auth,
+  dealerScreen = DEALER_DASHBOARD_SCREEN,
+  dealerParams = undefined,
+  { reset = false } = {}
+) {
+  try {
+    await ensureRole(auth, "BROKER");
+  } catch (e) {
+    Alert.alert("Could not open Dealer mode", roleSwitchErrorMessage(e, "BROKER"));
     return false;
+  }
+  const targetParams = {
+    screen: dealerScreen,
+    ...(dealerParams ? { params: dealerParams } : {}),
+  };
+  try {
+    const rootNav = navigation?.getParent?.() || navigation;
+    if (reset && rootNav?.reset) {
+      rootNav.reset({
+        index: 1,
+        routes: [
+          { name: "MainTabs" },
+          { name: DEALER_NAVIGATOR_ROUTE, params: targetParams },
+        ],
+      });
+      return true;
+    }
+    navigation.navigate(DEALER_NAVIGATOR_ROUTE, targetParams);
+    return true;
+  } catch (e) {
+    try {
+      navigation.navigate(DEALER_NAVIGATOR_ROUTE, targetParams);
+      return true;
+    } catch {
+      Alert.alert("Could not open Dealer mode", "Navigation failed. Please try again.");
+      return false;
+    }
   }
 }
 
@@ -174,5 +286,58 @@ export async function enterBuyerFlow(navigation, auth) {
       Alert.alert("Could not open Buyer mode", "Navigation failed. Please try again.");
       return false;
     }
+  }
+}
+
+/**
+ * Shared role-switching coordinator used by SwitchAccountScreen across
+ * Buyer, Owner, and Dealer profiles. Validates eligibility against
+ * `availableRoles`, skips unnecessary POST/reset when selecting the active
+ * role, confirms the backend switch via `ensureRole` without touching tokens
+ * or OTP state, and resets navigation to the target navigator's initial screen.
+ */
+export async function switchAccountRole({
+  navigation,
+  auth,
+  selectedRole,
+  currentRole,
+  availableRoles,
+}) {
+  const plan = planRoleSwitchExecution({
+    selectedRole,
+    currentRole,
+    availableRoles,
+    visitedRoles: auth?.visitedRoles,
+  });
+  if (plan.action === "blocked") {
+    Alert.alert("Role Unavailable", "This role is not available on your account.");
+    return { switched: false, reason: plan.reason };
+  }
+  if (plan.action === "noop_same_role") {
+    if (navigation?.canGoBack?.()) {
+      navigation.goBack();
+    }
+    return { switched: false, sameRole: true, role: plan.role };
+  }
+  try {
+    await ensureRole(auth, plan.role);
+  } catch (e) {
+    Alert.alert("Role Switch Failed", roleSwitchErrorMessage(e, plan.role));
+    return { switched: false, error: e };
+  }
+  try {
+    const rootNav = navigation?.getParent?.() || navigation;
+    if (rootNav?.reset) {
+      rootNav.reset(plan.resetState);
+    } else if (navigation?.reset) {
+      navigation.reset(plan.resetState);
+    } else {
+      const topRoute = plan.resetState.routes[plan.resetState.index];
+      navigation?.navigate?.(topRoute.name, topRoute.params);
+    }
+    return { switched: true, role: plan.role };
+  } catch {
+    Alert.alert("Role Switch Failed", "Navigation failed. Please try again.");
+    return { switched: false };
   }
 }

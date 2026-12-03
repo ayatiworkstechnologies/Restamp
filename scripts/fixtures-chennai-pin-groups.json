@@ -1,0 +1,1428 @@
+{
+  "items": [
+    {
+      "id": 1001,
+      "pincode": "600001",
+      "primary_name": "Angappanaicken Street",
+      "zone": "North Chennai",
+      "localities": [
+        "Angappanaicken Street",
+        "Flower Bazar",
+        "Govt Stanley Hospital",
+        "Kothwal Market",
+        "M P T Admn Office",
+        "Madras Gpo",
+        "Mannady",
+        "Mint Buildings",
+        "Monegar Choultry",
+        "Muthialpet",
+        "Sembier Street",
+        "Seven Wells",
+        "Wal Tax Road"
+      ],
+      "locality_count": 13,
+      "display_name": "Angappanaicken Street, Flower Bazar, Govt Stanley Hospital, Kothwal Market, M P T Admn Office, Madras Gpo, Mannady, Mint Buildings, Monegar Choultry, Muthialpet, Sembier Street, Seven Wells, Wal Tax Road - 600001"
+    },
+    {
+      "id": 1002,
+      "pincode": "600002",
+      "primary_name": "Anna Road H O",
+      "zone": "Central Chennai",
+      "localities": [
+        "Anna Road H O",
+        "Annaroad South",
+        "Chintadripeta",
+        "Government Estate",
+        "Madras Electricity System",
+        "Pudupet"
+      ],
+      "locality_count": 6,
+      "display_name": "Anna Road H O, Annaroad South, Chintadripeta, Government Estate, Madras Electricity System, Pudupet - 600002"
+    },
+    {
+      "id": 1003,
+      "pincode": "600003",
+      "primary_name": "Central Station",
+      "zone": "Central Chennai",
+      "localities": [
+        "Central Station",
+        "Dr Ambedkarnagar",
+        "Edapalayam",
+        "Madras Medical College",
+        "Park Town",
+        "Ripon Buildings"
+      ],
+      "locality_count": 6,
+      "display_name": "Central Station, Dr Ambedkarnagar, Edapalayam, Madras Medical College, Park Town, Ripon Buildings - 600003"
+    },
+    {
+      "id": 1004,
+      "pincode": "600004",
+      "primary_name": "Luz Church Road",
+      "zone": "Central Chennai",
+      "localities": [
+        "Luz Church Road",
+        "Mandavalli",
+        "Ms Vivekanands College",
+        "Mylopore",
+        "Nochikuppam Colony",
+        "Police Head Quarters",
+        "Royapettah High Road",
+        "Santhome"
+      ],
+      "locality_count": 8,
+      "display_name": "Luz Church Road, Mandavalli, Ms Vivekanands College, Mylopore, Nochikuppam Colony, Police Head Quarters, Royapettah High Road, Santhome - 600004"
+    },
+    {
+      "id": 1005,
+      "pincode": "600005",
+      "primary_name": "Chepauk",
+      "zone": "Central Chennai",
+      "localities": [
+        "Chepauk",
+        "Krishnampet",
+        "Madras Presidency College",
+        "Madras University",
+        "Parthasarathy Koil",
+        "Tiruvellikeni"
+      ],
+      "locality_count": 6,
+      "display_name": "Chepauk, Krishnampet, Madras Presidency College, Madras University, Parthasarathy Koil, Tiruvellikeni - 600005"
+    },
+    {
+      "id": 1006,
+      "pincode": "600006",
+      "primary_name": "Cathedral",
+      "zone": "Central Chennai",
+      "localities": [
+        "Cathedral",
+        "Greams Road",
+        "Old College Buildings",
+        "Shastri Bhavan",
+        "Teynampet West"
+      ],
+      "locality_count": 5,
+      "display_name": "Cathedral, Greams Road, Old College Buildings, Shastri Bhavan, Teynampet West - 600006"
+    },
+    {
+      "id": 1007,
+      "pincode": "600007",
+      "primary_name": "Vepery",
+      "zone": "Central Chennai",
+      "localities": [
+        "Vepery"
+      ],
+      "locality_count": 1,
+      "display_name": "Vepery - 600007"
+    },
+    {
+      "id": 1008,
+      "pincode": "600008",
+      "primary_name": "Egmore",
+      "zone": "Central Chennai",
+      "localities": [
+        "Egmore",
+        "Egmore High Road"
+      ],
+      "locality_count": 2,
+      "display_name": "Egmore, Egmore High Road - 600008"
+    },
+    {
+      "id": 1009,
+      "pincode": "600009",
+      "primary_name": "Fort St George",
+      "zone": "Central Chennai",
+      "localities": [
+        "Fort St George"
+      ],
+      "locality_count": 1,
+      "display_name": "Fort St George - 600009"
+    },
+    {
+      "id": 1010,
+      "pincode": "600010",
+      "primary_name": "Kilpauk",
+      "zone": "Central Chennai",
+      "localities": [
+        "Kilpauk",
+        "Kilpauk Garden Colony",
+        "Kilpauk Medical College",
+        "Kilpauk West",
+        "Medavakkam Tank Road",
+        "New Avadi Road"
+      ],
+      "locality_count": 6,
+      "display_name": "Kilpauk, Kilpauk Garden Colony, Kilpauk Medical College, Kilpauk West, Medavakkam Tank Road, New Avadi Road - 600010"
+    },
+    {
+      "id": 1011,
+      "pincode": "600011",
+      "primary_name": "Chinnaiah Mudali Colony",
+      "zone": "North Chennai",
+      "localities": [
+        "Chinnaiah Mudali Colony",
+        "Perambur",
+        "Perambur North",
+        "Sembiam"
+      ],
+      "locality_count": 4,
+      "display_name": "Chinnaiah Mudali Colony, Perambur, Perambur North, Sembiam - 600011"
+    },
+    {
+      "id": 1012,
+      "pincode": "600012",
+      "primary_name": "Decoster Road",
+      "zone": "North Chennai",
+      "localities": [
+        "Decoster Road",
+        "Kosapet",
+        "Perambur Barracks",
+        "Perambur High Road",
+        "Pulianthope",
+        "Syrahans Road",
+        "Venkatesapuram"
+      ],
+      "locality_count": 7,
+      "display_name": "Decoster Road, Kosapet, Perambur Barracks, Perambur High Road, Pulianthope, Syrahans Road, Venkatesapuram - 600012"
+    },
+    {
+      "id": 1013,
+      "pincode": "600013",
+      "primary_name": "Kalmandapam",
+      "zone": "North Chennai",
+      "localities": [
+        "Kalmandapam",
+        "Kasimode",
+        "Rayapuram Madras",
+        "Rayapuram Market"
+      ],
+      "locality_count": 4,
+      "display_name": "Kalmandapam, Kasimode, Rayapuram Madras, Rayapuram Market - 600013"
+    },
+    {
+      "id": 1014,
+      "pincode": "600014",
+      "primary_name": "Goudiyamath Road",
+      "zone": "Central Chennai",
+      "localities": [
+        "Goudiyamath Road",
+        "Jam Bazaar",
+        "Ligods Estate",
+        "Ligods Road",
+        "Pudupakkam",
+        "Royapettah",
+        "Triplicane South"
+      ],
+      "locality_count": 7,
+      "display_name": "Goudiyamath Road, Jam Bazaar, Ligods Estate, Ligods Road, Pudupakkam, Royapettah, Triplicane South - 600014"
+    },
+    {
+      "id": 1015,
+      "pincode": "600015",
+      "primary_name": "Guindy North",
+      "zone": "South Chennai",
+      "localities": [
+        "Guindy North",
+        "Saidapet Madras",
+        "Saidapet West",
+        "Saidhapet North"
+      ],
+      "locality_count": 4,
+      "display_name": "Guindy North, Saidapet Madras, Saidapet West, Saidhapet North - 600015"
+    },
+    {
+      "id": 1016,
+      "pincode": "600016",
+      "primary_name": "Alandur",
+      "zone": "South Chennai",
+      "localities": [
+        "Alandur",
+        "Butt Road",
+        "St Thomas Mount H O",
+        "Tiruvaluvar Nagar"
+      ],
+      "locality_count": 4,
+      "display_name": "Alandur, Butt Road, St Thomas Mount H O, Tiruvaluvar Nagar - 600016"
+    },
+    {
+      "id": 1017,
+      "pincode": "600017",
+      "primary_name": "Habibullah Road",
+      "zone": "Central Chennai",
+      "localities": [
+        "Habibullah Road",
+        "Hindi Prachar Sabha",
+        "North Thyagarayanagar",
+        "Panagal Park",
+        "Thayagaranagar H O",
+        "Thyagarayanagar South",
+        "Usman Road"
+      ],
+      "locality_count": 7,
+      "display_name": "Habibullah Road, Hindi Prachar Sabha, North Thyagarayanagar, Panagal Park, Thayagaranagar H O, Thyagarayanagar South, Usman Road - 600017"
+    },
+    {
+      "id": 1018,
+      "pincode": "600018",
+      "primary_name": "Abiramapuram",
+      "zone": "Central Chennai",
+      "localities": [
+        "Abiramapuram",
+        "Chamiers Road",
+        "Eldams Road",
+        "Ms Accountant General",
+        "Teynampet",
+        "Teynampet South"
+      ],
+      "locality_count": 6,
+      "display_name": "Abiramapuram, Chamiers Road, Eldams Road, Ms Accountant General, Teynampet, Teynampet South - 600018"
+    },
+    {
+      "id": 1019,
+      "pincode": "600019",
+      "primary_name": "Kaladipet",
+      "zone": "North Chennai",
+      "localities": [
+        "Kaladipet",
+        "Shanmugapuram",
+        "Tiruvottiyur Central",
+        "Tiruvottiyur",
+        "Tiruvottiyur North",
+        "Tiruvottiyur West",
+        "Wimconagar"
+      ],
+      "locality_count": 7,
+      "display_name": "Kaladipet, Shanmugapuram, Tiruvottiyur Central, Tiruvottiyur, Tiruvottiyur North, Tiruvottiyur West, Wimconagar - 600019"
+    },
+    {
+      "id": 1020,
+      "pincode": "600020",
+      "primary_name": "Adyar",
+      "zone": "South Chennai",
+      "localities": [
+        "Adyar",
+        "Central Institute Of Tech",
+        "Central Leather Research",
+        "Gandhi Nagar",
+        "Indra Nagar",
+        "Kasturbanagar",
+        "Sastrinagar",
+        "Technical Teachers Trg In",
+        "Theosophical Society"
+      ],
+      "locality_count": 9,
+      "display_name": "Adyar, Central Institute Of Tech, Central Leather Research, Gandhi Nagar, Indra Nagar, Kasturbanagar, Sastrinagar, Technical Teachers Trg In, Theosophical Society - 600020"
+    },
+    {
+      "id": 1021,
+      "pincode": "600021",
+      "primary_name": "Cemetry Road",
+      "zone": "North Chennai",
+      "localities": [
+        "Cemetry Road",
+        "Gollawar Agraharam Road",
+        "Harinarayanapuram",
+        "Korukkupet",
+        "Washermanpeta East",
+        "Washermanpetta"
+      ],
+      "locality_count": 6,
+      "display_name": "Cemetry Road, Gollawar Agraharam Road, Harinarayanapuram, Korukkupet, Washermanpeta East, Washermanpetta - 600021"
+    },
+    {
+      "id": 1022,
+      "pincode": "600022",
+      "primary_name": "Raj Bhavan Madras Raja",
+      "zone": "South Chennai",
+      "localities": [
+        "Raj Bhavan Madras Raja"
+      ],
+      "locality_count": 1,
+      "display_name": "Raj Bhavan Madras Raja - 600022"
+    },
+    {
+      "id": 1023,
+      "pincode": "600023",
+      "primary_name": "Ayanavaram",
+      "zone": "North Chennai",
+      "localities": [
+        "Ayanavaram",
+        "Ayanavaram Rly Colony",
+        "Solai Street"
+      ],
+      "locality_count": 3,
+      "display_name": "Ayanavaram, Ayanavaram Rly Colony, Solai Street - 600023"
+    },
+    {
+      "id": 1024,
+      "pincode": "600024",
+      "primary_name": "Arcot Road",
+      "zone": "Central Chennai",
+      "localities": [
+        "Arcot Road",
+        "Kodambakkam",
+        "Kodambakkam West",
+        "Rengarajapuram"
+      ],
+      "locality_count": 4,
+      "display_name": "Arcot Road, Kodambakkam, Kodambakkam West, Rengarajapuram - 600024"
+    },
+    {
+      "id": 1025,
+      "pincode": "600025",
+      "primary_name": "Engineering College Directorat",
+      "zone": "South Chennai",
+      "localities": [
+        "Engineering College Directorat"
+      ],
+      "locality_count": 1,
+      "display_name": "Engineering College Directorat - 600025"
+    },
+    {
+      "id": 1026,
+      "pincode": "600026",
+      "primary_name": "Vadapalani",
+      "zone": "Central Chennai",
+      "localities": [
+        "Vadapalani"
+      ],
+      "locality_count": 1,
+      "display_name": "Vadapalani - 600026"
+    },
+    {
+      "id": 1027,
+      "pincode": "600027",
+      "primary_name": "Madras Air Port",
+      "zone": "South Chennai",
+      "localities": [
+        "Madras Air Port",
+        "Minambakkam"
+      ],
+      "locality_count": 2,
+      "display_name": "Madras Air Port, Minambakkam - 600027"
+    },
+    {
+      "id": 1028,
+      "pincode": "600028",
+      "primary_name": "Annamalaipuram",
+      "zone": "Central Chennai",
+      "localities": [
+        "Annamalaipuram",
+        "Fore Shore Estate",
+        "R A Puram Colony",
+        "Ramakrishnanagar"
+      ],
+      "locality_count": 4,
+      "display_name": "Annamalaipuram, Fore Shore Estate, R A Puram Colony, Ramakrishnanagar - 600028"
+    },
+    {
+      "id": 1029,
+      "pincode": "600029",
+      "primary_name": "Aminijikarai",
+      "zone": "Central Chennai",
+      "localities": [
+        "Aminijikarai"
+      ],
+      "locality_count": 1,
+      "display_name": "Aminijikarai - 600029"
+    },
+    {
+      "id": 1030,
+      "pincode": "600030",
+      "primary_name": "Panchiapas College Hoste",
+      "zone": "Central Chennai",
+      "localities": [
+        "Panchiapas College Hoste",
+        "Shenoynagar"
+      ],
+      "locality_count": 2,
+      "display_name": "Panchiapas College Hoste, Shenoynagar - 600030"
+    },
+    {
+      "id": 1031,
+      "pincode": "600031",
+      "primary_name": "Chetput H O",
+      "zone": "Central Chennai",
+      "localities": [
+        "Chetput H O",
+        "Harrington Road",
+        "Service Centre",
+        "World University"
+      ],
+      "locality_count": 4,
+      "display_name": "Chetput H O, Harrington Road, Service Centre, World University - 600031"
+    },
+    {
+      "id": 1032,
+      "pincode": "600032",
+      "primary_name": "Alandur North",
+      "zone": "South Chennai",
+      "localities": [
+        "Alandur North",
+        "Ekkaduthangal",
+        "Guindy Ind Estate",
+        "Hindustan Teleprinters",
+        "Madras Race Course"
+      ],
+      "locality_count": 5,
+      "display_name": "Alandur North, Ekkaduthangal, Guindy Ind Estate, Hindustan Teleprinters, Madras Race Course - 600032"
+    },
+    {
+      "id": 1033,
+      "pincode": "600033",
+      "primary_name": "Kumaran Nagar",
+      "zone": "Central Chennai",
+      "localities": [
+        "Kumaran Nagar",
+        "Mambalam East",
+        "Mambalam R S",
+        "Mettupalayam",
+        "West Mambalam"
+      ],
+      "locality_count": 5,
+      "display_name": "Kumaran Nagar, Mambalam East, Mambalam R S, Mettupalayam, West Mambalam - 600033"
+    },
+    {
+      "id": 1034,
+      "pincode": "600034",
+      "primary_name": "Loyla College",
+      "zone": "Central Chennai",
+      "localities": [
+        "Loyla College",
+        "Nungambakkam",
+        "Nungambakkam Bazaar",
+        "Nungambakkam High Road"
+      ],
+      "locality_count": 4,
+      "display_name": "Loyla College, Nungambakkam, Nungambakkam Bazaar, Nungambakkam High Road - 600034"
+    },
+    {
+      "id": 1035,
+      "pincode": "600035",
+      "primary_name": "Nandanam",
+      "zone": "Central Chennai",
+      "localities": [
+        "Nandanam",
+        "Nandanam Bazaar"
+      ],
+      "locality_count": 2,
+      "display_name": "Nandanam, Nandanam Bazaar - 600035"
+    },
+    {
+      "id": 1036,
+      "pincode": "600036",
+      "primary_name": "Indian Inst Of Technology",
+      "zone": "South Chennai",
+      "localities": [
+        "Indian Inst Of Technology"
+      ],
+      "locality_count": 1,
+      "display_name": "Indian Inst Of Technology - 600036"
+    },
+    {
+      "id": 1037,
+      "pincode": "600037",
+      "primary_name": "Offiers Trg School",
+      "zone": "South Chennai",
+      "localities": [
+        "Offiers Trg School"
+      ],
+      "locality_count": 1,
+      "display_name": "Offiers Trg School - 600037"
+    },
+    {
+      "id": 1038,
+      "pincode": "600038",
+      "primary_name": "I C F Colony",
+      "zone": "North Chennai",
+      "localities": [
+        "I C F Colony"
+      ],
+      "locality_count": 1,
+      "display_name": "I C F Colony - 600038"
+    },
+    {
+      "id": 1039,
+      "pincode": "600039",
+      "primary_name": "Vyasarpady",
+      "zone": "North Chennai",
+      "localities": [
+        "Vyasarpady",
+        "Vysarnagar Colony",
+        "Vysarpady Coop Ind Estate"
+      ],
+      "locality_count": 3,
+      "display_name": "Vyasarpady, Vysarnagar Colony, Vysarpady Coop Ind Estate - 600039"
+    },
+    {
+      "id": 1040,
+      "pincode": "600040",
+      "primary_name": "Annanagar",
+      "zone": "Central Chennai",
+      "localities": [
+        "Annanagar"
+      ],
+      "locality_count": 1,
+      "display_name": "Annanagar - 600040"
+    },
+    {
+      "id": 1041,
+      "pincode": "600041",
+      "primary_name": "Tiruvanmiyur",
+      "zone": "South Chennai",
+      "localities": [
+        "Tiruvanmiyur"
+      ],
+      "locality_count": 1,
+      "display_name": "Tiruvanmiyur - 600041"
+    },
+    {
+      "id": 1042,
+      "pincode": "600042",
+      "primary_name": "Velacheri",
+      "zone": "South Chennai",
+      "localities": [
+        "Velacheri"
+      ],
+      "locality_count": 1,
+      "display_name": "Velacheri - 600042"
+    },
+    {
+      "id": 1043,
+      "pincode": "600043",
+      "primary_name": "Pallavaram",
+      "zone": "South Chennai",
+      "localities": [
+        "Pallavaram",
+        "Pallavaram North",
+        "Pallavaram South",
+        "Rajainagar"
+      ],
+      "locality_count": 4,
+      "display_name": "Pallavaram, Pallavaram North, Pallavaram South, Rajainagar - 600043"
+    },
+    {
+      "id": 1044,
+      "pincode": "600044",
+      "primary_name": "Bharathipuram",
+      "zone": "South Chennai",
+      "localities": [
+        "Bharathipuram",
+        "Chromepet",
+        "Negelkeni",
+        "Radhanagar"
+      ],
+      "locality_count": 4,
+      "display_name": "Bharathipuram, Chromepet, Negelkeni, Radhanagar - 600044"
+    },
+    {
+      "id": 1045,
+      "pincode": "600045",
+      "primary_name": "Tambaram H O",
+      "zone": "South Chennai",
+      "localities": [
+        "Tambaram H O",
+        "Tambaram West"
+      ],
+      "locality_count": 2,
+      "display_name": "Tambaram H O, Tambaram West - 600045"
+    },
+    {
+      "id": 1046,
+      "pincode": "600046",
+      "primary_name": "Ground Training School",
+      "zone": "South Chennai",
+      "localities": [
+        "Ground Training School",
+        "Tambaram I A F"
+      ],
+      "locality_count": 2,
+      "display_name": "Ground Training School, Tambaram I A F - 600046"
+    },
+    {
+      "id": 1047,
+      "pincode": "600047",
+      "primary_name": "Tambaram Sanitorium",
+      "zone": "South Chennai",
+      "localities": [
+        "Tambaram Sanitorium"
+      ],
+      "locality_count": 1,
+      "display_name": "Tambaram Sanitorium - 600047"
+    },
+    {
+      "id": 1048,
+      "pincode": "600048",
+      "primary_name": "Vandalur",
+      "zone": "South Chennai",
+      "localities": [
+        "Vandalur"
+      ],
+      "locality_count": 1,
+      "display_name": "Vandalur - 600048"
+    },
+    {
+      "id": 1049,
+      "pincode": "600049",
+      "primary_name": "Tirumangalam Road",
+      "zone": "North Chennai",
+      "localities": [
+        "Tirumangalam Road",
+        "Villivakkam",
+        "Villivakkam North",
+        "Villivakkam South"
+      ],
+      "locality_count": 4,
+      "display_name": "Tirumangalam Road, Villivakkam, Villivakkam North, Villivakkam South - 600049"
+    },
+    {
+      "id": 1050,
+      "pincode": "600050",
+      "primary_name": "Mannurpettai",
+      "zone": "North Chennai",
+      "localities": [
+        "Mannurpettai",
+        "Padi",
+        "Padi South"
+      ],
+      "locality_count": 3,
+      "display_name": "Mannurpettai, Padi, Padi South - 600050"
+    },
+    {
+      "id": 1051,
+      "pincode": "600051",
+      "primary_name": "Madhavaram Milk Colony",
+      "zone": "North Chennai",
+      "localities": [
+        "Madhavaram Milk Colony"
+      ],
+      "locality_count": 1,
+      "display_name": "Madhavaram Milk Colony - 600051"
+    },
+    {
+      "id": 1052,
+      "pincode": "600052",
+      "primary_name": "Padianallur",
+      "zone": "North Chennai",
+      "localities": [
+        "Padianallur",
+        "Red Hills",
+        "Red Hills Bazaar",
+        "Regional Engg College"
+      ],
+      "locality_count": 4,
+      "display_name": "Padianallur, Red Hills, Red Hills Bazaar, Regional Engg College - 600052"
+    },
+    {
+      "id": 1053,
+      "pincode": "600053",
+      "primary_name": "Ambattur Bazaar",
+      "zone": "North Chennai",
+      "localities": [
+        "Ambattur Bazaar",
+        "Ambattur H O",
+        "Ambattur West",
+        "Mednambedu",
+        "Orgadam",
+        "Prithivipakkam",
+        "Vijayalakshmipuram"
+      ],
+      "locality_count": 7,
+      "display_name": "Ambattur Bazaar, Ambattur H O, Ambattur West, Mednambedu, Orgadam, Prithivipakkam, Vijayalakshmipuram - 600053"
+    },
+    {
+      "id": 1054,
+      "pincode": "600054",
+      "primary_name": "Avadi",
+      "zone": "North Chennai",
+      "localities": [
+        "Avadi",
+        "Avadi Camp H O",
+        "Central Vehicle Research"
+      ],
+      "locality_count": 3,
+      "display_name": "Avadi, Avadi Camp H O, Central Vehicle Research - 600054"
+    },
+    {
+      "id": 1055,
+      "pincode": "600055",
+      "primary_name": "Avadi Air Force Quarters",
+      "zone": "North Chennai",
+      "localities": [
+        "Avadi Air Force Quarters",
+        "Avadi Iaf",
+        "Central Vehicle Depot"
+      ],
+      "locality_count": 3,
+      "display_name": "Avadi Air Force Quarters, Avadi Iaf, Central Vehicle Depot - 600055"
+    },
+    {
+      "id": 1056,
+      "pincode": "600056",
+      "primary_name": "Poonamallee",
+      "zone": "Central Chennai",
+      "localities": [
+        "Poonamallee",
+        "Poonamallee East"
+      ],
+      "locality_count": 2,
+      "display_name": "Poonamallee, Poonamallee East - 600056"
+    },
+    {
+      "id": 1057,
+      "pincode": "600057",
+      "primary_name": "Ennur R S",
+      "zone": "North Chennai",
+      "localities": [
+        "Ennur R S",
+        "Ennur Thermal Station",
+        "Ernavur"
+      ],
+      "locality_count": 3,
+      "display_name": "Ennur R S, Ennur Thermal Station, Ernavur - 600057"
+    },
+    {
+      "id": 1058,
+      "pincode": "600058",
+      "primary_name": "Ambattur Industrial Estate",
+      "zone": "North Chennai",
+      "localities": [
+        "Ambattur Industrial Estate"
+      ],
+      "locality_count": 1,
+      "display_name": "Ambattur Industrial Estate - 600058"
+    },
+    {
+      "id": 1059,
+      "pincode": "600059",
+      "primary_name": "Christian College",
+      "zone": "South Chennai",
+      "localities": [
+        "Christian College",
+        "Ganapathipuram",
+        "Lic Colony Tambaram",
+        "Railway Colony",
+        "Tambaram East"
+      ],
+      "locality_count": 5,
+      "display_name": "Christian College, Ganapathipuram, Lic Colony Tambaram, Railway Colony, Tambaram East - 600059"
+    },
+    {
+      "id": 1060,
+      "pincode": "600060",
+      "primary_name": "Madhavaram",
+      "zone": "North Chennai",
+      "localities": [
+        "Madhavaram",
+        "Madhavaram East",
+        "Moolakadai",
+        "Pozhal"
+      ],
+      "locality_count": 4,
+      "display_name": "Madhavaram, Madhavaram East, Moolakadai, Pozhal - 600060"
+    },
+    {
+      "id": 1061,
+      "pincode": "600061",
+      "primary_name": "Naganallur",
+      "zone": "South Chennai",
+      "localities": [
+        "Naganallur",
+        "Naganallur South",
+        "Nanganallur Bazaar",
+        "Palyanthangal",
+        "Thillaiganganagar"
+      ],
+      "locality_count": 5,
+      "display_name": "Naganallur, Naganallur South, Nanganallur Bazaar, Palyanthangal, Thillaiganganagar - 600061"
+    },
+    {
+      "id": 1062,
+      "pincode": "600062",
+      "primary_name": "Sathyamurthinagar",
+      "zone": "North Chennai",
+      "localities": [
+        "Sathyamurthinagar"
+      ],
+      "locality_count": 1,
+      "display_name": "Sathyamurthinagar - 600062"
+    },
+    {
+      "id": 1063,
+      "pincode": "600063",
+      "primary_name": "Srinivasanagar",
+      "zone": "South Chennai",
+      "localities": [
+        "Srinivasanagar"
+      ],
+      "locality_count": 1,
+      "display_name": "Srinivasanagar - 600063"
+    },
+    {
+      "id": 1064,
+      "pincode": "600064",
+      "primary_name": "Chitlapakkam",
+      "zone": "South Chennai",
+      "localities": [
+        "Chitlapakkam"
+      ],
+      "locality_count": 1,
+      "display_name": "Chitlapakkam - 600064"
+    },
+    {
+      "id": 1065,
+      "pincode": "600065",
+      "primary_name": "Crp Camp",
+      "zone": "North Chennai",
+      "localities": [
+        "Crp Camp"
+      ],
+      "locality_count": 1,
+      "display_name": "Crp Camp - 600065"
+    },
+    {
+      "id": 1066,
+      "pincode": "600066",
+      "primary_name": "Kadirvedu",
+      "zone": "North Chennai",
+      "localities": [
+        "Kadirvedu"
+      ],
+      "locality_count": 1,
+      "display_name": "Kadirvedu - 600066"
+    },
+    {
+      "id": 1067,
+      "pincode": "600067",
+      "primary_name": "Solavaram",
+      "zone": "North Chennai",
+      "localities": [
+        "Solavaram"
+      ],
+      "locality_count": 1,
+      "display_name": "Solavaram - 600067"
+    },
+    {
+      "id": 1068,
+      "pincode": "600068",
+      "primary_name": "Manali Madras",
+      "zone": "North Chennai",
+      "localities": [
+        "Manali Madras"
+      ],
+      "locality_count": 1,
+      "display_name": "Manali Madras - 600068"
+    },
+    {
+      "id": 1069,
+      "pincode": "600069",
+      "primary_name": "Kunnathur Kanchipuram",
+      "zone": "South Chennai",
+      "localities": [
+        "Kunnathur Kanchipuram"
+      ],
+      "locality_count": 1,
+      "display_name": "Kunnathur Kanchipuram - 600069"
+    },
+    {
+      "id": 1070,
+      "pincode": "600070",
+      "primary_name": "Anakaputhur",
+      "zone": "South Chennai",
+      "localities": [
+        "Anakaputhur"
+      ],
+      "locality_count": 1,
+      "display_name": "Anakaputhur - 600070"
+    },
+    {
+      "id": 1071,
+      "pincode": "600071",
+      "primary_name": "Kamarajanagar",
+      "zone": "North Chennai",
+      "localities": [
+        "Kamarajanagar"
+      ],
+      "locality_count": 1,
+      "display_name": "Kamarajanagar - 600071"
+    },
+    {
+      "id": 1072,
+      "pincode": "600072",
+      "primary_name": "Pattabiram",
+      "zone": "North Chennai",
+      "localities": [
+        "Pattabiram",
+        "Pattabiram East",
+        "Thandarai"
+      ],
+      "locality_count": 3,
+      "display_name": "Pattabiram, Pattabiram East, Thandarai - 600072"
+    },
+    {
+      "id": 1073,
+      "pincode": "600073",
+      "primary_name": "Selaiyur",
+      "zone": "South Chennai",
+      "localities": [
+        "Selaiyur"
+      ],
+      "locality_count": 1,
+      "display_name": "Selaiyur - 600073"
+    },
+    {
+      "id": 1074,
+      "pincode": "600074",
+      "primary_name": "Polichalur",
+      "zone": "South Chennai",
+      "localities": [
+        "Polichalur",
+        "Sithathur"
+      ],
+      "locality_count": 2,
+      "display_name": "Polichalur, Sithathur - 600074"
+    },
+    {
+      "id": 1075,
+      "pincode": "600075",
+      "primary_name": "Pammal",
+      "zone": "South Chennai",
+      "localities": [
+        "Pammal"
+      ],
+      "locality_count": 1,
+      "display_name": "Pammal - 600075"
+    },
+    {
+      "id": 1076,
+      "pincode": "600076",
+      "primary_name": "Korattur R S",
+      "zone": "North Chennai",
+      "localities": [
+        "Korattur R S"
+      ],
+      "locality_count": 1,
+      "display_name": "Korattur R S - 600076"
+    },
+    {
+      "id": 1077,
+      "pincode": "600077",
+      "primary_name": "Tiruverkadu",
+      "zone": "Central Chennai",
+      "localities": [
+        "Tiruverkadu"
+      ],
+      "locality_count": 1,
+      "display_name": "Tiruverkadu - 600077"
+    },
+    {
+      "id": 1078,
+      "pincode": "600078",
+      "primary_name": "K K Nagar",
+      "zone": "Central Chennai",
+      "localities": [
+        "K K Nagar",
+        "Kalignar Karunanidhinagar",
+        "Kalinga Colony"
+      ],
+      "locality_count": 3,
+      "display_name": "K K Nagar, Kalignar Karunanidhinagar, Kalinga Colony - 600078"
+    },
+    {
+      "id": 1079,
+      "pincode": "600079",
+      "primary_name": "Bullion Market",
+      "zone": "North Chennai",
+      "localities": [
+        "Bullion Market",
+        "Sowcarpet"
+      ],
+      "locality_count": 2,
+      "display_name": "Bullion Market, Sowcarpet - 600079"
+    },
+    {
+      "id": 1080,
+      "pincode": "600080",
+      "primary_name": "Korattur",
+      "zone": "North Chennai",
+      "localities": [
+        "Korattur"
+      ],
+      "locality_count": 1,
+      "display_name": "Korattur - 600080"
+    },
+    {
+      "id": 1081,
+      "pincode": "600081",
+      "primary_name": "Mpt Staff Colony",
+      "zone": "North Chennai",
+      "localities": [
+        "Mpt Staff Colony",
+        "Tondikarpet"
+      ],
+      "locality_count": 2,
+      "display_name": "Mpt Staff Colony, Tondikarpet - 600081"
+    },
+    {
+      "id": 1082,
+      "pincode": "600082",
+      "primary_name": "Agaram",
+      "zone": "North Chennai",
+      "localities": [
+        "Agaram",
+        "Jawahar Nagar",
+        "Rajah Thottam"
+      ],
+      "locality_count": 3,
+      "display_name": "Agaram, Jawahar Nagar, Rajah Thottam - 600082"
+    },
+    {
+      "id": 1083,
+      "pincode": "600083",
+      "primary_name": "Ashok Nagar",
+      "zone": "Central Chennai",
+      "localities": [
+        "Ashok Nagar"
+      ],
+      "locality_count": 1,
+      "display_name": "Ashok Nagar - 600083"
+    },
+    {
+      "id": 1084,
+      "pincode": "600084",
+      "primary_name": "Flowers Road",
+      "zone": "Central Chennai",
+      "localities": [
+        "Flowers Road",
+        "Gaugadeeswaran Koil",
+        "Purasawakkam"
+      ],
+      "locality_count": 3,
+      "display_name": "Flowers Road, Gaugadeeswaran Koil, Purasawakkam - 600084"
+    },
+    {
+      "id": 1085,
+      "pincode": "600085",
+      "primary_name": "Kottur Gram",
+      "zone": "South Chennai",
+      "localities": [
+        "Kottur Gram",
+        "Kottur Madras"
+      ],
+      "locality_count": 2,
+      "display_name": "Kottur Gram, Kottur Madras - 600085"
+    },
+    {
+      "id": 1086,
+      "pincode": "600086",
+      "primary_name": "Gopalapuram",
+      "zone": "Central Chennai",
+      "localities": [
+        "Gopalapuram"
+      ],
+      "locality_count": 1,
+      "display_name": "Gopalapuram - 600086"
+    },
+    {
+      "id": 1087,
+      "pincode": "600087",
+      "primary_name": "Alwar Tirunagar",
+      "zone": "Central Chennai",
+      "localities": [
+        "Alwar Tirunagar"
+      ],
+      "locality_count": 1,
+      "display_name": "Alwar Tirunagar - 600087"
+    },
+    {
+      "id": 1088,
+      "pincode": "600088",
+      "primary_name": "Adambakkam",
+      "zone": "South Chennai",
+      "localities": [
+        "Adambakkam",
+        "Ganesh Nagar"
+      ],
+      "locality_count": 2,
+      "display_name": "Adambakkam, Ganesh Nagar - 600088"
+    },
+    {
+      "id": 1089,
+      "pincode": "600089",
+      "primary_name": "Kudlyiruppur",
+      "zone": "South Chennai",
+      "localities": [
+        "Kudlyiruppur"
+      ],
+      "locality_count": 1,
+      "display_name": "Kudlyiruppur - 600089"
+    },
+    {
+      "id": 1090,
+      "pincode": "600090",
+      "primary_name": "Besant Nagar",
+      "zone": "South Chennai",
+      "localities": [
+        "Besant Nagar",
+        "Besantnagat South"
+      ],
+      "locality_count": 2,
+      "display_name": "Besant Nagar, Besantnagat South - 600090"
+    },
+    {
+      "id": 1091,
+      "pincode": "600091",
+      "primary_name": "Madipakkam",
+      "zone": "South Chennai",
+      "localities": [
+        "Madipakkam"
+      ],
+      "locality_count": 1,
+      "display_name": "Madipakkam - 600091"
+    },
+    {
+      "id": 1092,
+      "pincode": "600092",
+      "primary_name": "Virugambakkam",
+      "zone": "Central Chennai",
+      "localities": [
+        "Virugambakkam",
+        "Virugambakkam Bazar",
+        "Virugambakkam North"
+      ],
+      "locality_count": 3,
+      "display_name": "Virugambakkam, Virugambakkam Bazar, Virugambakkam North - 600092"
+    },
+    {
+      "id": 1093,
+      "pincode": "600093",
+      "primary_name": "Saligramam",
+      "zone": "Central Chennai",
+      "localities": [
+        "Saligramam",
+        "Saligramam South"
+      ],
+      "locality_count": 2,
+      "display_name": "Saligramam, Saligramam South - 600093"
+    },
+    {
+      "id": 1094,
+      "pincode": "600094",
+      "primary_name": "Choolaimedu",
+      "zone": "Central Chennai",
+      "localities": [
+        "Choolaimedu",
+        "Choolaimedu Mdo"
+      ],
+      "locality_count": 2,
+      "display_name": "Choolaimedu, Choolaimedu Mdo - 600094"
+    },
+    {
+      "id": 1095,
+      "pincode": "600095",
+      "primary_name": "Jaffarkhanpet",
+      "zone": "Central Chennai",
+      "localities": [
+        "Jaffarkhanpet"
+      ],
+      "locality_count": 1,
+      "display_name": "Jaffarkhanpet - 600095"
+    },
+    {
+      "id": 1096,
+      "pincode": "600096",
+      "primary_name": "Perungudi",
+      "zone": "South Chennai",
+      "localities": [
+        "Perungudi"
+      ],
+      "locality_count": 1,
+      "display_name": "Perungudi - 600096"
+    },
+    {
+      "id": 1097,
+      "pincode": "600097",
+      "primary_name": "Defence Officers Colony",
+      "zone": "South Chennai",
+      "localities": [
+        "Defence Officers Colony"
+      ],
+      "locality_count": 1,
+      "display_name": "Defence Officers Colony - 600097"
+    },
+    {
+      "id": 1098,
+      "pincode": "600098",
+      "primary_name": "Sidco Estate",
+      "zone": "North Chennai",
+      "localities": [
+        "Sidco Estate"
+      ],
+      "locality_count": 1,
+      "display_name": "Sidco Estate - 600098"
+    },
+    {
+      "id": 1099,
+      "pincode": "600099",
+      "primary_name": "Kolathur-Cpt",
+      "zone": "North Chennai",
+      "localities": [
+        "Kolathur-Cpt"
+      ],
+      "locality_count": 1,
+      "display_name": "Kolathur-Cpt - 600099"
+    },
+    {
+      "id": 1100,
+      "pincode": "600101",
+      "primary_name": "Annanagar Western Extn",
+      "zone": "Central Chennai",
+      "localities": [
+        "Annanagar Western Extn"
+      ],
+      "locality_count": 1,
+      "display_name": "Annanagar Western Extn - 600101"
+    },
+    {
+      "id": 1101,
+      "pincode": "600102",
+      "primary_name": "Annanagar East",
+      "zone": "Central Chennai",
+      "localities": [
+        "Annanagar East"
+      ],
+      "locality_count": 1,
+      "display_name": "Annanagar East - 600102"
+    },
+    {
+      "id": 1102,
+      "pincode": "600103",
+      "primary_name": "Manali New Town",
+      "zone": "North Chennai",
+      "localities": [
+        "Manali New Town"
+      ],
+      "locality_count": 1,
+      "display_name": "Manali New Town - 600103"
+    },
+    {
+      "id": 1103,
+      "pincode": "600104",
+      "primary_name": "High Court Buildings",
+      "zone": "North Chennai",
+      "localities": [
+        "High Court Buildings"
+      ],
+      "locality_count": 1,
+      "display_name": "High Court Buildings - 600104"
+    },
+    {
+      "id": 1104,
+      "pincode": "600105",
+      "primary_name": "C-In-C Road",
+      "zone": "Central Chennai",
+      "localities": [
+        "C-In-C Road"
+      ],
+      "locality_count": 1,
+      "display_name": "C-In-C Road - 600105"
+    },
+    {
+      "id": 1105,
+      "pincode": "600106",
+      "primary_name": "Arumbakkam",
+      "zone": "Central Chennai",
+      "localities": [
+        "Arumbakkam",
+        "D G Vaishnav College"
+      ],
+      "locality_count": 2,
+      "display_name": "Arumbakkam, D G Vaishnav College - 600106"
+    },
+    {
+      "id": 1106,
+      "pincode": "600107",
+      "primary_name": "Koyambedu",
+      "zone": "Central Chennai",
+      "localities": [
+        "Koyambedu"
+      ],
+      "locality_count": 1,
+      "display_name": "Koyambedu - 600107"
+    },
+    {
+      "id": 1107,
+      "pincode": "600108",
+      "primary_name": "Broadway",
+      "zone": "North Chennai",
+      "localities": [
+        "Broadway"
+      ],
+      "locality_count": 1,
+      "display_name": "Broadway - 600108"
+    },
+    {
+      "id": 1108,
+      "pincode": "600109",
+      "primary_name": "Railway Car Shed Complex",
+      "zone": "North Chennai",
+      "localities": [
+        "Railway Car Shed Complex"
+      ],
+      "locality_count": 1,
+      "display_name": "Railway Car Shed Complex - 600109"
+    },
+    {
+      "id": 1109,
+      "pincode": "600110",
+      "primary_name": "Ponniammanmedu",
+      "zone": "North Chennai",
+      "localities": [
+        "Ponniammanmedu"
+      ],
+      "locality_count": 1,
+      "display_name": "Ponniammanmedu - 600110"
+    },
+    {
+      "id": 1110,
+      "pincode": "600111",
+      "primary_name": "Sri Ayyappanagar",
+      "zone": "Central Chennai",
+      "localities": [
+        "Sri Ayyappanagar"
+      ],
+      "locality_count": 1,
+      "display_name": "Sri Ayyappanagar - 600111"
+    },
+    {
+      "id": 1111,
+      "pincode": "600112",
+      "primary_name": "Ashtabujam Road",
+      "zone": "North Chennai",
+      "localities": [
+        "Ashtabujam Road",
+        "Choolai"
+      ],
+      "locality_count": 2,
+      "display_name": "Ashtabujam Road, Choolai - 600112"
+    },
+    {
+      "id": 1112,
+      "pincode": "600113",
+      "primary_name": "Taramani",
+      "zone": "South Chennai",
+      "localities": [
+        "Taramani",
+        "Treaning Institute"
+      ],
+      "locality_count": 2,
+      "display_name": "Taramani, Treaning Institute - 600113"
+    }
+  ],
+  "version": 1,
+  "zones": [
+    "North Chennai",
+    "Central Chennai",
+    "South Chennai"
+  ]
+}

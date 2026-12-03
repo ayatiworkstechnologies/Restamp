@@ -13,6 +13,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -20,7 +21,9 @@ const SHARED_API = join(ROOT, "..", "src", "shared", "api");
 const BUYER_API = join(ROOT, "..", "src", "features", "buyer", "api");
 const OWNER_API = join(ROOT, "..", "src", "features", "owner", "api");
 const tmp = mkdtempSync(join(tmpdir(), "visits-integration-test-"));
-for (const f of ["client.js", "mappers.js", "contact.js", "visits.js"]) {
+stageRoleDeps(tmp);
+stageApiClient(tmp);
+for (const f of ["mappers.js", "contact.js", "visits.js"]) {
   copyFileSync(join(SHARED_API, f), join(tmp, f));
 }
 for (const f of ["enquiries.js", "buyerMode.js", "buyerModeCore.js"]) {
@@ -37,6 +40,7 @@ for (const f of ["contact.js", "enquiries.js", "visits.js", "owner.js", "mappers
       .replace(/from "[^"]*buyerMode(\.js)?"/g, 'from "./buyerMode.js"')
   );
 }
+applyRoleImports(tmp, ["owner.js", "visits.js"]);
 const visits = await import(join(tmp, "visits.js"));
 const owner = await import(join(tmp, "owner.js"));
 
@@ -135,12 +139,12 @@ function futureParts(daysAhead = 7) {
       sent.scheduled_at === "2030-01-01T10:00:00.000Z" &&
       sent.note === "Hi"
   );
-  await visits.updateBuyerVisit(11, { scheduledAtISO: "2030-02-01T10:00:00.000Z" });
+  await visits.updateBuyerVisit(11, { status: "CANCELLED", scheduledAtISO: "2030-02-01T10:00:00.000Z" });
   check(
-    "V6 buyer reschedule PATCHes time only",
+    "V6 buyer visit PATCH carries the status only (rescheduling removed, M6 D2)",
     lastUrl.includes("/buyer/visits/11") &&
       (lastOptions.method || "").toUpperCase() === "PATCH" &&
-      JSON.parse(lastOptions.body).scheduled_at === "2030-02-01T10:00:00.000Z"
+      JSON.stringify(JSON.parse(lastOptions.body)) === '{"status":"CANCELLED"}'
   );
   await visits.proposeOwnerVisit({ listingId: 7, buyerUserId: 3, scheduledAtISO: "2030-01-01T10:00:00.000Z" });
   const proposed = JSON.parse(lastOptions.body || "{}");
@@ -255,12 +259,13 @@ function futureParts(daysAhead = 7) {
   );
 
   check(
-    "V22 buyer confirms/declines proposals through the visits API",
-    savedSrc.includes("updateBuyerVisit") &&
-      savedSrc.includes('"PROPOSED"') &&
-      savedSrc.includes('"CONFIRMED"') &&
-      savedSrc.includes('"DECLINED"') &&
-      savedSrc.includes("submitBuyerVisitStatus")
+    "V22 buyer visit actions go through the visits API, gated by the server flags (M6 D1)",
+    savedSrc.includes("updateBuyerVisit(visit.id, { status })") &&
+      savedSrc.includes("VISIT_ACTION_STATUS[action]") &&
+      savedSrc.includes("!buyerVisitActions(visit)[action]") &&
+      savedSrc.includes("buyerVisitButtons(selectedVisitForDetails)") &&
+      !savedSrc.includes('serverStatus === "PROPOSED"') &&
+      !savedSrc.includes("submitBuyerVisitStatus")
   );
 }
 

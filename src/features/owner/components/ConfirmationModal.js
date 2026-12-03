@@ -18,9 +18,9 @@ export default function ConfirmationModal({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onCancel}
+      onRequestClose={onCancel || onConfirm}
     >
-      <Pressable style={styles.backdrop} onPress={onCancel}>
+      <Pressable style={styles.backdrop} onPress={onCancel || onConfirm}>
         <Pressable style={styles.card} onPress={(e) => e.stopPropagation()}>
           {Icon && (
             <View
@@ -41,15 +41,17 @@ export default function ConfirmationModal({
           <Text style={styles.message}>{message}</Text>
 
           <View style={styles.buttonRow}>
-            <TouchableOpacity
-              style={styles.cancelBtn}
-              onPress={onCancel}
-              activeOpacity={0.75}
-            >
-              <Text style={styles.cancelBtnText} numberOfLines={1}>
-                {cancelText}
-              </Text>
-            </TouchableOpacity>
+            {Boolean(cancelText) && (
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={onCancel || onConfirm}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.cancelBtnText} numberOfLines={1}>
+                  {cancelText}
+                </Text>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity
               style={[

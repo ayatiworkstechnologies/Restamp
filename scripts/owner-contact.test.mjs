@@ -12,6 +12,7 @@
 //   request.
 //
 // Run: node scripts/owner-contact.test.mjs
+process.env.EXPO_PUBLIC_API_BASE_URL ??= "https://api.example.invalid";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -147,12 +148,58 @@ check("E1 requester_role maps to the Buyer/Agent badge; unknown stays unknown",
   visits.toUiVisit(row({ requester_role: "BROKER" })).requesterRole === "agent" &&
   visits.toUiVisit(row({ requester_role: "BUYER" })).requesterRole === "buyer" &&
   visits.toUiVisit(row({})).requesterRole === undefined);
-check("E2 an agent with no chosen name reads 'Agent #id', a buyer 'Buyer #id'",
-  visits.toUiVisit(row({ requester_role: "BROKER" })).buyerLabel === "Agent #77" &&
+// A BROKER requester is labelled with PARTNER_LABEL (features.js): "Dealer" while the Agent
+// role is hidden (AGENT_ROLE_VISIBLE = false), "Agent" when it is shown again.
+const { AGENT_ROLE_VISIBLE, PARTNER_LABEL } = await load("shared/constants/features.js");
+check("E2 a BROKER requester with no chosen name reads '<PARTNER_LABEL> #id' (Dealer while the Agent role is hidden), a buyer 'Buyer #id'",
+  PARTNER_LABEL === (AGENT_ROLE_VISIBLE ? "Agent" : "Dealer") &&
+  visits.toUiVisit(row({ requester_role: "BROKER" })).buyerLabel === `${PARTNER_LABEL} #77` &&
   visits.toUiVisit(row({})).buyerLabel === "Buyer #77" &&
   visits.toUiVisit(row({ requester_role: "BROKER", buyer_display_name: "Ravi K" })).buyerLabel === "Ravi K");
 check("E3 owner visit cards show the corner tag",
   src("features/owner/screens/OwnerVisitsScreen.js").includes("<LeadSourceBadge sourceRole={visit.requesterRole} inset={14} />"));
+
+// --- F. Contact reveal errors ------------------------------------------------------------
+// Regression for the 2026-11 contact-500 incident: the sheet used to show
+// "Check your connection ..." for EVERY failure, so a backend 500 looked
+// like the user's network. The copy now comes from contactRevealErrorCopy.
+check("F1 a 404 says the number is not available for THIS property, never a connection problem",
+  oc.contactRevealErrorCopy(e(404, "Not found", "missing")).kind === "missing" &&
+  /not available for this property/.test(oc.contactRevealErrorCopy(e(404, "Not found")).message) &&
+  !/connection/.test(oc.contactRevealErrorCopy(e(404, "Not found")).message));
+check("F2 a server failure says it is on our side, not the user's connection",
+  oc.contactRevealErrorCopy(e(500, "Internal error", "retry")).kind === "server" &&
+  /our side/.test(oc.contactRevealErrorCopy(e(500, "Internal error", "retry")).message) &&
+  !/connection/.test(oc.contactRevealErrorCopy(e(500, "Internal error", "retry")).message) &&
+  oc.contactRevealErrorCopy(e(503, "Service Unavailable", "retry")).kind === "server");
+check("F3 only a real network failure says 'check your connection'",
+  /connection/.test(oc.contactRevealErrorCopy(e(undefined, undefined, "offline")).message) &&
+  /connection/.test(oc.contactRevealErrorCopy(e(undefined, undefined, "timeout")).message) &&
+  oc.contactRevealErrorCopy(e(undefined, undefined, "offline")).kind === "offline" &&
+  !/connection/.test(oc.contactRevealErrorCopy(e(undefined, undefined, "retry")).message));
+check("F4 mode and session problems get their own honest copy",
+  oc.contactRevealErrorCopy(e(403, "BUYER role required", "denied")).kind === "denied" &&
+  /Buyer mode/.test(oc.contactRevealErrorCopy(e(403, "BUYER role required", "denied")).message) &&
+  oc.contactRevealErrorCopy(e(401, "Token expired", "login")).kind === "login" &&
+  /[Ss]ession has expired/.test(oc.contactRevealErrorCopy(e(401, "Token expired", "login")).message));
+check("F5 no error object (a card with no backend record, or a phoneless reveal) stays honest",
+  oc.contactRevealErrorCopy(null).kind === "unknown" &&
+  !/connection/.test(oc.contactRevealErrorCopy(null).message) &&
+  /could not be loaded/.test(oc.contactRevealErrorCopy(null).message));
+check("F6 the sheet's failed note uses the helper (no hardcoded connection blame in the card)",
+  card.includes("contactRevealErrorCopy(state.revealError).message") && !card.includes("Check your connection"));
+const revealSlice = modal.slice(modal.indexOf("const handleCallOwner = "), modal.indexOf("const handleOpenEnquiryModal = "));
+check("F7 the detail modal's 404 and catch-all alerts use the same helper copy",
+  revealSlice.includes("const copy = contactRevealErrorCopy(e);") &&
+  revealSlice.includes("Alert.alert(copy.title, copy.message);") &&
+  !/"Couldn't fetch number"/.test(revealSlice) &&
+  // The 404 branch now takes the helper's copy; the only remaining literal
+  // is the pre-existing falsy-phone success-path alert (same strings).
+  revealSlice.split('"Contact Number Unavailable"').length - 1 === 1);
+check("F8 the sheet carries the failure cause (revealError) and resets it on every open",
+  card.includes("const [revealError, setRevealError] = useState(null);") &&
+  card.includes("revealError,") &&
+  card.split("setRevealError(null);").length >= 2);
 
 console.log(failures ? `\n${failures} failure(s)` : "\nall owner-contact checks passed");
 process.exit(failures ? 1 : 0);

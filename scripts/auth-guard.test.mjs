@@ -119,7 +119,10 @@ check("W1 login sanitizes input + caps length", loginSrc.includes("sanitizePhone
 check("W2 login gates submit on exact validity", loginSrc.includes("isPhoneValidForCountry(phoneNumber"));
 check("W3 login shows inline message", loginSrc.includes("phoneValidationMessage") && loginSrc.includes("phoneErrorText"));
 // Phone OTP is the only sign-in: OTP verify + the name step are the success paths.
-check("W4 login resumes or enters on every success path", (loginSrc.match(/enterAfterLogin\(\)/g) || []).length >= 2);
+check(
+  "W4 login resumes or enters on every success path",
+  (loginSrc.match(/(?:enterAfterLogin|navigateToRoleApp)\(/g) || []).length >= 2
+);
 check("W5 skip + unmount abandon drop the action", loginSrc.includes("clearPendingAction") && loginSrc.includes("loginSucceededRef"));
 const wishSrc = src("src/features/buyer/context/WishlistContext.js");
 check("W6 wishlist toggle defers guests centrally", wishSrc.includes("planProtectedAction") && wishSrc.includes("goLogin()") && wishSrc.includes("setPendingAction"));
@@ -130,7 +133,7 @@ check(
   "W14 role entry waits for server confirmation before navigation",
   usersSrc.includes("await ensureOwnerRole(auth)") &&
     usersSrc.indexOf("await ensureOwnerRole(auth)") < usersSrc.indexOf('navigation.navigate("OwnerNavigator"') &&
-    usersSrc.indexOf('await ensureRole(auth, "BUYER")') < usersSrc.indexOf('rootNav.reset(')
+    usersSrc.indexOf("rootNav.reset(", usersSrc.indexOf('await ensureRole(auth, "BUYER")')) > 0
 );
 for (const [label, rel] of [
   ["W8a home", "src/features/buyer/screens/HomeScreen.js"],

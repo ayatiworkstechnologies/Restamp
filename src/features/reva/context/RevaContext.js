@@ -19,6 +19,7 @@ export function RevaProvider({ children }) {
   }, [user?.role]);
 
   const [activeRole, setActiveRole] = useState(defaultRole);
+  const [fabBottomFloor, setFabBottomFloor] = useState(0);
 
   const openReva = useCallback((prompt = null) => {
     if (typeof prompt === "string" && prompt.trim()) {
@@ -48,8 +49,10 @@ export function RevaProvider({ children }) {
       setActiveRole,
       initialPrompt,
       setInitialPrompt,
+      fabBottomFloor,
+      setFabBottomFloor,
     }),
-    [isOpen, openReva, closeReva, toggleReva, activeRole, initialPrompt]
+    [isOpen, openReva, closeReva, toggleReva, activeRole, initialPrompt, fabBottomFloor]
   );
 
   return <RevaContext.Provider value={value}>{children}</RevaContext.Provider>;
@@ -66,6 +69,8 @@ export function useReva() {
       activeRole: "Buyer",
       setActiveRole: () => {},
       initialPrompt: null,
+      fabBottomFloor: 0,
+      setFabBottomFloor: () => {},
     };
   }
   return ctx;

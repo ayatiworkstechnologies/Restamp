@@ -21,21 +21,36 @@ import {
   Smartphone,
   Building,
   X,
+  Crown,
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import StatusSheet from "../../../shared/components/StatusSheet.js";
+import ConfirmationModal from "../components/ConfirmationModal.js";
 import { useOwner } from "../context/OwnerContext.js";
 import { useAgent } from "../../dealerArea/context/DealerAreaContext.js";
 import { fetchAgentPlan } from "../../../shared/api/dealerAreaPlans.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import { isPosterTypeConflict, posterTypeConflictMessage } from "../../../shared/api/subscriptions.js";
-import { subscribeOwnerPlan, subscribeDealerPlan } from "../../../shared/api/ownerPlans.js";
+import { ensureRole } from "../../../shared/api/users.js";
+import {
+  subscribeOwnerPlan,
+  formatActiveOwnerPlanMessage,
+  createDealerPinCheckout,
+  verifyRazorpayPayment,
+  fetchDealerPlan,
+  subscribeDealerPinTestPlan,
+  isDealerTestPurchaseEnabled,
+  isPaymentBypassEnabled,
+  purchaseDealerPinsBypass,
+} from "../../../shared/api/ownerPlans.js";
+import { subscribeBuyerPlan } from "../../../shared/api/buyerPlans.js";
+import { openRazorpayCheckout } from "../../../shared/api/razorpay.js";
 
 export default function OwnerPaymentScreen({ route, navigation }) {
   const auth = useAuth();
-  const { activateSubscription, activateDealerSubscription, refreshPlans } = useOwner();
-  const { applyServerPlan } = useAgent();
+  const { activateSubscription, activateDealerSubscription, refreshPlans, remainingOwnerCredits } = useOwner();
+  const { applyServerPlan, reloadPlanAndCoverage } = useAgent();
   const plan = route?.params?.plan || {
     id: "owner-super",
     name: "Super Plan",
@@ -43,7 +58,12 @@ export default function OwnerPaymentScreen({ route, navigation }) {
     validity: "45 Days",
     listingLimit: 3,
   };
-  const totalAmount = route?.params?.totalAmount || 999;
+  const isDealerPlan = plan?.kind === "dealer";
+  const isBuyerPlan = plan?.kind === "buyer";
+  const idempotencyKeyRef = useRef(
+    route?.params?.idempotencyKey || `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  );
+  const totalAmount = route?.params?.totalAmount ?? (isDealerPlan ? plan?.priceNumeric ?? 0 : 999);
   const formattedAmount = route?.params?.formattedAmount || `₹${totalAmount.toLocaleString("en-IN")}`;
   // Order summary from the confirmed plan (price before coupon, coupon discount).
   const orderAmount = route?.params?.basePrice ?? plan.priceNumeric ?? totalAmount;
@@ -52,10 +72,12 @@ export default function OwnerPaymentScreen({ route, navigation }) {
 
   const [selectedMethodId, setSelectedMethodId] = useState("card_1");
   const [isProcessing, setIsProcessing] = useState(false);
+  const payInFlightRef = useRef(false);
   const [sheetStatus, setSheetStatus] = useState(null); // "processing" | "success" | null
   const pendingSuccess = useRef(null);
   const [showAddMethodModal, setShowAddMethodModal] = useState(false);
   const [newUpiId, setNewUpiId] = useState("");
+  const [activePlanModalMessage, setActivePlanModalMessage] = useState(null);
 
   // Card details state
   const [cardNumber, setCardNumber] = useState("•••• •••• •••• 8463");
@@ -100,44 +122,347 @@ export default function OwnerPaymentScreen({ route, navigation }) {
       { text: "Log in", onPress: () => requireAuth(() => handlePay(true)) },
     ]);
 
-  const handlePay = (shouldSucceed = true) => {
-    if (isProcessing) return;
+  const handlePay = async (shouldSucceed = true) => {
+    if (isProcessing || payInFlightRef.current) return;
+    const isDealer = plan?.kind === "dealer";
+
+    if (isDealer) {
+      const groupIds = Array.isArray(plan?.groupIds) ? plan.groupIds : [];
+      const durationDays = Number(plan?.durationDays || (String(plan?.validity || "").includes("60") ? 60 : 30));
+      if (!groupIds.length || (durationDays !== 30 && durationDays !== 60)) {
+        Alert.alert("Selection required", "Please go back and select at least one PIN code area.");
+        return;
+      }
+
+      payInFlightRef.current = true;
+      setIsProcessing(true);
+      setSheetStatus("processing");
+      try {
+        // TEMPORARY payment bypass (backend decides via /payments/config;
+        // never in production): activate the PIN plan WITHOUT Razorpay and
+        // never call /payments/checkout. Price, PIN validity, duplicates and
+        // role are all enforced server-side; the per-screen idempotency key
+        // makes a repeated tap/retry return the same purchase.
+        if (await isPaymentBypassEnabled()) {
+          await ensureRole(auth, "BROKER");
+          const activated = await purchaseDealerPinsBypass({
+            groupIds,
+            durationDays,
+            idempotencyKey: idempotencyKeyRef.current,
+          });
+          const purchase = activated?.purchase || {};
+          const paidPaise =
+            typeof purchase.total_price_paise === "number"
+              ? purchase.total_price_paise
+              : Number(activated?.amount_paise || 0);
+          const paidFormatted = `₹${Math.round(paidPaise / 100).toLocaleString("en-IN")}`;
+          const resolvedDays = Number(purchase.duration_days || durationDays);
+          const areaCount =
+            typeof purchase.pin_count === "number" ? purchase.pin_count : groupIds.length;
+          const txnId = activated?.transaction_id || `BYPASS-${Date.now().toString().slice(-8)}`;
+
+          if (activated?.has_plan) applyServerPlan?.(activated);
+          const [serverPlan, serverAgent] = await Promise.all([
+            fetchDealerPlan().catch(() => null),
+            fetchAgentPlan().catch(() => null),
+          ]);
+          if (serverAgent) applyServerPlan?.(serverAgent);
+          activateDealerSubscription({
+            ...plan,
+            ...(serverPlan || {}),
+            durationDays: resolvedDays,
+            validity: `${resolvedDays} Days`,
+            groupIds: Array.isArray(purchase.group_ids) ? purchase.group_ids : groupIds,
+            amountPaid: paidFormatted,
+            txnId,
+          });
+          reloadPlanAndCoverage?.();
+          auth?.refreshMe?.().catch?.(() => {});
+          refreshPlans?.();
+
+          pendingSuccess.current = [
+            "OwnerPaymentSuccess",
+            {
+              kind: "dealer",
+              simulated: true,
+              returnTo: plan.returnTo,
+              planName: activated?.plan_name || plan.name,
+              planValidity: `${resolvedDays} Days`,
+              listingLimit: `Dealer Coverage · ${areaCount} PIN${areaCount === 1 ? "" : "s"}`,
+              amountPaid: paidFormatted,
+              txnId,
+            },
+          ];
+          setSheetStatus("success");
+          return;
+        }
+
+        if (isDealerTestPurchaseEnabled()) {
+          // Development / test purchase flow: activates via backend
+          // POST /broker/plans/{code}/subscribe (server refuses with 403 in production).
+          // Razorpay is NOT opened and no real payment is requested.
+          const activated = await subscribeDealerPinTestPlan({
+            groupIds,
+            durationDays,
+            code: plan.code,
+          });
+
+          const verifiedPaise =
+            typeof activated?.total_price_paise === "number"
+              ? activated.total_price_paise
+              : typeof activated?.amount_paise === "number"
+                ? activated.amount_paise
+                : typeof activated?.price_paise === "number"
+                  ? activated.price_paise
+                  : Math.round(Number(orderAmount || 0) * 100);
+          const verifiedRupees = Math.round(verifiedPaise / 100);
+          const verifiedFormatted = `₹${verifiedRupees.toLocaleString("en-IN")}`;
+          const txnId = activated?.transaction_id || `SIM-${Date.now().toString().slice(-8)}`;
+          const resolvedDays = Number(activated?.duration_days || durationDays);
+
+          if (activated?.has_plan) applyServerPlan?.(activated);
+          const [serverPlan, serverAgent] = await Promise.all([
+            fetchDealerPlan().catch(() => null),
+            fetchAgentPlan().catch(() => null),
+          ]);
+          if (serverAgent) applyServerPlan?.(serverAgent);
+          activateDealerSubscription({
+            ...plan,
+            ...(serverPlan || {}),
+            durationDays: resolvedDays,
+            validity: `${resolvedDays} Days`,
+            groupIds: Array.isArray(activated?.group_ids) ? activated.group_ids : groupIds,
+            localities: Array.isArray(activated?.localities) ? activated.localities : plan.localities,
+            amountPaid: verifiedFormatted,
+            txnId,
+          });
+          await ensureRole(auth, "BROKER").catch(() => {});
+          reloadPlanAndCoverage?.();
+          auth?.refreshMe?.().catch?.(() => {});
+          refreshPlans?.();
+
+          const areaCount =
+            typeof activated?.pin_count === "number"
+              ? activated.pin_count
+              : Array.isArray(activated?.group_ids)
+                ? activated.group_ids.length
+                : groupIds.length;
+
+          pendingSuccess.current = [
+            "OwnerPaymentSuccess",
+            {
+              kind: "dealer",
+              simulated: true,
+              returnTo: plan.returnTo,
+              planName: activated?.plan_name || plan.name,
+              planValidity: `${resolvedDays} Days`,
+              listingLimit: `Dealer Coverage · ${areaCount} PIN${areaCount === 1 ? "" : "s"}`,
+              amountPaid: verifiedFormatted,
+              txnId,
+            },
+          ];
+          setSheetStatus("success");
+          return;
+        }
+
+        // Production online payment path (Razorpay): never activates without server verify.
+        const order = await createDealerPinCheckout({
+          groupIds,
+          durationDays,
+          code: plan.code,
+        });
+
+        setSheetStatus(null);
+
+        const rzpResult = await openRazorpayCheckout(order, {
+          name: "Restamp",
+          description: `${order?.plan?.name || plan.name} · ${groupIds.length} PIN${groupIds.length === 1 ? "" : "s"}`,
+          prefill: {
+            name: auth?.user?.name || undefined,
+            email: auth?.user?.email || undefined,
+            contact: auth?.user?.phone || undefined,
+          },
+        });
+
+        setSheetStatus("processing");
+        const verified = await verifyRazorpayPayment(rzpResult);
+
+        if (verified?.manual_review) {
+          setSheetStatus(null);
+          Alert.alert(
+            "Payment under review",
+            verified?.review_reason === "POSTER_TYPE_CONFLICT"
+              ? posterTypeConflictMessage(null)
+              : "Your payment succeeded, but plan activation needs admin review. No duplicate charge will be made."
+          );
+          return;
+        }
+        if (verified?.status !== "SUCCESS") {
+          setSheetStatus(null);
+          Alert.alert("Verification pending", "Payment could not be confirmed yet. Please check your subscription status.");
+          return;
+        }
+
+        const verifiedPaise =
+          typeof verified?.amount_paise === "number" ? verified.amount_paise : order.amount_paise;
+        const verifiedRupees = Math.round(verifiedPaise / 100);
+        const verifiedFormatted = `₹${verifiedRupees.toLocaleString("en-IN")}`;
+        const txnId = verified?.transaction_id || rzpResult?.razorpay_payment_id || order.razorpay_order_id;
+
+        const [serverPlan, serverAgent] = await Promise.all([
+          fetchDealerPlan().catch(() => null),
+          fetchAgentPlan().catch(() => null),
+        ]);
+        if (serverAgent) applyServerPlan?.(serverAgent);
+        activateDealerSubscription({
+          ...plan,
+          ...(serverPlan || {}),
+          amountPaid: verifiedFormatted,
+          txnId,
+        });
+        await ensureRole(auth, "BROKER").catch(() => {});
+        reloadPlanAndCoverage?.();
+        auth?.refreshMe?.().catch?.(() => {});
+        refreshPlans?.();
+
+        const areaCount =
+          typeof verified?.pin_count === "number"
+            ? verified.pin_count
+            : typeof order?.plan?.pin_count === "number"
+              ? order.plan.pin_count
+              : groupIds.length;
+
+        pendingSuccess.current = [
+          "OwnerPaymentSuccess",
+          {
+            kind: "dealer",
+            simulated: false,
+            returnTo: plan.returnTo,
+            planName: order?.plan?.name || plan.name,
+            planValidity: `${durationDays} Days`,
+            listingLimit: `Dealer Coverage · ${areaCount} PIN${areaCount === 1 ? "" : "s"}`,
+            amountPaid: verifiedFormatted,
+            txnId,
+          },
+        ];
+        setSheetStatus("success");
+      } catch (e) {
+        setSheetStatus(null);
+        if (e?.code === "PAYMENT_CANCELLED") {
+          Alert.alert("Payment cancelled", "Your payment was cancelled. No amount was charged.");
+        } else if (isPosterTypeConflict(e)) {
+          Alert.alert("Plan not available on this account", posterTypeConflictMessage(e));
+        } else if (e?.status === 401 || e?.kind === "login") {
+          promptRelogin();
+        } else {
+          const msg =
+            (typeof e?.detail === "string" && e.detail) ||
+            e?.data?.message ||
+            e?.message;
+          const title = e?.status === 409 ? "Location Already Active" : "Payment could not be completed";
+          Alert.alert(title, msg || "Please try again.");
+        }
+      } finally {
+        payInFlightRef.current = false;
+        setIsProcessing(false);
+      }
+      return;
+    }
+
+    // Buyer & Owner plans: non-gateway/manual backend activation mechanism (no Razorpay).
+    if (isBuyerPlan) {
+      payInFlightRef.current = true;
+      setIsProcessing(true);
+      setSheetStatus("processing");
+      setTimeout(() => {
+        if (!shouldSucceed) {
+          payInFlightRef.current = false;
+          setIsProcessing(false);
+          setSheetStatus(null);
+          Alert.alert("Activation Failed", "The plan could not be activated. No credits were added.");
+          return;
+        }
+        const planCode = plan.code || plan.id;
+        subscribeBuyerPlan(planCode, idempotencyKeyRef.current)
+          .then(({ activated, credits }) => {
+            auth?.refreshMe?.().catch?.(() => {});
+            const txnId = activated?.id ? `ACT-${activated.id}` : `ACT-${Date.now().toString().slice(-8)}`;
+            const isUnlimitedBuyer = plan.credits == null && plan.leadLimit == null;
+            const granted =
+              typeof activated?.credits_added === "number"
+                ? activated.credits_added
+                : Number(plan.credits ?? plan.leadLimit ?? 0);
+            const freeCredits =
+              credits?.free_unlocks_remaining ?? activated?.free_unlocks_remaining ?? 0;
+            const purchasedCredits =
+              credits?.credit_balance ?? activated?.credit_balance ?? 0;
+            const totalCredits =
+              credits?.total_credits_remaining ??
+              activated?.total_credits_remaining ??
+              freeCredits + purchasedCredits;
+            pendingSuccess.current = [
+              "OwnerPaymentSuccess",
+              {
+                kind: "buyer",
+                simulated: true,
+                planName: activated?.plan?.name || plan.name,
+                planValidity: plan.validity || "No expiry",
+                isUnlimitedBuyer,
+                creditsGranted: granted,
+                freeCredits,
+                purchasedCredits,
+                totalCredits,
+                amountPaid: formattedAmount,
+                txnId,
+              },
+            ];
+            setSheetStatus("success");
+          })
+          .catch((e) => {
+            setSheetStatus(null);
+            if (e?.status === 401 || e?.kind === "login") {
+              promptRelogin();
+            } else {
+              const msg =
+                (typeof e?.detail === "string" && e.detail) ||
+                e?.data?.detail ||
+                e?.data?.message ||
+                e?.message;
+              Alert.alert("Couldn't activate Buyer plan", msg || "No credits were added. Please try again.");
+            }
+          })
+          .finally(() => {
+            payInFlightRef.current = false;
+            setIsProcessing(false);
+          });
+      }, 600);
+      return;
+    }
+
+    // Owner plans: existing non-gateway activation flow with active-credits restriction.
+    payInFlightRef.current = true;
     setIsProcessing(true);
     setSheetStatus("processing");
     setTimeout(() => {
       setIsProcessing(false);
       if (!shouldSucceed) {
+        payInFlightRef.current = false;
         setSheetStatus(null);
         Alert.alert("Payment Failed", "The payment could not be completed. Please try again.");
         return;
       }
       const txnId = `SIM-${Date.now().toString().slice(-8)}`;
-      const isDealer = plan?.kind === "dealer";
-      // Activate on the server FIRST (payment bypass, no money charged) and
-      // show success only once it confirms. activatePlan switches the app
-      // mode to OWNER / BROKER as the backend requires.
-      const save = isDealer
-        ? subscribeDealerPlan(plan.id, plan.localities || []).then(async () => {
-            activateDealerSubscription({ ...plan, amountPaid: formattedAmount, txnId });
-            const server = await fetchAgentPlan();
-            if (server) applyServerPlan?.(server);
-          })
-        : subscribeOwnerPlan(plan.id).then(() => {
-            activateSubscription({ ...plan, amountPaid: formattedAmount, txnId });
-          });
-      save
+      subscribeOwnerPlan(plan.id, idempotencyKeyRef.current)
         .then(() => {
+          activateSubscription({ ...plan, amountPaid: formattedAmount, txnId });
           auth?.refreshMe?.().catch?.(() => {});
           refreshPlans?.();
-          const areaCount = (plan.localities || []).length;
           pendingSuccess.current = ["OwnerPaymentSuccess", {
-            kind: isDealer ? "dealer" : "owner",
+            kind: "owner",
             returnTo: plan.returnTo,
             planName: plan.name,
             planValidity: plan.validity || "30 Days",
-            listingLimit: isDealer
-              ? `Sales Hub · ${areaCount} area${areaCount === 1 ? "" : "s"}`
-              : `Up to ${plan.listingLimit || 1} Active Listing${(plan.listingLimit || 1) > 1 ? "s" : ""}`,
+            listingLimit: `Up to ${plan.listingLimit || 1} Active Listing${(plan.listingLimit || 1) > 1 ? "s" : ""}`,
             amountPaid: formattedAmount,
             txnId,
           }];
@@ -147,12 +472,19 @@ export default function OwnerPaymentScreen({ route, navigation }) {
           setSheetStatus(null);
           if (isPosterTypeConflict(e)) {
             Alert.alert("Plan not available on this account", posterTypeConflictMessage(e));
+          } else if (e?.status === 409 && (e?.data?.code === "OWNER_PLAN_ACTIVE_WITH_CREDITS" || e?.data?.message)) {
+            setActivePlanModalMessage(
+              formatActiveOwnerPlanMessage(e?.data?.remaining_credits ?? remainingOwnerCredits, e?.data?.message)
+            );
           } else if (e?.status === 401 || e?.kind === "login") {
             promptRelogin();
           } else {
             const msg = typeof e?.detail === "string" ? e.detail : e?.data?.message;
             Alert.alert("Couldn't activate plan", msg || "The plan could not be activated. Please try again.");
           }
+        })
+        .finally(() => {
+          payInFlightRef.current = false;
         });
     }, 1200);
   };
@@ -202,7 +534,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
       <PaymentHeader
         title="Payment Method"
         onBack={() => navigation.goBack()}
-        onRightPress={() => handlePay(false)}
+        onRightPress={isDealerPlan ? undefined : () => handlePay(false)}
       />
 
       <ScrollView
@@ -356,17 +688,51 @@ export default function OwnerPaymentScreen({ route, navigation }) {
             <Text style={styles.summaryVal}>{inr(orderAmount)}</Text>
           </View>
 
-          <View style={styles.summaryRow}>
-            <Text style={styles.summaryKey}>Promo-code</Text>
-            <Text style={[styles.summaryVal, { color: "#16A34A" }]}>
-              {promoDiscount > 0 ? `-${inr(promoDiscount)}` : inr(0)}
-            </Text>
-          </View>
+          {isDealerPlan ? (
+            <>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryKey}>Selected Areas</Text>
+                <Text style={styles.summaryVal}>
+                  {plan.groupIds?.length || plan.pincodes?.length || 0} PIN code(s) · {plan.validity || "30 Days"}
+                </Text>
+              </View>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryKey}>Rate</Text>
+                <Text style={styles.summaryVal}>
+                  ₹{Number(plan.ratePerPincode || 0).toLocaleString("en-IN")} / PIN
+                </Text>
+              </View>
+            </>
+          ) : isBuyerPlan ? (
+            <>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryKey}>Credits Received</Text>
+                <Text style={styles.summaryVal}>
+                  {plan.credits == null ? "Unlimited Contacts" : `${plan.credits} Contact Credits`}
+                </Text>
+              </View>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryKey}>Validity</Text>
+                <Text style={styles.summaryVal}>{plan.validity || "No expiry"}</Text>
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryKey}>Promo-code</Text>
+                <Text style={[styles.summaryVal, { color: "#16A34A" }]}>
+                  {promoDiscount > 0 ? `-${inr(promoDiscount)}` : inr(0)}
+                </Text>
+              </View>
 
-          <View style={styles.summaryRow}>
-            <Text style={styles.summaryKey}>Listing Limit</Text>
-            <Text style={styles.summaryVal}>Up to 5 Properties</Text>
-          </View>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryKey}>Listing Limit</Text>
+                <Text style={styles.summaryVal}>
+                  Up to {plan.listingLimit == null ? "Unlimited" : plan.listingLimit} Properties
+                </Text>
+              </View>
+            </>
+          )}
 
           <View style={styles.summaryRow}>
             <Text style={styles.summaryKey}>Tax (18% GST)</Text>
@@ -381,12 +747,13 @@ export default function OwnerPaymentScreen({ route, navigation }) {
             <Text style={styles.totalLabel}>Total Amount</Text>
             <Text style={styles.totalAmount}>
               <Text style={styles.currencySymbol}>₹ </Text>
-              {totalAmount === 2999 ? "2,699.00" : formattedAmount.replace("₹", "")}
+              {!isDealerPlan && totalAmount === 2999 ? "2,699.00" : formattedAmount.replace("₹", "")}
             </Text>
           </View>
         </View>
 
-        {/* Simulation Notice for Verification */}
+        {/* Simulation Notice for Verification (owner plans only; dealer plans use Razorpay) */}
+        {!isDealerPlan && (
         <TouchableOpacity
           style={styles.simulateFailLink}
           onPress={() => handlePay(false)}
@@ -394,6 +761,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
         >
           <Text style={styles.simulateFailText}>Simulate Payment Failure</Text>
         </TouchableOpacity>
+        )}
 
         <View style={{ height: 24 }} />
       </ScrollView>
@@ -411,6 +779,17 @@ export default function OwnerPaymentScreen({ route, navigation }) {
           pendingSuccess.current = null;
           if (args) navigation.navigate(...args);
         }}
+      />
+
+      <ConfirmationModal
+        visible={Boolean(activePlanModalMessage)}
+        title="Active Plan"
+        message={activePlanModalMessage || ""}
+        icon={Crown}
+        confirmText="Got it"
+        cancelText={null}
+        onConfirm={() => setActivePlanModalMessage(null)}
+        onCancel={() => setActivePlanModalMessage(null)}
       />
 
       {/* Add Payment Method Modal */}

@@ -23,18 +23,9 @@ import {
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
+import { groupGalleryPhotos } from "../utils/galleryPhotos.js";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
-
-const STANDARD_CATEGORIES = [
-  "Living Room",
-  "Bedroom",
-  "Kitchen",
-  "Bathroom",
-  "Balcony",
-  "Exterior",
-  "Floor Plan",
-];
 
 function PropertyGalleryModal({
   visible,
@@ -53,140 +44,12 @@ function PropertyGalleryModal({
   const tabLayoutMap = useRef({});
   const isProgrammaticScroll = useRef(false);
 
-  // Normalize photos into categorized groups
-  const { categorizedSections, allFlattenedPhotos } = useMemo(() => {
-    // 1. Check if photos already have explicit category attributes (e.g. from Owner form)
-    const hasExplicitCategories =
-      Array.isArray(photos) &&
-      photos.some(
-        (p) =>
-          p &&
-          typeof p === "object" &&
-          p.category &&
-          typeof p.category === "string"
-      );
-
-    if (hasExplicitCategories) {
-      // Group by photo.category
-      const groups = {};
-      const flatList = [];
-
-      photos.forEach((photo, idx) => {
-        if (!photo) return;
-        const url = typeof photo === "string" ? photo : photo.url;
-        if (!url) return;
-        const category =
-          (typeof photo === "object" && photo.category) || "Living Room";
-        if (!groups[category]) groups[category] = [];
-
-        const normalizedItem = {
-          id: photo.id || `photo-${idx}`,
-          url,
-          category,
-          isCover: Boolean(photo.isCover),
-          globalIndex: flatList.length,
-        };
-
-        groups[category].push(normalizedItem);
-        flatList.push(normalizedItem);
-      });
-
-      // Build sections according to STANDARD_CATEGORIES order
-      const sections = [];
-      STANDARD_CATEGORIES.forEach((cat) => {
-        if (groups[cat] && groups[cat].length > 0) {
-          sections.push({
-            id: cat,
-            title: cat,
-            photos: groups[cat],
-          });
-          delete groups[cat];
-        }
-      });
-
-      // Add any remaining categories
-      Object.keys(groups).forEach((cat) => {
-        if (groups[cat].length > 0) {
-          sections.push({
-            id: cat,
-            title: cat,
-            photos: groups[cat],
-          });
-        }
-      });
-
-      return {
-        categorizedSections: sections,
-        allFlattenedPhotos: flatList,
-      };
-    }
-
-    // 2. Otherwise: we have plain image URLs or property object with general images
-    const rawUrls = (
-      Array.isArray(photos) && photos.length > 0
-        ? photos.map((p) => (typeof p === "string" ? p : p?.url)).filter(Boolean)
-        : property?.images || (property?.image ? [property.image] : [])
-    ).filter(Boolean);
-
-    const groups = {};
-    const flatList = [];
-
-    // Map provided property images into logical categories
-    // Index 0 is Exterior cover
-    // Index 1 is Living Room
-    // Index 2 is Bedroom
-    // Index 3 is Kitchen / Balcony
-    const fallbackCategorySequence = [
-      "Exterior",
-      "Living Room",
-      "Bedroom",
-      "Kitchen",
-      "Bathroom",
-      "Balcony",
-    ];
-
-    rawUrls.forEach((url, idx) => {
-      const cat =
-        fallbackCategorySequence[idx % fallbackCategorySequence.length];
-      if (!groups[cat]) groups[cat] = [];
-      const item = {
-        id: `prop-img-${idx}`,
-        url,
-        category: cat,
-        isCover: idx === 0,
-        globalIndex: flatList.length,
-      };
-      groups[cat].push(item);
-      flatList.push(item);
-    });
-
-    // Order sections nicely: Living Room first, then Bedroom, Kitchen, Bathroom, Balcony, Exterior, Floor Plan
-    const preferredOrder = [
-      "Living Room",
-      "Bedroom",
-      "Kitchen",
-      "Bathroom",
-      "Balcony",
-      "Exterior",
-      "Floor Plan",
-    ];
-
-    const sections = [];
-    preferredOrder.forEach((cat) => {
-      if (groups[cat] && groups[cat].length > 0) {
-        sections.push({
-          id: cat,
-          title: cat,
-          photos: groups[cat],
-        });
-      }
-    });
-
-    return {
-      categorizedSections: sections,
-      allFlattenedPhotos: flatList,
-    };
-  }, [photos, property]);
+  // Normalize photos into categorized groups using explicit backend/owner
+  // categories only (never guessing room types by array position).
+  const { categorizedSections, allFlattenedPhotos } = useMemo(
+    () => groupGalleryPhotos(photos, property),
+    [photos, property]
+  );
 
   // Tab list includes "All" + each available category section
   const tabs = useMemo(() => {

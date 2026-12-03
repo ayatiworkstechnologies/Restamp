@@ -351,7 +351,7 @@ export default function ExploreScreen({ navigation }) {
         {/* ================= 4. PROPERTIES IN THIS LOCALITY (AIRBNB MINIMALIST CARDS) ================= */}
         <View style={styles.propertiesHeaderRow}>
           <Text style={styles.sectionTitle}>
-            Properties in {selectedLocality?.name || "Chennai"}
+            {selectedLocality?.name ? `Properties in ${selectedLocality.name}` : "Properties Across India"}
           </Text>
           <Text style={styles.sectionMeta}>
             {localityCountLabel({

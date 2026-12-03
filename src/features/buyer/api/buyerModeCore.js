@@ -100,45 +100,92 @@ export function createBuyerModeGuard({
   fetchRole,
   setRole,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  onChange,
 }) {
   // Last role the SERVER confirmed (not a local guess).
   let confirmedRole = null;
+  // Whether `confirmedRole` is a server answer at all: a role-less account
+  // is known (null), while "never asked / invalidated" is unknown.
+  let known = false;
+  // Bumped by every invalidate(): a server answer that STARTED before the
+  // invalidation (logout, a failed/uncertain switch, a new login) is stale
+  // and must not be recorded as the current role.
+  let epoch = 0;
   let inFlight = null;
+
+  function emit() {
+    if (typeof onChange !== "function") return;
+    try {
+      onChange({ role: confirmedRole, known, epoch });
+    } catch {
+      // A listener failure must never break role handling.
+    }
+  }
 
   function noteServerRole(role) {
     confirmedRole = normalizeRole(role) || null;
+    known = true;
+    emit();
     return confirmedRole;
+  }
+
+  /** Record a server answer only if no invalidation happened since `startEpoch`. */
+  function noteServerRoleIfCurrent(role, startEpoch) {
+    if (startEpoch !== epoch) return false;
+    noteServerRole(role);
+    return true;
   }
 
   function invalidate() {
     confirmedRole = null;
+    known = false;
+    epoch += 1;
+    emit();
   }
 
   function getConfirmedRole() {
     return confirmedRole;
   }
 
+  function getRoleState() {
+    return { role: confirmedRole, known, epoch };
+  }
+
+  function getEpoch() {
+    return epoch;
+  }
+
   async function switchToBuyer() {
+    const startEpoch = epoch;
     const current = await withTimeout(
       Promise.resolve().then(() => fetchRole()),
       timeoutMs
     );
     const role = normalizeRole(current && current.role);
-    confirmedRole = role || null;
+    if (startEpoch !== epoch) throw buyerModeError("Role changed during the check");
+    noteServerRole(role);
     if (isBuyerCapableRole(role)) {
       return { already: true, role };
     }
-    const switched = await withTimeout(
-      Promise.resolve().then(() => setRole(BUYER_ROLE)),
-      timeoutMs
-    );
+    let switched;
+    try {
+      switched = await withTimeout(
+        Promise.resolve().then(() => setRole(BUYER_ROLE)),
+        timeoutMs
+      );
+    } catch (error) {
+      // Failed or timed out: the POST may still have reached the server, so
+      // the current role is no longer known (never keep the pre-switch role).
+      invalidate();
+      throw error;
+    }
     const newRole = normalizeRole(switched && switched.role);
     if (newRole !== BUYER_ROLE) {
       // The server did not confirm the switch: never report success.
       invalidate();
       throw buyerModeError("Server did not confirm the buyer role");
     }
-    confirmedRole = BUYER_ROLE;
+    noteServerRoleIfCurrent(BUYER_ROLE, epoch);
     return { already: false, role: BUYER_ROLE };
   }
 
@@ -163,5 +210,5 @@ export function createBuyerModeGuard({
     return record.promise;
   }
 
-  return { ensure, noteServerRole, invalidate, getConfirmedRole };
+  return { ensure, noteServerRole, noteServerRoleIfCurrent, invalidate, getConfirmedRole, getRoleState, getEpoch };
 }

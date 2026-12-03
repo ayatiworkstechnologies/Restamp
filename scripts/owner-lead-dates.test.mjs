@@ -16,12 +16,14 @@ process.env.TZ = "Asia/Kolkata";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
 const tmp = mkdtempSync(join(tmpdir(), "owner-lead-dates-test-"));
-copyFileSync(join(SRC, "shared", "api", "client.js"), join(tmp, "client.js"));
+stageRoleDeps(tmp);
+stageApiClient(tmp);
 copyFileSync(join(SRC, "shared", "api", "mappers.js"), join(tmp, "mappers.js"));
 copyFileSync(join(SRC, "features", "buyer", "api", "buyerModeCore.js"), join(tmp, "buyerModeCore.js"));
 const file_sources = {
@@ -40,6 +42,7 @@ for (const [f, p] of Object.entries(file_sources)) {
   );
 }
 copyFileSync(join(SRC, "features", "owner", "utils", "ownerProfile.js"), join(tmp, "ownerProfile.js"));
+applyRoleImports(tmp, ["owner.js"]);
 const { toOwnerLead, leadDateLabel, LEAD_DATE_UNAVAILABLE } = await import(join(tmp, "owner.js"));
 const { toUiEnquiry } = await import(join(tmp, "enquiries.js")); // may be undefined (see section 2)
 const { initialOwnerNameDraft, validateOwnerName, OWNER_NAME_MAX_LENGTH } = await import(join(tmp, "ownerProfile.js"));
@@ -111,7 +114,9 @@ process.env.TZ = "Asia/Kolkata";
 
 // --- 4. Screens render the real date or the fallback -------------------------------
 check("S1 Leads cards show leadDateLabel", leadsSrc.includes("{leadDateLabel(lead)}"));
-check("S2 Lead detail shows ENQUIRED ON with leadDateLabel", detailSrc.includes(">ENQUIRED ON<") && detailSrc.includes("{leadDateLabel(lead)}"));
+// Redesigned lead detail (fc9f54a): same intent, current markup.
+check("S2 Lead detail shows the enquiry date (Enquired) with leadDateLabel",
+  detailSrc.includes(">Enquired<") && detailSrc.includes("{leadDateLabel(lead)}"))
 
 // --- 5. Owner profile name editing -------------------------------------------------
 check("P1 phone default never offered as the name", initialOwnerNameDraft("+919876543210", "+919876543210") === "");
@@ -126,15 +131,20 @@ check("P6 over-long name rejected", OWNER_NAME_MAX_LENGTH === 255 && !validateOw
   const one = validateOwnerName("Lakshmi");
   check("P8 single name: empty last name", one.ok && one.firstName === "Lakshmi" && one.lastName === "");
 }
+const editModalSrc = src("shared/components/EditProfileModal.js");
 check(
-  "P9 placeholder editor replaced by the real one",
+  "P9 placeholder editor replaced by the shared real one",
   !profileSrc.includes('Alert.alert("Edit Profile", "Owner profile editor")') &&
     profileSrc.includes("onPress={openNameEditor}") &&
-    profileSrc.includes("await saveProfileName(result.firstName, result.lastName);")
+    profileSrc.includes("<EditProfileModal") &&
+    editModalSrc.includes("submitProfileNameEdit")
 );
 check(
+  // EditProfileModal closes only after server save succeeds; errors stay visible.
   "P10 failures stay visible (no early success)",
-  profileSrc.includes("setNameEditorOpen(false);\n    } catch (e) {") && profileSrc.includes("Couldn't save your name.")
+  editModalSrc.includes("onClose?.();\n    } catch (e) {") &&
+    editModalSrc.includes("formatProfileSaveError(e)") &&
+    editModalSrc.indexOf("submitProfileNameEdit") < editModalSrc.indexOf("onClose?.();\n    } catch (e) {")
 );
 
 if (failures) {

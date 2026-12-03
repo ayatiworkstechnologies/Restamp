@@ -4,7 +4,10 @@ import { Bell, ArrowLeft } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
 import { useOwner } from "../context/OwnerContext.js";
+import { useAuth } from "../../auth/context/AuthContext.js";
+import { enterBuyerFlow } from "../../../shared/api/users.js";
 import { useNavigation } from "@react-navigation/native";
+import { useNotificationBadge } from "../../../shared/data/useNotifications.js";
 
 export default function OwnerHeader({
   title,
@@ -14,20 +17,21 @@ export default function OwnerHeader({
   showBuyerBack = false,
   onBack,
   rightAction,
-  unreadCount = 2,
+  unreadCount: unreadCountProp,
 }) {
   const { ownerProfile } = useOwner();
+  const auth = useAuth();
   const navigation = useNavigation();
+  // Real server unread count (no placeholder number); an explicit prop wins.
+  const liveUnreadCount = useNotificationBadge();
+  const unreadCount = typeof unreadCountProp === "number" ? unreadCountProp : liveUnreadCount;
 
   const handleProfilePress = () => {
     navigation.navigate("Profile");
   };
 
-  const handleBackToBuyer = () => {
-    navigation.reset({
-      index: 0,
-      routes: [{ name: "MainTabs" }],
-    });
+  const handleBackToBuyer = async () => {
+    await enterBuyerFlow(navigation, auth);
   };
 
   return (
@@ -83,7 +87,7 @@ export default function OwnerHeader({
               <Bell size={20} color={COLORS.textDark} />
               {unreadCount > 0 && (
                 <View style={styles.unreadBadge}>
-                  <Text style={styles.unreadText}>{unreadCount}</Text>
+                  <Text style={styles.unreadText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
                 </View>
               )}
             </TouchableOpacity>

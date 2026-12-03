@@ -41,10 +41,15 @@ const CONSTRUCTION_LABELS = {
   NEW_LAUNCH: "New Launch",
 };
 
-export function titleCaseType(t) {
+export function titleCaseType(t, subtype) {
+  if (typeof subtype === "string" && subtype.trim()) {
+    return subtype.trim();
+  }
   if (!t) return "Apartment";
-  const lower = String(t).toLowerCase();
-  if (lower === "house") return "House";
+  const upper = String(t).trim().toUpperCase();
+  if (upper === "HOUSE") return "House";
+  if (upper === "AGRICULTURAL_LAND") return "Land";
+  const lower = upper.toLowerCase();
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
 
@@ -170,7 +175,7 @@ export function getCleanImageUrl(url, propertyType = "Apartment", seed = 0) {
 
 export function toUiProperty(card) {
   const areaNum = card.area_value ?? undefined;
-  const pType = titleCaseType(card.property_type);
+  const pType = titleCaseType(card.property_type, card.property_subtype);
   const image = getCleanImageUrl(card.cover_image_url, pType, card.listing_id || 0);
 
   return {
@@ -181,9 +186,13 @@ export function toUiProperty(card) {
     rawPrice: Math.round(card.price_paise / 100),
     rating: undefined, // no backend rating exists; the detail sheet hides the badge
     location: card.location_label,
-    // Structured location (agent locality filter / search match on these).
+    // Structured location (Pan-India geo filters & address display).
     locality: card.locality || undefined,
+    subLocality: card.sub_locality || undefined,
     city: card.city || undefined,
+    district: card.district || undefined,
+    state: card.state || undefined,
+    stateCode: card.state_code || undefined,
     pincode: card.pincode || undefined,
     address: card.address_line || card.location_label,
     beds: card.bedrooms ?? undefined,
@@ -198,8 +207,16 @@ export function toUiProperty(card) {
     furnishing: card.furnishing || undefined,
     constructionStatus: CONSTRUCTION_LABELS[card.construction_status] || undefined,
     image,
+    photoCount:
+      typeof card.photo_count === "number" && Number.isFinite(card.photo_count)
+        ? Math.max(0, Math.floor(card.photo_count))
+        : Array.isArray(card.gallery)
+        ? card.gallery.filter((u) => typeof u === "string" && u.trim() !== "").length
+        : 0,
     description: card.description || undefined,
     type: pType,
+    propertyTypeCode: card.property_type || undefined,
+    propertySubtype: card.property_subtype || undefined,
     transactionType: card.transaction_type,
     backendId: card.listing_id,
     // Safe owner display name from the backend detail response (null when
@@ -232,16 +249,23 @@ export function buildListingParams(ui, page, pageSize) {
 
   const typeMap = {
     Apartment: "APARTMENT",
+    "Builder Floor": "APARTMENT",
+    "Studio Apartment": "APARTMENT",
+    "Home / Villa": "HOME_VILLA",
     Villa: "VILLA",
     House: "HOUSE",
     Commercial: "COMMERCIAL",
     Plot: "PLOT",
+    Land: "AGRICULTURAL_LAND",
     Home: "HOUSE",
     APARTMENT: "APARTMENT",
     VILLA: "VILLA",
     HOUSE: "HOUSE",
+    HOME: "HOME",
+    HOME_VILLA: "HOME_VILLA",
     COMMERCIAL: "COMMERCIAL",
     PLOT: "PLOT",
+    AGRICULTURAL_LAND: "AGRICULTURAL_LAND",
   };
   const typeVal = ui.selectedType || ui.propertyType;
   if (typeVal && typeVal !== "All Types" && typeMap[typeVal]) {
@@ -252,9 +276,13 @@ export function buildListingParams(ui, page, pageSize) {
     // Normalized lightly (trim + collapse repeats): the backend splits terms
     // and requires every term, so "  villa   anna " behaves like "villa anna".
     params.q = normalizeLocalityAliases(ui.searchQuery.trim().replace(/\s+/g, " "));
-  } else if (ui.locality) {
-    params.locality = ui.locality;
+  } else if (ui.locality && String(ui.locality).trim()) {
+    params.locality = String(ui.locality).trim();
   }
+  if (ui.state && String(ui.state).trim()) params.state = String(ui.state).trim();
+  if (ui.district && String(ui.district).trim()) params.district = String(ui.district).trim();
+  if (ui.city && String(ui.city).trim()) params.city = String(ui.city).trim();
+  if (ui.pincode && String(ui.pincode).trim()) params.pincode = String(ui.pincode).trim();
   if (ui.bhk === "4+ BHK") params.bedrooms_min = 4;
   else if (ui.bhk && ui.bhk !== "All BHK") {
     const n = parseInt(ui.bhk, 10);

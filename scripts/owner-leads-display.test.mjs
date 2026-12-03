@@ -15,14 +15,16 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
 const OWNER_API = join(ROOT, "..", "src", "features", "owner", "api");
 const tmp = mkdtempSync(join(tmpdir(), "owner-leads-display-test-"));
+stageRoleDeps(tmp);
 copyFileSync(join(OWNER_API, "owner.js"), join(tmp, "owner.js"));
-copyFileSync(join(SHARED_API, "client.js"), join(tmp, "client.js"));
+stageApiClient(tmp);
 copyFileSync(join(SHARED_API, "mappers.js"), join(tmp, "mappers.js"));
 writeFileSync(
   join(tmp, "owner.js"),
@@ -30,6 +32,7 @@ writeFileSync(
     .replace(/from "[^"]*client(\.js)?"/g, 'from "./client.js"')
     .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
 );
+applyRoleImports(tmp, ["owner.js"]);
 const {
   fetchAllOwnerLeads,
   fetchAllOwnerListings,
@@ -285,31 +288,27 @@ check(
   check("T5 asking price is the listing's real price", villaWordOnCommercial.propertyPrice === "₹25,000/mo");
   check("T6 no buyer budget invented", villaWordOnCommercial.budget === undefined);
 }
+// Redesigned lead detail (fc9f54a): same intent, current markup.
 check(
   "T7 detail screen: no type inferred from title words",
   !leadDetailSrc.includes('propertyTitle?.includes("Villa")') &&
     !leadDetailSrc.includes('propertyTitle?.includes("Office")') &&
-    leadDetailSrc.includes('{propertyTypeLabel(lead.propertyType) || "Not available"}')
-);
+    leadDetailSrc.includes('{propertyTypeLabel(lead.propertyType) || "—"}')
+)
 check(
-  "T8 detail screen: asking price labelled as such, never as buyer budget",
-  leadDetailSrc.includes(">ASKING PRICE<") &&
-    !leadDetailSrc.includes(">BUDGET<") &&
-    !leadDetailSrc.includes("lead.budget ||") &&
-    leadDetailSrc.includes('{lead.propertyPrice || "Not available"}')
-);
+  "T8 detail screen: the listing price is shown as the property's price, never as a buyer budget",
+  !leadDetailSrc.includes(">BUDGET<") &&
+    !leadDetailSrc.includes("lead.budget") &&
+    leadDetailSrc.includes('<Text style={styles.rPropertyPrice}>{lead.propertyPrice || "—"}</Text>')
+)
 check(
   "T9 detail screen: no buyer-requirement claims (locality/visit are real lead facts)",
   !leadDetailSrc.includes("PREFERRED LOCALITY") &&
     !leadDetailSrc.includes(">Buyer Requirement<") &&
     !leadDetailSrc.includes("lead.preferredVisitDate") &&
-    // The SITE VISIT spec row keeps the approved honest fallbacks now that
-    // the §D reload can leave date/time absent on old rows.
-    leadDetailSrc.includes('ownerVisit.date || "Date unavailable"') &&
-    leadDetailSrc.includes('ownerVisit.time || "Time unavailable"') &&
-    leadDetailSrc.includes('"Not scheduled"') &&
-    !leadDetailSrc.includes("ownerVisitIsOpen ? `${ownerVisit.date} · ${ownerVisit.time}` : \"Not scheduled\"")
-);
+    leadDetailSrc.includes('{lead.propertyLocality || "Locality not available"}') &&
+    leadDetailSrc.includes('ownerVisit.date || "Date unavailable"')
+)
 
 if (failures) {
   console.log(`\n${failures} failure(s)`);

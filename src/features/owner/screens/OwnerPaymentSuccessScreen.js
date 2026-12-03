@@ -14,46 +14,62 @@ import PaymentHeader from "../../../shared/components/PaymentHeader.js";
 import PaymentInvoice from "../../../shared/components/PaymentInvoice.js";
 import PaymentFooter from "../../../shared/components/PaymentFooter.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
-import { ensureRole } from "../../../shared/api/users.js";
+import { ensureRole, enterBuyerFlow, enterDealerFlow } from "../../../shared/api/users.js";
 
 export default function OwnerPaymentSuccessScreen({ route, navigation }) {
   const auth = useAuth();
-  const isDealer = route?.params?.kind === "dealer";
-  // A dealer buying an owner plan (to post properties) returns to the Dealer
-  // page, where My Properties is now unlocked.
-  const toDealerPage = isDealer || route?.params?.returnTo === "dealer";
+  const kind = route?.params?.kind || "owner";
+  const isDealer = kind === "dealer";
+  const isBuyer = kind === "buyer";
+  const isSimulated = route?.params?.simulated !== false;
+  const toDealerPage = isDealer;
   const planName = route?.params?.planName || "Plan";
   const planValidity = route?.params?.planValidity || "30 Days";
   const listingLimit = route?.params?.listingLimit || "Up to 1 Active Listing";
+  const creditsGranted = route?.params?.creditsGranted ?? 0;
+  const freeCredits = route?.params?.freeCredits ?? 0;
+  const purchasedCredits = route?.params?.purchasedCredits ?? 0;
+  const totalCredits = route?.params?.totalCredits ?? 0;
+  const isUnlimitedBuyer = Boolean(route?.params?.isUnlimitedBuyer);
   const amountPaid = route?.params?.amountPaid || "₹499";
   const txnId = route?.params?.txnId || "—";
 
-  const billedName = auth?.user?.name || auth?.user?.full_name || "Restamp Owner";
+  const billedName =
+    auth?.user?.name ||
+    auth?.user?.full_name ||
+    (isBuyer ? "Restamp Buyer" : isDealer ? "Restamp Dealer" : "Restamp Owner");
   const billedPhone = auth?.user?.phone || auth?.user?.phone_number || "";
   const invoiceDate = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
   const scaleAnim = useRef(new Animated.Value(0.4)).current;
   const redirectTimerRef = useRef(null);
 
-  const handleGoToDashboard = () => {
+  const handleGoToDashboard = async () => {
     if (redirectTimerRef.current) {
       clearTimeout(redirectTimerRef.current);
       redirectTimerRef.current = null;
     }
-    // Dealer purchases land on the Dealer page (BROKER mode); owner purchases
-    // on Owner (OWNER mode). The backend refuses the other poster type.
-    ensureRole(auth, toDealerPage ? "BROKER" : "OWNER").catch(() => {});
+    if (isBuyer) {
+      await enterBuyerFlow(navigation, auth);
+      return;
+    }
+    if (toDealerPage) {
+      await enterDealerFlow(navigation, auth, "Dashboard", undefined, { reset: true });
+      return;
+    }
+    await ensureRole(auth, "OWNER").catch(() => {});
     navigation.reset({
       index: 0,
-      routes: [{ name: toDealerPage ? "DealerNavigator" : "OwnerNavigator" }],
+      routes: [{ name: "OwnerNavigator", params: { screen: "Dashboard" } }],
     });
   };
 
-  const handleGoToProfile = () => {
+  const handleGoToProfile = async () => {
     if (redirectTimerRef.current) {
       clearTimeout(redirectTimerRef.current);
       redirectTimerRef.current = null;
     }
+    await ensureRole(auth, "BUYER").catch(() => {});
     navigation.reset({
       index: 0,
       routes: [{ name: "MainTabs", params: { screen: "Profile" } }],
@@ -81,12 +97,16 @@ export default function OwnerPaymentSuccessScreen({ route, navigation }) {
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       <PaymentHeader
-        title="Invoice"
+        title={isBuyer ? "Plan Activated" : "Invoice"}
         onBack={handleGoToDashboard}
         onRightPress={() =>
             Alert.alert(
-              "Owner Plan",
-              "This is a simulated in-app payment: your plan is active in the app, but no real money was charged and no tax invoice was issued."
+              isBuyer ? "Buyer Plan" : isDealer ? "Dealer Plan" : "Owner Plan",
+              isBuyer
+                ? "Your Buyer plan is active (test/manual activation; no real payment was processed) and your credits never expire."
+                : isSimulated
+                ? "This is a simulated in-app payment: your plan is active in the app, but no real money was charged and no tax invoice was issued."
+                : "Your Razorpay payment was verified by the backend and your Dealer PIN plan is active."
             )
           }
       />
@@ -103,8 +123,33 @@ export default function OwnerPaymentSuccessScreen({ route, navigation }) {
             billedName={billedName}
             billedPhone={billedPhone}
             itemTitle={planName}
-            itemSub={`Owner plan · ${planValidity} · ${listingLimit}`}
+            itemSub={
+              isBuyer
+                ? isUnlimitedBuyer
+                  ? `Buyer plan · ${planValidity} · Unlimited Contacts`
+                  : `Buyer plan · +${creditsGranted} Contact Credits (No expiry)`
+                : `${isDealer ? "Dealer plan" : "Owner plan"} · ${planValidity} · ${listingLimit}`
+            }
             amount={amountPaid}
+            rows={
+              isBuyer
+                ? isUnlimitedBuyer
+                  ? [{ label: "Access", value: "Unlimited Contacts" }]
+                  : [
+                      { label: "Credits Granted", value: `+${creditsGranted}` },
+                      { label: "Free Credits", value: String(freeCredits) },
+                      { label: "Purchased Credits", value: String(purchasedCredits) },
+                      { label: "Total Available", value: String(totalCredits) },
+                    ]
+                : []
+            }
+            note={
+              isBuyer
+                ? "Activated via RESTAMP plan activation (no real payment processed). Contact credits never expire."
+                : isSimulated
+                ? undefined
+                : "Verified Razorpay payment. Coverage is active for your selected PIN code areas."
+            }
           />
         </Animated.View>
 
@@ -112,9 +157,9 @@ export default function OwnerPaymentSuccessScreen({ route, navigation }) {
       </ScrollView>
 
       <PaymentFooter
-        primaryLabel={toDealerPage ? "Go to Dealer Dashboard" : "Go to Owner Dashboard"}
+        primaryLabel={isBuyer ? "Browse Properties" : toDealerPage ? "Go to Dealer Dashboard" : "Go to Owner Dashboard"}
         onPrimary={handleGoToDashboard}
-        secondaryLabel="View Details in Profile"
+        secondaryLabel={isBuyer ? "View Credits in Profile" : "View Details in Profile"}
         onSecondary={handleGoToProfile}
       />
     </SafeAreaView>

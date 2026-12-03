@@ -39,13 +39,19 @@ import { fetchAllOwnerListings, toOwnerProperty, freshAddParams, sumOwnerMetrics
 import { fetchOwnerVisits } from "../../../shared/api/visits.js";
 import RestampLogo from "../../../shared/components/RestampLogo.js";
 import AppBrandHeader from "../../../shared/components/AppBrandHeader.js";
-import DealerSpaceTabs from "../../dealer/components/DealerSpaceTabs.js";
 import { useAgent } from "../../dealerArea/context/DealerAreaContext.js";
 import { AGENT_MODULE_ENABLED } from "../../../shared/constants/features.js";
 import { formatListingLimit } from "../data/ownerPlans.js";
+import { fetchDealerPurchasedLocations } from "../../../shared/api/ownerPlans.js";
+import { ensureRole, enterBuyerFlow } from "../../../shared/api/users.js";
+import {
+  buildDashboardPurchasedSummary,
+  extractDealerPincode,
+  formatAvailablePropertiesMetric,
+} from "../../dealer/data/dealerPlans.js";
 
 export default function OwnerDashboardScreen({ navigation, route }) {
-  // Shared with the Dealer page: same listings and leads, dealer plan card.
+  // Shared with the Dealer page: Dealer displays only pure Dealer overview & plan.
   const isDealer = route?.params?.mode === "dealer";
   const insets = useSafeAreaInsets();
   const topInset = Math.max(
@@ -53,9 +59,24 @@ export default function OwnerDashboardScreen({ navigation, route }) {
     Platform.OS === "android" ? (StatusBar.currentHeight || 28) : 0
   );
 
-  const { properties: localProperties, leads, subscription: ownerSubscription, dealerSubscription, ownerProfile, dealerCanPost, hasOwnerPlan } = useOwner();
+  const { properties: localProperties, leads, subscription: ownerSubscription, dealerSubscription, ownerProfile } = useOwner();
   const subscription = isDealer ? dealerSubscription : ownerSubscription;
-  const { user: authUser } = useAuth();
+  const auth = useAuth();
+  const authUser = auth?.user;
+  useEffect(() => {
+    auth?.markRoleVisited?.(isDealer ? "BROKER" : "OWNER");
+  }, [isDealer, auth]);
+  const authRef = useRef(auth);
+  authRef.current = auth;
+  // Dealer area access (declared before effects below that depend on reloadPlanAndCoverage).
+  const {
+    dashboardAvailableCount,
+    dashboardStatus,
+    confirmBrokerRole,
+    markDashboardError,
+    reloadPlanAndCoverage,
+  } = useAgent();
+  const showDealerAreas = isDealer && AGENT_MODULE_ENABLED;
   // The owning account of this dashboard. The backend scopes the API
   // response; the locally cached rows are filtered by the same owner id so
   // one owner's listing can never be rendered for another account.
@@ -95,22 +116,52 @@ export default function OwnerDashboardScreen({ navigation, route }) {
       .catch(() => {});
   }, []);
 
+  const [dealerPurchased, setDealerPurchased] = useState(null);
+  const purchasedReqId = useRef(0);
+  const loadDealerPurchased = useCallback(() => {
+    if (!isDealer) return;
+    const myReq = ++purchasedReqId.current;
+    fetchDealerPurchasedLocations()
+      .then((resp) => {
+        if (purchasedReqId.current !== myReq) return;
+        setDealerPurchased(resp);
+      })
+      .catch(() => {});
+  }, [isDealer]);
+
+  const loadDealerDashboard = useCallback(() => {
+    if (!isDealer) return;
+    ensureRole(authRef.current, "BROKER")
+      .then(() => {
+        confirmBrokerRole?.();
+        reloadPlanAndCoverage?.();
+      })
+      .catch(() => {
+        markDashboardError?.();
+      });
+  }, [isDealer, confirmBrokerRole, markDashboardError, reloadPlanAndCoverage]);
+
   useEffect(() => {
     loadLiveListings();
     loadRecentLeads();
     loadVisitsTotal();
+    loadDealerPurchased();
+    loadDealerDashboard();
     const unsubscribe = navigation.addListener("focus", () => {
       loadLiveListings();
       loadRecentLeads();
       loadVisitsTotal();
+      loadDealerPurchased();
+      loadDealerDashboard();
     });
     return unsubscribe;
-  }, [navigation, loadLiveListings, loadRecentLeads, loadVisitsTotal]);
+  }, [navigation, isDealer, loadLiveListings, loadRecentLeads, loadVisitsTotal, loadDealerDashboard, loadDealerPurchased, reloadPlanAndCoverage]);
 
-  // Invalidate in-flight lead fetches on unmount.
+  // Invalidate in-flight lead & location fetches on unmount.
   useEffect(() => {
     return () => {
       recentLeadsReqId.current++;
+      purchasedReqId.current++;
     };
   }, []);
 
@@ -175,60 +226,22 @@ export default function OwnerDashboardScreen({ navigation, route }) {
     navigation.navigate("Leads");
   };
 
-  // Dealer area access (included with the Dealer plan; agent-style
-  // browsing of owner properties in chosen areas, shown as "Dealer").
-  const {
-    agentPlan: areaPlan,
-    hasActivePlan: hasAreaAccess,
-    selectedLocalities: dealerAreas = [],
-    localityProperties: areaProperties = [],
-  } = useAgent();
-  const [openingAreas, setOpeningAreas] = useState(false);
-  const areaLimit = areaPlan?.locationLimit || 0;
-  // Area features ride on the agent module: hidden while it is switched off.
-  const showDealerAreas = isDealer && AGENT_MODULE_ENABLED;
-  const [dealerTab, setDealerTabRaw] = useState("sales");
-  // "My Property" (own listings) opens only after the dealer buys an Owner
-  // plan; until then it is hidden and the dealer sees Sales Hub only.
-  const dealerSpaceLocked = isDealer && !hasOwnerPlan;
-  const setDealerTab = (key) => {
-    if (key === "space" && dealerSpaceLocked) {
-      navigation.navigate("RolePlans", { lockedTab: "owner", returnTo: "dealer" });
-      return;
-    }
-    setDealerTabRaw(key);
-  };
-  useEffect(() => {
-    if (dealerSpaceLocked && dealerTab === "space") setDealerTabRaw("sales");
-  }, [dealerSpaceLocked, dealerTab]);
-  const openDealerAreas = async (screen) => {
-    if (openingAreas) return;
-    setOpeningAreas(true);
-    try {
-      if (screen === "choose") {
-        navigation.navigate("AgentLocationSelect");
-        return;
-      }
-      // Dealers browse their areas as OWNER (the server accepts dealer
-      // area access), so no role switch is needed.
-      navigation.navigate("AreaProperties");
-    } catch {
-      Alert.alert("Could not open your areas", "The server did not confirm the switch. Please try again.");
-    } finally {
-      setOpeningAreas(false);
-    }
-  };
-
   const handleManagePlan = () => {
     if (isDealer) navigation.navigate("RolePlans", { lockedTab: "dealer" });
     else navigation.navigate("OwnerPlans");
   };
 
-  const handleSwitchToBuyer = () => {
-    navigation.reset({
-      index: 0,
-      routes: [{ name: "MainTabs" }],
-    });
+  const dealerPurchasedSummary = useMemo(
+    () => buildDashboardPurchasedSummary(dealerPurchased),
+    [dealerPurchased]
+  );
+
+  const handleOpenPurchasedLocations = () => {
+    navigation.navigate("DealerPurchasedLocations");
+  };
+
+  const handleSwitchToBuyer = async () => {
+    await enterBuyerFlow(navigation, auth);
   };
 
   return (
@@ -252,20 +265,14 @@ export default function OwnerDashboardScreen({ navigation, route }) {
           <Text style={styles.greetingSubName}>{ownerName},</Text>
         </View>
 
-        {/* DEALER: two spaces — Sales Hub (area properties, leads) and
-            My Property (own listings) */}
         {isDealer && (
-          <DealerSpaceTabs value={dealerTab} onChange={setDealerTab} />
-        )}
-
-        {(!isDealer || dealerTab === "sales") && (
           <>
         {/* DEALER: properties available in the chosen areas + new leads */}
         {showDealerAreas && (
           <View style={[styles.metricsGrid, { marginBottom: 12 }]}>
             <TouchableOpacity
               style={styles.metricCard}
-              onPress={() => navigation.navigate(dealerAreas.length ? "AreaProperties" : "AgentLocationSelect")}
+              onPress={() => navigation.navigate("AreaProperties")}
               activeOpacity={0.85}
             >
               <View style={styles.metricCardTop}>
@@ -275,7 +282,7 @@ export default function OwnerDashboardScreen({ navigation, route }) {
                 <ArrowRight size={14} color="#94A3B8" />
               </View>
               <Text style={styles.metricNumber}>
-                {String(areaProperties.length).padStart(2, "0")}
+                {formatAvailablePropertiesMetric(dashboardAvailableCount, dashboardStatus)}
               </Text>
               <Text style={styles.metricLabel}>Available Properties</Text>
             </TouchableOpacity>
@@ -298,75 +305,10 @@ export default function OwnerDashboardScreen({ navigation, route }) {
           </View>
         )}
 
-        {/* DEALER AREAS: included with the Dealer plan */}
-        {showDealerAreas && hasAreaAccess && (
-          <View style={styles.minimalSection}>
-            <View style={styles.sectionHeader}>
-              <View style={{ flexDirection: "row", alignItems: "center" }}>
-                <MapPin size={18} color="#2563EB" style={{ marginRight: 6 }} />
-                <Text style={styles.sectionTitle}>Your Areas</Text>
-              </View>
-              <Text style={styles.planKey}>{areaLimit ? `${dealerAreas.length}/${areaLimit}` : dealerAreas.length}</Text>
-            </View>
-            <View style={[styles.minimalListCard, styles.areasCard]}>
-              {dealerAreas.length ? (
-                <View style={styles.areaChips}>
-                  {dealerAreas.map((name) => (
-                    <View key={name} style={styles.areaChip}>
-                      <MapPin size={12} color="#2563EB" style={{ marginRight: 4 }} />
-                      <Text style={styles.areaChipText} numberOfLines={1}>{name}</Text>
-                    </View>
-                  ))}
-                </View>
-              ) : (
-                <Text style={styles.areasEmpty}>
-                  {areaLimit
-                    ? `Choose up to ${areaLimit} areas to browse owner properties and get owner numbers.`
-                    : "Buy pincodes on the Dealer plan to browse owner properties and get owner numbers there."}
-                </Text>
-              )}
-              <View style={styles.areaBtnRow}>
-                {areaLimit === 0 && (
-                  <TouchableOpacity
-                    style={[styles.areaBtn, !dealerAreas.length && styles.areaBtnPrimary]}
-                    onPress={() => navigation.navigate("RolePlans", { lockedTab: "dealer" })}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.areaBtnText, !dealerAreas.length && styles.areaBtnTextPrimary]}>
-                      {dealerAreas.length ? "Change pincodes" : "Buy pincodes"}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-                {dealerAreas.length < areaLimit && (
-                  <TouchableOpacity
-                    style={[styles.areaBtn, !dealerAreas.length && styles.areaBtnPrimary]}
-                    onPress={() => openDealerAreas("choose")}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.areaBtnText, !dealerAreas.length && styles.areaBtnTextPrimary]}>
-                      {dealerAreas.length ? "Add areas" : "Choose areas"}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-                {dealerAreas.length > 0 && (
-                  <TouchableOpacity
-                    style={[styles.areaBtn, styles.areaBtnPrimary]}
-                    onPress={() => openDealerAreas("browse")}
-                    activeOpacity={0.85}
-                    disabled={openingAreas}
-                  >
-                    <Text style={[styles.areaBtnText, styles.areaBtnTextPrimary]}>Browse properties</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
-          </View>
-        )}
-
           </>
         )}
 
-        {(!isDealer || dealerTab === "space") && (
+        {!isDealer && (
           <>
         {/* 2. TOP FEATURE / STATUS CARD: Primary Active Listing */}
         <TouchableOpacity
@@ -611,12 +553,13 @@ export default function OwnerDashboardScreen({ navigation, route }) {
           </>
         )}
 
-        {/* 6. OWNER PLAN & QUOTA (Minimal Card) */}
+        {/* 6. OWNER PLAN & QUOTA (Owner only; Dealer shows its per-PIN locations card below) */}
+        {!isDealer && (
         <View style={styles.minimalSection}>
           <View style={styles.sectionHeader}>
             <View style={{ flexDirection: "row", alignItems: "center" }}>
               <ShieldCheck size={18} color="#16A34A" style={{ marginRight: 6 }} />
-              <Text style={styles.sectionTitle}>{isDealer ? "Dealer Plan" : "Owner Plan"}</Text>
+              <Text style={styles.sectionTitle}>Owner Plan</Text>
             </View>
             <View style={styles.planStatusPill}>
               <Text style={styles.planStatusText}>Active</Text>
@@ -650,6 +593,85 @@ export default function OwnerDashboardScreen({ navigation, route }) {
             </TouchableOpacity>
           </View>
         </View>
+        )}
+
+        {/* 6b. DEALER PLAN (Purchased PIN locations summary & navigation to details) */}
+        {isDealer && (
+          <View style={styles.minimalSection}>
+            <View style={styles.sectionHeader}>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <Building2 size={18} color={COLORS.primary} style={{ marginRight: 6 }} />
+                <Text style={styles.sectionTitle}>Dealer Plan</Text>
+              </View>
+              {!dealerPurchasedSummary.isEmpty && (
+                <View style={styles.purchasedCountPill}>
+                  <Text style={styles.purchasedCountPillText}>{dealerPurchasedSummary.countLabel}</Text>
+                </View>
+              )}
+            </View>
+
+            {dealerPurchasedSummary.isEmpty ? (
+              <View style={[styles.minimalListCard, styles.purchasedCardPad]}>
+                <Text style={styles.purchasedEmptyTitle}>No active locations yet</Text>
+                <Text style={styles.purchasedEmptySub}>
+                  {dealerPurchasedSummary.expiredCount > 0
+                    ? `You have ${dealerPurchasedSummary.expiredCount} expired location subscription${
+                        dealerPurchasedSummary.expiredCount === 1 ? "" : "s"
+                      } in your history.`
+                    : "Choose Chennai PIN-code areas to unlock owner listings and contact details."}
+                </Text>
+                <View style={styles.purchasedBtnRow}>
+                  <TouchableOpacity
+                    style={[styles.managePlanBtn, styles.purchasedExploreBtn]}
+                    onPress={handleManagePlan}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.purchasedExploreBtnText}>Explore Locations</Text>
+                  </TouchableOpacity>
+                  {dealerPurchasedSummary.expiredCount > 0 && (
+                    <TouchableOpacity
+                      style={[styles.managePlanBtn, styles.purchasedHistoryBtn]}
+                      onPress={handleOpenPurchasedLocations}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.managePlanBtnText}>View History</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+            ) : (
+              <TouchableOpacity
+                style={[styles.minimalListCard, styles.purchasedCardPad]}
+                onPress={handleOpenPurchasedLocations}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel={`Dealer Plan, ${dealerPurchasedSummary.countLabel}`}
+              >
+                <Text style={styles.purchasedBigCount}>{dealerPurchasedSummary.countLabel}</Text>
+                <View style={styles.purchasedPillsRow}>
+                  {dealerPurchasedSummary.previewLocations.map((loc, idx) => {
+                    const pinLabel = extractDealerPincode(loc) || String(loc.pincode || "").trim() || loc.display_name;
+                    return (
+                      <View
+                        key={`dash-loc-${loc.subscription_record_id || loc.group_id || loc.pincode || idx}`}
+                        style={styles.purchasedPinPill}
+                      >
+                        <Text style={styles.purchasedPinPillText}>{pinLabel}</Text>
+                      </View>
+                    );
+                  })}
+                  {dealerPurchasedSummary.hasMore && (
+                    <Text style={styles.purchasedMoreText}>more...</Text>
+                  )}
+                </View>
+                <View style={styles.purchasedCardFooter}>
+                  <Text style={styles.purchasedViewLink}>View subscription details</Text>
+                  <ArrowRight size={15} color={COLORS.primary} />
+                </View>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
 
         <View style={{ height: 32 }} />
       </ScrollView>
@@ -1177,5 +1199,99 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     color: "#0F172A",
+  },
+  purchasedCountPill: {
+    backgroundColor: "#EFF6FF",
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  purchasedCountPillText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: COLORS.primary,
+  },
+  purchasedCardPad: {
+    padding: 16,
+  },
+  purchasedBigCount: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: "#0F172A",
+    marginBottom: 10,
+  },
+  purchasedPillsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 8,
+  },
+  purchasedPinPill: {
+    backgroundColor: "#EFF6FF",
+    borderWidth: 1,
+    borderColor: "#DBEAFE",
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  purchasedPinPillText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#1E40AF",
+  },
+  purchasedMoreText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.primary,
+    paddingHorizontal: 4,
+  },
+  purchasedCardFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#F1F5F9",
+  },
+  purchasedViewLink: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.primary,
+  },
+  purchasedEmptyTitle: {
+    fontSize: 14.5,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  purchasedEmptySub: {
+    fontSize: 13,
+    color: "#64748B",
+    lineHeight: 19,
+    marginTop: 4,
+  },
+  purchasedBtnRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 14,
+  },
+  purchasedExploreBtn: {
+    flex: 1,
+    marginHorizontal: 0,
+    marginBottom: 0,
+    marginTop: 0,
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  purchasedExploreBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  purchasedHistoryBtn: {
+    flex: 1,
+    marginHorizontal: 0,
+    marginBottom: 0,
+    marginTop: 0,
   },
 });

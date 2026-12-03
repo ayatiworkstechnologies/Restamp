@@ -9,7 +9,8 @@
 // Pure modules are copied to a tmp dir as .mjs and imported for real.
 // React screens import React Native and cannot run here; their wiring is
 // guarded by source-text assertions.
-import { mkdtempSync, readFileSync, copyFileSync } from "node:fs";
+import { stageApiClient } from "./lib/stageRoleDeps.mjs";
+import { mkdtempSync, readFileSync, copyFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -35,7 +36,16 @@ function check(name, cond, extra) {
 }
 
 // --- N: notifications -------------------------------------------------------
-const store = await load("shared/data/notificationsStore.js", "notificationsStore.mjs");
+// The store is now backend-backed (Phase 2): copy its pure dependencies
+// (core logic, API module, client) next to it so it imports for real.
+copyFileSync(join(SRC, "shared/data/notificationsCore.js"), join(tmp, "notificationsCore.js"));
+copyFileSync(join(SRC, "shared/api/notifications.js"), join(tmp, "notifications.js"));
+stageApiClient(tmp);
+writeFileSync(
+  join(tmp, "notificationsStore.mjs"),
+  src("shared/data/notificationsStore.js").replace(/from "\.\.\/api\/notifications\.js"/, 'from "./notifications.js"')
+);
+const store = await import(pathToFileURL(join(tmp, "notificationsStore.mjs")).href);
 check("N1 store starts with no notifications", store.getNotifications().length === 0, store.getNotifications());
 check("N2 unread count starts at 0 (no bell dot)", store.getUnreadCount() === 0);
 const storeSrc = src("shared/data/notificationsStore.js");
@@ -104,15 +114,19 @@ check(
 );
 const menuSrc = src("features/buyer/screens/MenuScreen.js");
 check(
-  "A3 Menu's Agent Plan tab exists only when enabled, and initialTab is validated against it",
-  menuSrc.includes('...(AGENT_MODULE_ENABLED ? [{ id: "agent", label: "Agent Plan", icon: Briefcase }] : [])') &&
+  // The Agent ROLE is hidden (AGENT_ROLE_VISIBLE, features.js) while the area engine stays on
+  // for the Dealer (backend BROKER) plans, so the Agent Plan tab needs BOTH flags; the Dealer
+  // Plan tab is always listed.
+  "A3 Menu's Agent Plan tab exists only when enabled AND the Agent role is visible, the Dealer tab is listed, and initialTab is validated against them",
+  menuSrc.includes('...(AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE ? [{ id: "agent", label: "Dealer Plan", icon: Briefcase }] : [])') &&
+    menuSrc.includes('{ id: "dealer", label: "Dealer Plan", icon: Building2 }') &&
     menuSrc.includes('VERTICAL_TABS.some((t) => t.id === requestedTab) ? requestedTab : "owner"')
 );
 const memberSrc = src("features/buyer/screens/ActiveMembershipsScreen.js");
 check(
-  "A4 membership agent entry points are gated by the flag",
-  /const hasAgentPlan =\s*\n\s*AGENT_MODULE_ENABLED &&/.test(memberSrc) &&
-    memberSrc.includes("{AGENT_MODULE_ENABLED && hasOwnerPlan && !hasAgentPlan ? (")
+  "A4 membership agent entry points are gated by the module flag AND Agent-role visibility",
+  /const hasAgentPlan =\s*\n\s*AGENT_MODULE_ENABLED &&\s*\n\s*AGENT_ROLE_VISIBLE &&/.test(memberSrc) &&
+    memberSrc.includes("{AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE && hasOwnerPlan && !hasAgentPlan ? (")
 );
 check(
   "A5 Profile's agent flag gate stays in place",
@@ -129,17 +143,15 @@ const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirect
 // OwnerDashboardScreen: the Dealer dashboard's area links render only when
 // AGENT_MODULE_ENABLED is on (showDealerAreas).
 const gated = ["MenuScreen.js", "ProfileScreen.js", "ActiveMembershipsScreen.js", "LoginScreen.js", "OwnerDashboardScreen.js"];
-// Login opens the Agent dashboard only for a server-confirmed agent plan,
-// and only while the flag is on.
+// Login always routes Dealer role to the canonical 5-tab DealerNavigator (never separate AgentNavigator).
 const loginSrc = src("features/auth/screens/LoginScreen.js");
 check(
-  "A8 Login's agent landing is gated by the flag and a server agent plan",
-  loginSrc.includes("if (!AGENT_MODULE_ENABLED) return;") &&
-    loginSrc.includes("const plan = await fetchAgentPlan();") &&
-    loginSrc.includes("if (hasAgentPlanRef.current) {")
+  "A8 Login routes BROKER/Dealer strictly to canonical DealerNavigator",
+  loginSrc.includes("navigatorForRole") &&
+    !loginSrc.includes('"AgentNavigator"')
 );
 const stray = walk(SRC)
-  .filter((f) => !f.includes(join("features", "agent")) && !gated.some((g) => f.endsWith(g)))
+  .filter((f) => !f.includes(join("features", "dealerArea")) && !gated.some((g) => f.endsWith(g)))
   .filter((f) => /navigate\(\s*"Agent/.test(readFileSync(f, "utf8")))
   .map((f) => f.slice(SRC.length + 1));
 check("A7 no ungated screen navigates to an agent route", stray.length === 0, stray);

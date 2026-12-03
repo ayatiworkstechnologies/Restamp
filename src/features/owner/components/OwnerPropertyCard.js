@@ -25,6 +25,7 @@ import {
 import COLORS from "../../../shared/constants/colors.js";
 import StatusBadge from "./StatusBadge.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
+import { formatBhkChip } from "../api/owner.js";
 
 function OwnerPropertyCard({
   property,
@@ -55,7 +56,7 @@ function OwnerPropertyCard({
       : "Price On Request");
 
   const metadataString = [
-    property.bhk && property.bhk !== "N/A" ? `${property.bhk} BHK` : null,
+    formatBhkChip(property.bhk),
     property.builtUpArea,
     property.furnishing,
   ]
@@ -140,10 +141,14 @@ function OwnerPropertyCard({
             <View style={styles.pendingBox}>
               <Clock size={15} color="#D97706" style={{ marginRight: 6, marginTop: 1 }} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.pendingTitle}>Pending Verification</Text>
+                <Text style={styles.pendingTitle}>
+                  {property.photoUploadPending ? "Photo Upload Incomplete" : "Pending Verification"}
+                </Text>
                 <Text style={styles.pendingReason}>
-                  {property.moderationNote ||
-                    "Not visible to buyers yet. Your listing will automatically become Active after 2 minutes."}
+                  {property.photoUploadPending
+                    ? "Some photos have not finished uploading. This listing stays pending and is not shown to buyers until every photo is uploaded."
+                    : property.moderationNote ||
+                      "Not visible to buyers yet. Your listing will automatically become Active after 2 minutes."}
                 </Text>
               </View>
             </View>
@@ -208,6 +213,15 @@ function OwnerPropertyCard({
             >
               <Edit size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
               <Text style={styles.primaryBtnText}>Edit & Resubmit</Text>
+            </TouchableOpacity>
+          ) : isPending && property.photoUploadPending ? (
+            <TouchableOpacity
+              style={[styles.primaryBtn, { width: "100%" }]}
+              onPress={() => onResubmit?.(property)}
+              activeOpacity={0.8}
+            >
+              <Edit size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
+              <Text style={styles.primaryBtnText}>Finish Photo Upload</Text>
             </TouchableOpacity>
           ) : isPending ? (
             <>

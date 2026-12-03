@@ -15,14 +15,16 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
 const OWNER_API = join(ROOT, "..", "src", "features", "owner", "api");
 const tmp = mkdtempSync(join(tmpdir(), "owner-leads-test-"));
+stageRoleDeps(tmp);
 copyFileSync(join(OWNER_API, "owner.js"), join(tmp, "owner.js"));
-copyFileSync(join(SHARED_API, "client.js"), join(tmp, "client.js"));
+stageApiClient(tmp);
 copyFileSync(join(SHARED_API, "mappers.js"), join(tmp, "mappers.js"));
 writeFileSync(
   join(tmp, "owner.js"),
@@ -30,6 +32,7 @@ writeFileSync(
     .replace(/from "[^"]*client(\.js)?"/g, 'from "./client.js"')
     .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
 );
+applyRoleImports(tmp, ["owner.js"]);
 const { fetchOwnerLeads, toOwnerLead, selectPropertyLeads, toOwnerProperty } = await import(
   join(tmp, "owner.js")
 );
@@ -209,6 +212,7 @@ check(
     !dashboardSrc.includes('|| "Verified"') &&
     !dashboardSrc.includes('phone || "+91')
 );
+// Redesigned lead detail (fc9f54a): same intent, current markup.
 check(
   "LeadDetail honest fallbacks (no synthetic property/identity)",
   !leadDetailSrc.includes('"2 BHK Luxury Apartment"') &&
@@ -216,9 +220,10 @@ check(
     !leadDetailSrc.includes("prop-lead") &&
     !leadDetailSrc.includes("FOR RENT") &&
     leadDetailSrc.includes("Property Details Unavailable") &&
-    leadDetailSrc.includes("Not available") &&
+    leadDetailSrc.includes("Locality not available") &&
+    leadDetailSrc.includes('{lead.customerName || "Buyer enquiry"}') &&
     leadDetailSrc.includes("contactLeadBuyer(")
-);
+)
 check(
   "Contact actions keep an honest unavailable state (never a sample number)",
   src("src/features/owner/utils/leadContact.js").includes('title: "Phone Number Unavailable"') &&

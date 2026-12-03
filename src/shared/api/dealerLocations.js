@@ -13,7 +13,7 @@
  * to the stable group ids the server stores (older locality names are
  * passed through as names for compatibility).
  */
-import { apiGet } from "./client.js";
+import { apiGet, apiGetAuth, getAuthTokenSync } from "./client.js";
 
 export const AGENT_ZONES = ["North Chennai", "Central Chennai", "South Chennai"];
 
@@ -41,17 +41,22 @@ async function fetchLegacyCatalogue() {
 }
 
 /** All published agent location groups (cached briefly). Rejects on failure. */
-export async function fetchAgentLocationGroups({ force = false } = {}) {
-  if (!force && cache.items && Date.now() - cache.at < CACHE_MS) return cache.items;
+export async function fetchAgentLocationGroups({ force = false, includeStatus = false } = {}) {
+  const canUseAuthStatus = includeStatus && !!getAuthTokenSync();
+  if (!force && !canUseAuthStatus && cache.items && Date.now() - cache.at < CACHE_MS) return cache.items;
   let items;
   try {
-    const data = await apiGet("/locations/agent-groups");
+    const data = canUseAuthStatus
+      ? await apiGetAuth("/locations/agent-groups", { include_status: "true" })
+      : await apiGet("/locations/agent-groups");
     items = Array.isArray(data?.items) ? data.items : [];
   } catch (e) {
     if (e?.status !== 404) throw e;
     items = await fetchLegacyCatalogue();
   }
-  cache = { at: Date.now(), items };
+  if (!canUseAuthStatus) {
+    cache = { at: Date.now(), items };
+  }
   return items;
 }
 

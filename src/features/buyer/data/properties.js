@@ -1,9 +1,8 @@
 // Static UI taxonomy only. Property records, projects, demand stats, owner
 // names, and phone numbers come from the backend; no demo listings live here.
 export const PROPERTY_TYPES = [
-  { id: "house", name: "Home", icon: "home" },
+  { id: "home-villa", name: "Home / Villa", icon: "home" },
   { id: "plot", name: "Plot", icon: "grid" },
-  { id: "villa", name: "Villa", icon: "business-outline" },
   { id: "apartment", name: "Apartment", icon: "business" },
   { id: "commercial", name: "Commercial", icon: "briefcase" },
 ];

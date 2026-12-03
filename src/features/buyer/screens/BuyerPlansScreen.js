@@ -1,13 +1,13 @@
 /**
  * RESTAMP buyer plans. Reached from a phone reveal that answered 402
- * BUYER_PLAN_REQUIRED (free leads used up), or directly.
+ * BUYER_PLAN_REQUIRED (credits used up), Profile, or Menu -> Buyer Plan.
  *
- * Payment is SIMULATED: "Pay" records a simulated payment on the server and
- * activates the plan. No money is charged.
+ * Uses the exact same selection -> Confirmation -> Pay Now -> Success screen
+ * flow as Owner plans (via OwnerPlanConfirm -> OwnerPayment -> OwnerPaymentSuccess),
+ * without Razorpay or external payment gateways.
  *
- * Built from the shared RESTAMP plan/payment components (PlanCard,
- * PaymentHeader, PaymentInvoice, PaymentFooter) so it matches Owner, Dealer
- * and Agent plan screens.
+ * Built from the shared RESTAMP plan/payment components so typography, colors,
+ * spacing, and cards stay identical across Buyer, Owner, and Dealer plans.
  */
 import React, { useCallback, useEffect, useState } from "react";
 import {
@@ -23,41 +23,38 @@ import { Phone } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import PlanCard from "../../../shared/components/PlanCard.js";
 import PaymentHeader from "../../../shared/components/PaymentHeader.js";
-import PaymentInvoice from "../../../shared/components/PaymentInvoice.js";
-import PaymentFooter from "../../../shared/components/PaymentFooter.js";
-import { useAuth } from "../../auth/context/AuthContext.js";
+import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import {
   fetchBuyerPlans,
   fetchMyBuyerPlan,
-  subscribeBuyerPlan,
   formatPlanPrice,
 } from "../../../shared/api/buyerPlans.js";
+import { fetchContactCredits } from "../../../shared/api/contact.js";
 
 // `embedded`: rendered as the Buyer tab inside the Plans menu (MenuScreen),
 // without its own safe area or header.
 export default function BuyerPlansScreen({ navigation, route, embedded = false }) {
   const Shell = embedded ? View : SafeAreaView;
   const shellProps = embedded ? { style: styles.safe } : { style: styles.safe, edges: ["top", "bottom"] };
-  const auth = useAuth();
+  const requireAuth = useRequireAuth(navigation);
   const fromQuota = route?.params?.reason === "quota";
   const [plans, setPlans] = useState([]);
   const [mine, setMine] = useState(null);
+  const [credits, setCredits] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
-  const [selected, setSelected] = useState(null);
-  const [paying, setPaying] = useState(false);
-  const [payError, setPayError] = useState(null);
-  const [success, setSuccess] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const [list, me] = await Promise.all([
+      const [list, cc, me] = await Promise.all([
         fetchBuyerPlans(),
+        fetchContactCredits().catch(() => null),
         fetchMyBuyerPlan().catch(() => null),
       ]);
       setPlans(list);
+      setCredits(cc);
       setMine(me);
     } catch (e) {
       setLoadError("Couldn't load plans. Check your connection and try again.");
@@ -70,87 +67,80 @@ export default function BuyerPlansScreen({ navigation, route, embedded = false }
     load();
   }, [load]);
 
-  const handlePay = async () => {
-    if (!selected || paying) return;
-    setPaying(true);
-    setPayError(null);
-    try {
-      const result = await subscribeBuyerPlan(selected.code);
-      setSuccess(result);
-      setMine(result);
-    } catch (e) {
-      setPayError("Payment could not be completed. Please try again.");
-    } finally {
-      setPaying(false);
-    }
-  };
-
   const goBack = () => {
     if (navigation.canGoBack()) navigation.goBack();
     else navigation.navigate("MainTabs");
   };
 
   const leadsText = (p) =>
-    p.lead_limit == null ? "Unlimited owner contacts" : `Up to ${p.lead_limit} owner contacts`;
+    p.lead_limit == null ? "Unlimited owner contacts" : `${p.lead_limit} owner contact credits (no expiry)`;
 
-  // ── Success (same invoice layout as Owner / Dealer / Agent) ──
-  if (success) {
-    const invoiceDate = new Date().toLocaleDateString("en-IN", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
+  const handleSelectPlan = (p) => {
+    if (!p || p.is_free) return;
+    requireAuth(() => {
+      const featureList =
+        p.lead_limit == null
+          ? [p.leads_label, leadsText(p), `${p.duration_days} days validity`]
+          : [p.leads_label, leadsText(p), "Adds cleanly to existing free credits"];
+      const planPayload = {
+        id: p.code,
+        code: p.code,
+        kind: "buyer",
+        name: p.name,
+        price: formatPlanPrice(p.price_paise),
+        priceNumeric: Math.round(Number(p.price_paise || 0) / 100),
+        credits: p.lead_limit,
+        leadLimit: p.lead_limit,
+        leadsLabel: p.leads_label,
+        validity: p.lead_limit == null ? `${p.duration_days} Days` : "No expiry",
+        features: featureList,
+      };
+      const rootNav = navigation?.getParent?.() || navigation;
+      try {
+        rootNav.navigate("OwnerPlanConfirm", { plan: planPayload });
+      } catch {
+        navigation.navigate("OwnerPlanConfirm", { plan: planPayload });
+      }
     });
-    return (
-      <Shell {...shellProps}>
-        {!embedded && <PaymentHeader title="Invoice" onBack={goBack} />}
-        <ScrollView
-          contentContainerStyle={styles.content}
-          showsVerticalScrollIndicator={false}
-        >
-          <PaymentInvoice
-            invoiceNo={success.transaction_id}
-            date={invoiceDate}
-            billedName={auth?.user?.name || auth?.user?.full_name || "Restamp Buyer"}
-            billedPhone={auth?.user?.phone || auth?.user?.phone_number || ""}
-            itemTitle={success.plan_name}
-            itemSub="Buyer plan · You can view owner phone numbers again"
-            amount={formatPlanPrice(success.amount_paise)}
-            rows={[
-              {
-                label: "Leads",
-                value:
-                  success.lead_limit == null
-                    ? "Unlimited"
-                    : `${success.leads_used} of ${success.lead_limit} used`,
-              },
-            ]}
-          />
-        </ScrollView>
-        <PaymentFooter primaryLabel={embedded ? "Done" : "Back to Properties"} onPrimary={embedded ? () => setSuccess(null) : goBack} />
-      </Shell>
-    );
-  }
+  };
+
+  const exhausted = Boolean(
+    fromQuota ||
+      (credits &&
+        !(credits.legacy_plan && credits.legacy_plan.lead_limit == null) &&
+        (credits.total_credits_remaining ?? 0) === 0)
+  );
 
   return (
     <Shell {...shellProps}>
       {!embedded && <PaymentHeader title="Buyer Plans" onBack={goBack} />}
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {fromQuota && (
+        {exhausted && (
           <View style={styles.quotaBanner}>
             <Phone size={18} color={COLORS.primary} style={{ marginRight: 10 }} />
             <Text style={styles.quotaText}>
-              You've used your free owner contacts. Choose a plan to keep viewing owner phone numbers.
+              You have used all your contact credits. Upgrade your Buyer plan to unlock more property owner contact numbers.
             </Text>
           </View>
         )}
 
-        {mine && (
+        {(credits || mine) && (
           <View style={styles.usageCard}>
-            <Text style={styles.usageLabel}>Current plan</Text>
-            <Text style={styles.usageValue}>{mine.plan_name}</Text>
+            <Text style={styles.usageLabel}>Available credits</Text>
+            <Text style={styles.usageValue}>
+              {credits?.legacy_plan && credits.legacy_plan.lead_limit == null
+                ? credits.legacy_plan.plan_name
+                : credits
+                ? `${credits.total_credits_remaining ?? 0} Total Credits`
+                : mine?.plan_name}
+            </Text>
             <Text style={styles.usageSub}>
-              {mine.lead_limit == null
+              {credits?.legacy_plan && credits.legacy_plan.lead_limit == null
+                ? `${credits.legacy_plan.leads_used ?? 0} contacts viewed · unlimited`
+                : credits
+                ? `${credits.free_unlocks_remaining ?? 0} free · ${credits.credit_balance ?? 0} purchased · ${credits.total_credits_used ?? 0} used`
+                : mine?.lead_limit == null
                 ? `${mine.leads_used} contacts viewed · unlimited`
                 : `${mine.leads_used} of ${mine.lead_limit} contacts used`}
             </Text>
@@ -169,33 +159,25 @@ export default function BuyerPlansScreen({ navigation, route, embedded = false }
         ) : (
           plans.map((p) => {
             const isCurrent = mine?.plan_code === p.code;
-            const isSelected = selected?.code === p.code;
+            const featureList =
+              p.lead_limit == null
+                ? [p.leads_label, leadsText(p), `${p.duration_days} days validity`]
+                : [p.leads_label, leadsText(p), "Adds cleanly to existing free credits"];
             return (
               <PlanCard
                 key={p.code}
                 name={p.name}
                 price={formatPlanPrice(p.price_paise)}
                 currentLabel={isCurrent ? "Current" : undefined}
-                features={[p.leads_label, leadsText(p), `${p.duration_days} days validity`]}
-                buttonText={isSelected ? "Selected" : p.is_free ? "Free plan" : "Select Plan"}
-                selected={isSelected}
+                features={featureList}
+                buttonText={p.is_free ? "Free plan" : "Choose Plan"}
                 disabled={p.is_free}
-                onPress={() => setSelected(p)}
+                onPress={() => handleSelectPlan(p)}
               />
             );
           })
         )}
-        {payError && <Text style={styles.payError}>{payError}</Text>}
       </ScrollView>
-
-      {selected && !selected.is_free && (
-        <PaymentFooter
-          note="Simulated payment — no real money is charged."
-          primaryLabel={`Pay ${formatPlanPrice(selected.price_paise)} · ${selected.name}`}
-          onPrimary={handlePay}
-          loading={paying}
-        />
-      )}
     </Shell>
   );
 }

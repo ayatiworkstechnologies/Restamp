@@ -93,8 +93,8 @@ function ScheduleVisitModal({
   subtitle,
   initialDate,
   initialTime = "10:00 am",
-  // Existing visit note when rescheduling (see toScheduleModalInitial in
-  // src/api/visits.js); empty for a new request/proposal.
+  // Optional prefilled note; empty for a new request/proposal (visits are
+  // never rescheduled, so no caller passes an existing visit's values).
   initialNote = "",
 }) {
   const today = useMemo(() => new Date(), []);

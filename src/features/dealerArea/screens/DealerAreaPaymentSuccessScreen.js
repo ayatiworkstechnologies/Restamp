@@ -16,6 +16,7 @@ import PaymentHeader from "../../../shared/components/PaymentHeader.js";
 import PaymentInvoice from "../../../shared/components/PaymentInvoice.js";
 import PaymentFooter from "../../../shared/components/PaymentFooter.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
+import { ensureRole, enterDealerFlow } from "../../../shared/api/users.js";
 
 export default function AgentPaymentSuccessScreen({ route, navigation }) {
   const auth = useAuth();
@@ -36,23 +37,21 @@ export default function AgentPaymentSuccessScreen({ route, navigation }) {
   const scaleAnim = useRef(new Animated.Value(0.4)).current;
   const redirectTimerRef = useRef(null);
 
-  const handleGoToDashboard = () => {
+  const handleGoToDashboard = async () => {
     if (redirectTimerRef.current) {
       clearTimeout(redirectTimerRef.current);
       redirectTimerRef.current = null;
     }
-    // Navigate strictly to AgentNavigator, never to Buyer Home or Owner Dashboard!
-    navigation.reset({
-      index: 0,
-      routes: [{ name: "AgentNavigator" }],
-    });
+    // Navigate strictly to canonical DealerNavigator, never to Buyer Home or Owner Dashboard!
+    await enterDealerFlow(navigation, auth, "Dashboard", undefined, { reset: true });
   };
 
-  const handleGoToProfile = () => {
+  const handleGoToProfile = async () => {
     if (redirectTimerRef.current) {
       clearTimeout(redirectTimerRef.current);
       redirectTimerRef.current = null;
     }
+    await ensureRole(auth, "BUYER").catch(() => {});
     navigation.reset({
       index: 0,
       routes: [{ name: "MainTabs", params: { screen: "Profile" } }],

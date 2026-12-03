@@ -91,11 +91,148 @@ export function locationFilterOptions(selectedLocalities) {
   return out;
 }
 
-/** True when the property belongs to the chosen plan locality (All Locations = any). */
+/** Normalize a 6-digit Indian PIN code string, or return "" if invalid. */
+export function normalizePincode(value) {
+  if (value == null) return "";
+  const raw = String(value).trim();
+  if (!raw) return "";
+  const compact = raw.replace(/[\s-]+/g, "");
+  if (/^\d{6}$/.test(compact)) return compact;
+  const m = /\b(\d{6})\b/.exec(raw);
+  return m ? m[1] : "";
+}
+
+/** Extract trailing or standalone 6-digit PIN code from a location label/object. */
+export function extractOptionPincode(option) {
+  if (!option) return "";
+  if (typeof option === "object") {
+    const direct = normalizePincode(option.pincode || (Array.isArray(option.pincodes) && option.pincodes[0]));
+    if (direct) return direct;
+    option = option.display_name || option.label || option.name || option.location || "";
+  }
+  return normalizePincode(option);
+}
+
+/** Build the canonical filter option string for a purchased PIN subscription row. */
+export function formatPurchasedPinOptionLabel(item) {
+  if (!item) return "";
+  if (typeof item === "string") return item.trim();
+  const dn = typeof item.display_name === "string" ? item.display_name.trim() : "";
+  const pin = normalizePincode(item.pincode);
+  if (dn && (!pin || extractOptionPincode(dn) === pin)) return dn;
+  const primary = typeof item.primary_name === "string" ? item.primary_name.trim() : "";
+  if (primary && pin) return `${primary} - ${pin}`;
+  return dn || primary || pin;
+}
+
+/** Keep only properties whose normalized 6-digit PIN matches an active purchased PIN. */
+export function filterPropertiesByActivePincodes(items, activePincodes) {
+  const pinSet = new Set((activePincodes || []).map(normalizePincode).filter(Boolean));
+  if (pinSet.size === 0) return [];
+  return (items || []).filter((item) => {
+    const itemPin = extractOptionPincode(item);
+    return Boolean(itemPin && pinSet.has(itemPin));
+  });
+}
+
+function optionLocalityCandidates(option) {
+  const raw = typeof option === "object"
+    ? String(option.display_name || option.primary_name || option.name || "")
+    : String(option || "");
+  if (!raw) return [];
+  const withoutPin = raw.replace(/\s*-\s*\d{6}\s*$/, "").trim();
+  const parts = withoutPin
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return Array.from(new Set([raw, withoutPin, ...parts].filter(Boolean)));
+}
+
+/** Normalize filter selection state: defaults to [ALL_LOCATIONS]. */
+export function normalizeLocationSelection(selection) {
+  const arr = Array.isArray(selection) ? selection : selection ? [selection] : [];
+  const clean = [];
+  const seen = new Set();
+  for (const item of arr) {
+    const text = String(item || "").trim();
+    if (!text) continue;
+    if (text === ALL_LOCATIONS) return [ALL_LOCATIONS];
+    const k = localityKey(text);
+    if (k && !seen.has(k)) {
+      seen.add(k);
+      clean.push(text);
+    }
+  }
+  return clean.length > 0 ? clean : [ALL_LOCATIONS];
+}
+
+export function isAllLocationsSelected(selection) {
+  return normalizeLocationSelection(selection)[0] === ALL_LOCATIONS;
+}
+
+/** Extract sorted unique 6-digit PIN codes for multi-PIN API queries ([] when All). */
+export function selectedLocationPincodes(selection) {
+  if (isAllLocationsSelected(selection)) return [];
+  const pins = new Set();
+  for (const opt of normalizeLocationSelection(selection)) {
+    const pin = extractOptionPincode(opt);
+    if (pin) pins.add(pin);
+  }
+  return Array.from(pins).sort();
+}
+
+/**
+ * Multi-select location filter transition rules:
+ * - Tapping All Locations clears individual selections -> [ALL_LOCATIONS].
+ * - Tapping an individual location while All Locations is active turns off All
+ *   and selects only that location.
+ * - Tapping additional individual locations adds/removes them independently;
+ *   deselecting the last individual location falls back to [ALL_LOCATIONS].
+ */
+export function toggleLocationFilterSelection(currentSelection, clickedOption) {
+  const clicked = String(clickedOption || "").trim();
+  if (!clicked || clicked === ALL_LOCATIONS) {
+    return [ALL_LOCATIONS];
+  }
+  const current = normalizeLocationSelection(currentSelection);
+  if (current[0] === ALL_LOCATIONS) {
+    return [clicked];
+  }
+  const clickedKey = localityKey(clicked);
+  const exists = current.some((item) => localityKey(item) === clickedKey);
+  if (exists) {
+    const next = current.filter((item) => localityKey(item) !== clickedKey);
+    return next.length > 0 ? next : [ALL_LOCATIONS];
+  }
+  return [...current, clicked];
+}
+
+/** Label displayed on the active location chip in Dealer Properties. */
+export function locationFilterChipLabel(selection) {
+  const current = normalizeLocationSelection(selection);
+  if (current[0] === ALL_LOCATIONS) return ALL_LOCATIONS;
+  if (current.length === 1) return current[0];
+  return `${current.length} Locations`;
+}
+
+/** True when property matches the single selection OR any selection in multi-select array. */
 export function matchesLocality(item, locality) {
-  if (!locality || locality === ALL_LOCATIONS) return true;
-  const key = localityKey(locality);
-  return localityKey(item && (item.coverageLocality || item.locality)) === key;
+  const selected = normalizeLocationSelection(locality);
+  if (selected[0] === ALL_LOCATIONS) return true;
+  const itemPin = extractOptionPincode(item);
+  const itemKey = localityKey(item && (item.coverageLocality || item.locality));
+  return selected.some((opt) => {
+    const optPin = extractOptionPincode(opt);
+    if (optPin) {
+      // PIN-based coverage: when the selected option carries a 6-digit PIN,
+      // match strictly on the property's normalized 6-digit PIN code (never
+      // fall back to locality-name comparison when PINs differ).
+      if (itemPin) return itemPin === optPin;
+      return false;
+    }
+    if (!itemKey) return false;
+    return optionLocalityCandidates(opt).some((cand) => localityKey(cand) === itemKey);
+  });
 }
 
 // --- Smart search ---------------------------------------------------------------
@@ -248,12 +385,13 @@ export function matchesType(item, type) {
 
 /** All agent filters together. Each one only ever narrows the list. */
 export function filterAgentProperties(items, filters = {}) {
-  const { deal, locality, type, bhk, budget, query } = filters;
+  const { deal, locality, localities, type, bhk, budget, query } = filters;
+  const locationFilter = localities !== undefined ? localities : locality;
   return (items || []).filter(
     (item) =>
       item &&
       matchesDeal(item, deal) &&
-      matchesLocality(item, locality) &&
+      matchesLocality(item, locationFilter) &&
       matchesType(item, type) &&
       matchesBhk(item, bhk) &&
       matchesBudget(item, budget) &&

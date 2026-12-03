@@ -13,13 +13,15 @@ process.env.TZ = "Asia/Kolkata";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
 const BUYER_API = join(ROOT, "..", "src", "features", "buyer", "api");
 const tmp = mkdtempSync(join(tmpdir(), "visit-timezone-test-"));
-copyFileSync(join(SHARED_API, "client.js"), join(tmp, "client.js"));
+stageRoleDeps(tmp);
+stageApiClient(tmp);
 copyFileSync(join(BUYER_API, "buyerModeCore.js"), join(tmp, "buyerModeCore.js"));
 const file_sources = {
   "visits.js": join(SHARED_API, "visits.js"),
@@ -34,6 +36,7 @@ for (const [f, p] of Object.entries(file_sources)) {
       .replace(/from "[^"]*buyerMode(\.js)?"/g, 'from "./buyerMode.js"')
   );
 }
+applyRoleImports(tmp, ["visits.js"]);
 const { parseApiDateTime, toUiVisit, toVisitPayload } = await import(join(tmp, "visits.js"));
 const visitsSrc = readFileSync(join(SHARED_API, "visits.js"), "utf8");
 

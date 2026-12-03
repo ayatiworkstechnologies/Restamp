@@ -11,6 +11,7 @@
 // screens import React and cannot run in this harness; their identity wiring
 // is guarded by source-text assertions below plus inspection and
 // `npm run build:web` (Metro parse). Stated here, not overstated.
+import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, copyFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -19,7 +20,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src", "shared", "api");
 const tmp = mkdtempSync(join(tmpdir(), "identity-timeout-test-"));
-copyFileSync(join(SRC, "client.js"), join(tmp, "client.js"));
+stageApiClient(tmp);
 const client = await import(join(tmp, "client.js"));
 
 function src(rel) {

@@ -27,6 +27,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -44,7 +45,9 @@ const {
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
 const BUYER_API = join(ROOT, "..", "src", "features", "buyer", "api");
 const tmp = mkdtempSync(join(tmpdir(), "buyer-mode-test-"));
-for (const f of ["client.js", "visits.js", "contact.js", "mappers.js"]) {
+stageRoleDeps(tmp);
+stageApiClient(tmp);
+for (const f of ["visits.js", "contact.js", "mappers.js"]) {
   copyFileSync(join(SHARED_API, f), join(tmp, f));
 }
 for (const f of ["buyerMode.js", "buyerModeCore.js", "enquiries.js", "saved.js"]) {
@@ -60,6 +63,7 @@ for (const f of ["buyerMode.js", "enquiries.js", "visits.js", "contact.js", "sav
       .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
   );
 }
+applyRoleImports(tmp, ["visits.js"]);
 const client = await import(join(tmp, "client.js"));
 const buyerMode = await import(join(tmp, "buyerMode.js"));
 const enquiries = await import(join(tmp, "enquiries.js"));

@@ -11,6 +11,10 @@
  *   shown only when no real name is known.
  * - visitErrorCopy turns a failed visit request into its real reason; only
  *   a genuine network failure is described as a connection problem.
+ * - contactRevealErrorCopy does the same for the contact reveal: a 404 (the
+ *   owner's number genuinely not offered), mode/session problems and server
+ *   failures each get their own honest copy — never "check your connection"
+ *   for a server-side failure.
  */
 import { normalizeBuyerPhone } from "../../owner/utils/leadContact.js";
 
@@ -95,5 +99,61 @@ export function visitErrorCopy(error) {
     kind: "unknown",
     title: "Couldn't schedule visit",
     message: "The visit was not scheduled. Please try again.",
+  };
+}
+
+const OFFLINE_KINDS = new Set(["offline", "timeout"]);
+
+/**
+ * {title, message, kind} for a failed contact reveal (POST
+ * /buyer/listings/{id}/contact). kind: "missing" (404: the owner's number is
+ * genuinely not offered on this listing), "denied" (the account is not in
+ * Buyer mode), "login" (401), "server" (5xx: our side, not the user's
+ * connection), "offline" (no response / timeout) or "unknown". The same
+ * strings serve the card's View Number sheet (message only) and the detail
+ * modal's alerts (title + message), so both surfaces say the same thing.
+ */
+export function contactRevealErrorCopy(error) {
+  const status = error && error.status;
+  const kind = error && error.kind;
+  if (status === 404 || kind === "missing") {
+    return {
+      kind: "missing",
+      title: "Contact Number Unavailable",
+      message: "The owner's contact number is not available for this property.",
+    };
+  }
+  if (status === 403 || kind === "denied") {
+    return {
+      kind: "denied",
+      title: "Buyer Mode Required",
+      message: "Your account is currently in Owner/Agent mode. Switch back to Buyer mode to see the owner's number.",
+    };
+  }
+  if (status === 401 || kind === "login") {
+    return {
+      kind: "login",
+      title: "Session Expired",
+      message: "Your session has expired. Log in again to see the owner's number.",
+    };
+  }
+  if (OFFLINE_KINDS.has(kind) || status === 0) {
+    return {
+      kind: "offline",
+      title: "Couldn't load number",
+      message: "The contact number could not be loaded. Check your connection and reopen to retry.",
+    };
+  }
+  if ((typeof status === "number" && status >= 500) || kind === "retry") {
+    return {
+      kind: "server",
+      title: "Couldn't load number",
+      message: "Something went wrong on our side. Please reopen and try again in a moment.",
+    };
+  }
+  return {
+    kind: "unknown",
+    title: "Couldn't load number",
+    message: "The contact number could not be loaded. Please reopen and try again.",
   };
 }

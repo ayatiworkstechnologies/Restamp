@@ -29,11 +29,12 @@ import {
   HugeChevronLeft,
   User,
 } from "../../../shared/components/HugeIcon.js";
-import DealerPincodePlanPicker from "../../dealer/components/DealerPincodePlanPicker.js";
+import DealerPincodePlanPicker, { DealerStickyPaymentBar, FLOAT_MARGIN } from "../../dealer/components/DealerPincodePlanPicker.js";
+import { useReva } from "../../reva/context/RevaContext.js";
 import COLORS from "../../../shared/constants/colors.js";
 import PlanCard from "../../../shared/components/PlanCard.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
-import { enterOwnerFlow, ensureRole } from "../../../shared/api/users.js";
+import { enterDealerFlow, enterOwnerFlow } from "../../../shared/api/users.js";
 import { isPosterTypeConflict, posterTypeConflictMessage } from "../../../shared/api/subscriptions.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import { useOwner } from "../../owner/context/OwnerContext.js";
@@ -41,6 +42,8 @@ import { useAgent } from "../../dealerArea/context/DealerAreaContext.js";
 import { planAllowance } from "../../dealerArea/utils/dealerAreaCore.js";
 import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
 import { OWNER_PLANS_LIST } from "../../owner/data/ownerPlans.js";
+import { formatActiveOwnerPlanMessage } from "../../../shared/api/ownerPlans.js";
+import ConfirmationModal from "../../owner/components/ConfirmationModal.js";
 import BuyerPlansScreen from "./BuyerPlansScreen.js";
 
 // One Plans menu for every role: Buyer, Owner and Dealer plans are all
@@ -186,8 +189,20 @@ export default function MenuScreen({ navigation, route }) {
   const auth = useAuth();
   // Guests log in first; the plan checkout resumes after login.
   const requireAuth = useRequireAuth(navigation);
-  const { setSelectedPlanForCheckout, hasDealerPlan, dealerSubscription } = useOwner();
+  const {
+    setSelectedPlanForCheckout,
+    subscription,
+    hasOwnerPlan,
+    canPurchaseOwnerPlan,
+    remainingOwnerCredits,
+    hasDealerPlan,
+    dealerSubscription,
+  } = useOwner();
   const [ownerSwitching, setOwnerSwitching] = useState(false);
+  const [activePlanModalVisible, setActivePlanModalVisible] = useState(false);
+  const { setFabBottomFloor } = useReva();
+  const [dealerStickyState, setDealerStickyState] = useState(null);
+  const [dealerBarHeight, setDealerBarHeight] = useState(0);
 
   // P0 fix: backend requires the OWNER role for /owner/* endpoints.
   // Switch the backend role first (real POST /users/me/role, token
@@ -248,28 +263,24 @@ export default function MenuScreen({ navigation, route }) {
   };
 
   const openDealerPage = () =>
-    requireAuth(async () => {
-      try {
-        // Dealers work in BROKER mode on the current backend.
-        await ensureRole(auth, "BROKER");
-        navigation.navigate("DealerNavigator");
-      } catch (e) {
-        Alert.alert(
-          "Could not open Dealer page",
-          isPosterTypeConflict(e) ? posterTypeConflictMessage(e) : "The server did not confirm the switch. Please try again.",
-        );
-      }
-    });
+    requireAuth(() => enterDealerFlow(navigation, auth, "Dashboard"));
 
   const handleSelectPlan = (plan, planRole) => {
     if (planRole === "Dealer") {
       const planPayload = {
         id: plan.id,
+        code: plan.code,
         kind: "dealer",
         name: plan.name,
+        durationDays: plan.durationDays,
+        unitPricePaise: plan.unitPricePaise,
+        totalPricePaise: plan.totalPricePaise,
         price: plan.price,
         priceNumeric: plan.priceNumeric,
         ratePerPincode: plan.ratePerPincode,
+        groupIds: plan.groupIds,
+        selectedGroups: plan.selectedGroups,
+        localities: plan.localities,
         pincodes: plan.pincodes,
         validity: plan.validity,
         listingLimit: 0,
@@ -280,6 +291,10 @@ export default function MenuScreen({ navigation, route }) {
       return;
     }
     if (planRole === "Owner") {
+      if (hasOwnerPlan && !canPurchaseOwnerPlan) {
+        setActivePlanModalVisible(true);
+        return;
+      }
       const priceNumeric =
         plan.priceNumeric !== undefined
           ? plan.priceNumeric
@@ -300,9 +315,6 @@ export default function MenuScreen({ navigation, route }) {
         validity: plan.validity || planValidityLabel(plan.priceSub1),
         listingLimit: plan.listingLimit ?? 1,
         features: plan.features,
-        // Opened from the Dealer profile ("Upgrade / change plan"): come
-        // back to the Dealer page after paying.
-        ...(route?.params?.returnTo === "dealer" ? { returnTo: "dealer" } : {}),
       };
 
       try {
@@ -361,6 +373,20 @@ export default function MenuScreen({ navigation, route }) {
   // Determine current active plans array
   const isAgentTab = activeVerticalTab === "agent";
   const isDealerTab = activeVerticalTab === "dealer";
+
+  useEffect(() => {
+    const visible = isDealerTab && Boolean(dealerStickyState?.visible);
+    if (!visible) {
+      setFabBottomFloor(0);
+      return;
+    }
+    // The card floats FLOAT_MARGIN above the pane's bottom edge; lift Reva past it.
+    setFabBottomFloor(Math.max(dealerBarHeight || 72, 72) + FLOAT_MARGIN + 14);
+  }, [isDealerTab, dealerStickyState?.visible, dealerBarHeight, setFabBottomFloor]);
+
+  useEffect(() => {
+    return () => setFabBottomFloor(0);
+  }, [setFabBottomFloor]);
   const currentPlans = isAgentTab
     ? AGENT_PLANS
     : isDealerTab
@@ -371,6 +397,27 @@ export default function MenuScreen({ navigation, route }) {
 
   const safeTopPadding = Math.max(insets.top, Platform.OS === "ios" ? 48 : 14);
 
+  const firstTimeRoleEntry = route?.params?.firstTimeRoleEntry || null;
+  useEffect(() => {
+    if (firstTimeRoleEntry === "OWNER" || firstTimeRoleEntry === "BROKER") {
+      auth?.markRoleVisited?.(firstTimeRoleEntry);
+    }
+  }, [firstTimeRoleEntry, auth]);
+
+  const handleLockedBack = () => {
+    if (navigation?.canGoBack?.()) {
+      navigation.goBack();
+      return;
+    }
+    if (firstTimeRoleEntry === "OWNER") {
+      navigation?.reset?.({ index: 0, routes: [{ name: "OwnerNavigator", params: { screen: "Dashboard" } }] });
+      return;
+    }
+    if (firstTimeRoleEntry === "BROKER") {
+      navigation?.reset?.({ index: 0, routes: [{ name: "DealerNavigator", params: { screen: "Dashboard" } }] });
+    }
+  };
+
   return (
     <View style={styles.screenRoot}>
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
@@ -380,7 +427,7 @@ export default function MenuScreen({ navigation, route }) {
 
       {lockedTab && (
         <View style={styles.lockedHeader}>
-          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.lockedBackBtn} activeOpacity={0.7}>
+          <TouchableOpacity onPress={handleLockedBack} style={styles.lockedBackBtn} activeOpacity={0.7}>
             <HugeChevronLeft size={22} color="#0F172A" />
           </TouchableOpacity>
           <Text style={styles.lockedTitle}>
@@ -443,6 +490,66 @@ export default function MenuScreen({ navigation, route }) {
           <View style={styles.contentPane}>
             <BuyerPlansScreen embedded navigation={navigation} route={route} />
           </View>
+        ) : isDealerTab ? (
+          <View style={styles.contentPane}>
+            <DealerPincodePlanPicker
+              isLoggedIn={!!auth?.isAuthenticated}
+              onLogin={() => requireAuth(() => {})}
+              onContinue={(plan) => requireAuth(() => handleSelectPlan(plan, "Dealer"))}
+              onStickyPaymentChange={setDealerStickyState}
+              stickyBarHeight={dealerBarHeight}
+              headerContent={
+                <>
+                  <View style={styles.paneHeader}>
+                    <View style={styles.headerRoleRow}>
+                      <Text style={styles.paneMainTitle}>Dealer Plans</Text>
+                      <View style={[styles.roleBadge, styles.roleBadgeOwner]}>
+                        <Text style={[styles.roleBadgeText, styles.roleBadgeTextOwner]}>
+                          Business
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  {hasDealerPlan && (
+                    <View style={styles.ownerTestBanner}>
+                      <View style={styles.ownerTestLeft}>
+                        <Crown size={17} color="#2563EB" style={{ marginRight: 8 }} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.ownerTestTitle}>
+                            {dealerSubscription?.name || "Dealer plan"} active
+                          </Text>
+                          <Text style={styles.ownerTestSub}>
+                            Valid until {dealerSubscription?.expiryDate || "—"}
+                          </Text>
+                        </View>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.ownerTestBtn}
+                        onPress={openDealerPage}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.ownerTestBtnText}>Dashboard</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </>
+              }
+            />
+            {dealerStickyState?.visible ? (
+              <DealerStickyPaymentBar
+                summary={dealerStickyState}
+                onPay={dealerStickyState.onPay}
+                bottomInset={insets.bottom}
+                onLayout={(e) => {
+                  const h = e?.nativeEvent?.layout?.height || 0;
+                  if (h > 0 && Math.abs(h - dealerBarHeight) > 1) {
+                    setDealerBarHeight(h);
+                  }
+                }}
+              />
+            ) : null}
+          </View>
         ) : (
         <ScrollView
           style={styles.contentPane}
@@ -450,13 +557,13 @@ export default function MenuScreen({ navigation, route }) {
           showsVerticalScrollIndicator={false}
         >
           {/* ================= OWNER PLAN / AGENT PLAN ================= */}
-          {(activeVerticalTab === "owner" || isAgentTab || isDealerTab) && (
+          {(activeVerticalTab === "owner" || isAgentTab) && (
             <View>
               {/* Header Info */}
               <View style={styles.paneHeader}>
                 <View style={styles.headerRoleRow}>
                   <Text style={styles.paneMainTitle}>
-                    {isAgentTab ? "Dealer Plans" : isDealerTab ? "Dealer Plans" : "Owner Plans"}
+                    {isAgentTab ? "Dealer Plans" : "Owner Plans"}
                   </Text>
                   <View
                     style={[
@@ -470,7 +577,7 @@ export default function MenuScreen({ navigation, route }) {
                         isAgentTab ? styles.roleBadgeTextAgent : styles.roleBadgeTextOwner,
                       ]}
                     >
-                      {isAgentTab ? "Partner" : isDealerTab ? "Business" : "Individual"}
+                      {isAgentTab ? "Partner" : "Individual"}
                     </Text>
                   </View>
                 </View>
@@ -516,30 +623,6 @@ export default function MenuScreen({ navigation, route }) {
                   </View>
                   <TouchableOpacity
                     style={styles.ownerTestBtn}
-                    onPress={() => navigation.navigate("AgentNavigator")}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={styles.ownerTestBtnText}>Dashboard</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {/* Active dealer plan: jump straight to the Dealer page */}
-              {isDealerTab && hasDealerPlan && (
-                <View style={styles.ownerTestBanner}>
-                  <View style={styles.ownerTestLeft}>
-                    <Crown size={17} color="#2563EB" style={{ marginRight: 8 }} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.ownerTestTitle}>
-                        {dealerSubscription?.name || "Dealer plan"} active
-                      </Text>
-                      <Text style={styles.ownerTestSub}>
-                        Valid until {dealerSubscription?.expiryDate || "—"}
-                      </Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.ownerTestBtn}
                     onPress={openDealerPage}
                     activeOpacity={0.85}
                   >
@@ -548,13 +631,25 @@ export default function MenuScreen({ navigation, route }) {
                 </View>
               )}
 
-              {/* Dealer: per-pincode plan (option tab -> pincodes -> pay) */}
-              {isDealerTab && (
-                <DealerPincodePlanPicker
-                  isLoggedIn={!!auth?.isAuthenticated}
-                  onLogin={() => requireAuth(() => {})}
-                  onContinue={(plan) => requireAuth(() => handleSelectPlan(plan, "Dealer"))}
-                />
+              {/* Active Owner plan banner */}
+              {!isAgentTab && hasOwnerPlan && (
+                <View style={styles.ownerTestBanner}>
+                  <View style={styles.ownerTestLeft}>
+                    <Crown size={17} color="#2563EB" style={{ marginRight: 8 }} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.ownerTestTitle}>
+                        {subscription?.planName || "Owner plan"} active
+                      </Text>
+                      <Text style={styles.ownerTestSub}>
+                        {remainingOwnerCredits == null
+                          ? "Unlimited posting credits remaining"
+                          : remainingOwnerCredits > 0
+                          ? `${remainingOwnerCredits} posting credit${remainingOwnerCredits === 1 ? "" : "s"} remaining · New Owner plans unlock after exhausting current allowance`
+                          : "0 posting credits remaining · Ready to purchase another Owner plan"}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
               )}
 
               {/* Section Header */}
@@ -745,6 +840,17 @@ export default function MenuScreen({ navigation, route }) {
         </ScrollView>
         )}
       </View>
+
+      <ConfirmationModal
+        visible={activePlanModalVisible}
+        title="Active Plan"
+        message={formatActiveOwnerPlanMessage(remainingOwnerCredits)}
+        icon={Crown}
+        confirmText="Got it"
+        cancelText={null}
+        onConfirm={() => setActivePlanModalVisible(false)}
+        onCancel={() => setActivePlanModalVisible(false)}
+      />
     </View>
   );
 }
@@ -857,6 +963,7 @@ const styles = StyleSheet.create({
   /* ================= MAIN TWO-COLUMN VERTICAL TAB LAYOUT ================= */
   mainLayoutContainer: {
     flex: 1,
+    minHeight: 0,
     flexDirection: "row",
     backgroundColor: "#FFFFFF",
   },
@@ -917,6 +1024,10 @@ const styles = StyleSheet.create({
   /* Right Column: Content Pane */
   contentPane: {
     flex: 1,
+    minHeight: 0,
+    // Positioned so the dealer checkout card floats inside this pane only,
+    // i.e. it starts right after the role rail and never covers it.
+    position: "relative",
     backgroundColor: "#FFFFFF",
   },
   contentPaneScroll: {

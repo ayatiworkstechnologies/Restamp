@@ -1,11 +1,11 @@
-// Owner page. Navbar: Home · My Hub · My Ads · Add New · Leads · Profile.
+// Owner page. Navbar: My Hub · My Ads · Add New · Leads · Profile.
+// Buyer-style Home is intentionally excluded for Owner accounts; Owners land directly on Dashboard.
 // The Dealer page has its own navigator in features/dealer/navigation.
-import React from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import {
-  HugeHome,
   HugeDashboard,
   HugeBuilding,
   HugePlus,
@@ -14,8 +14,12 @@ import {
   HugeUser,
 } from "../../../shared/components/HugeIcon.js";
 import { roleTabScreenOptions } from "../../../shared/navigation/roleTabOptions.js";
+import { freshAddParams } from "../api/owner.js";
+import { useAuth } from "../../auth/context/AuthContext.js";
+import { normalizeRoleCode } from "../../auth/loginRouting.js";
+import { ensureRole } from "../../../shared/api/users.js";
+import { getAuthTokenSync } from "../../../shared/api/client.js";
 
-import HomeScreen from "../../buyer/screens/HomeScreen.js";
 import OwnerDashboardScreen from "../screens/OwnerDashboardScreen.js";
 import OwnerPropertiesScreen from "../screens/OwnerPropertiesScreen.js";
 import OwnerAddPropertyScreen from "../screens/OwnerAddPropertyScreen.js";
@@ -25,7 +29,6 @@ import OwnerProfileScreen from "../screens/OwnerProfileScreen.js";
 const Tab = createBottomTabNavigator();
 
 const ownerTabConfig = {
-  HomeLink: { label: "Home", Icon: HugeHome },
   Dashboard: { label: "My Hub", Icon: HugeDashboard },
   Properties: { label: "My Ads", Icon: HugeBuilding },
   Add: { label: "Add New", Icon: HugePlus },
@@ -34,23 +37,56 @@ const ownerTabConfig = {
   Profile: { label: "Profile", Icon: HugeUser },
 };
 
-export default function OwnerNavigator() {
+export default function OwnerNavigator({ navigation }) {
   // Lift the tab bar above the phone's gesture/nav bar (edge-to-edge Android).
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(insets.bottom, Platform.OS === "ios" ? 16 : 0);
+  const auth = useAuth();
+  const authRef = useRef(auth);
+  authRef.current = auth;
+
+  const syncOwnerRole = useCallback(() => {
+    if (typeof navigation?.isFocused === "function" && !navigation.isFocused()) return;
+    const currentAuth = authRef.current;
+    if (!currentAuth?.isAuthenticated || !getAuthTokenSync()) return;
+    if (normalizeRoleCode(currentAuth?.user?.role) === "OWNER") return;
+    ensureRole(currentAuth, "OWNER").catch(() => {});
+  }, [navigation]);
+
+  useEffect(() => {
+    syncOwnerRole();
+    const unsubscribe = navigation?.addListener?.("focus", syncOwnerRole);
+    return typeof unsubscribe === "function" ? unsubscribe : undefined;
+  }, [navigation, syncOwnerRole]);
+
   return (
     <Tab.Navigator
       initialRouteName="Dashboard"
       detachInactiveScreens={true}
       freezeOnBlur={true}
+      screenListeners={{
+        focus: syncOwnerRole,
+      }}
       screenOptions={({ route }) =>
         roleTabScreenOptions(ownerTabConfig[route.name] || ownerTabConfig.Dashboard, bottomInset)
       }
     >
-      <Tab.Screen name="HomeLink" component={HomeScreen} initialParams={{ modeRole: "owner" }} />
       <Tab.Screen name="Dashboard" component={OwnerDashboardScreen} />
       <Tab.Screen name="Properties" component={OwnerPropertiesScreen} />
-      <Tab.Screen name="Add" component={OwnerAddPropertyScreen} options={{ tabBarStyle: { display: "none" } }} />
+      <Tab.Screen
+        name="Add"
+        component={OwnerAddPropertyScreen}
+        initialParams={{ mode: "create" }}
+        options={{ tabBarStyle: { display: "none" } }}
+        listeners={({ navigation }) => ({
+          tabPress: (e) => {
+            // Bottom "+" must always start a brand-new property flow (mode: "create")
+            // and never reopen an existing saved draft or finished edit.
+            e.preventDefault();
+            navigation.navigate("Add", freshAddParams());
+          },
+        })}
+      />
       <Tab.Screen name="Leads" component={OwnerLeadsScreen} />
       <Tab.Screen name="Profile" component={OwnerProfileScreen} />
     </Tab.Navigator>

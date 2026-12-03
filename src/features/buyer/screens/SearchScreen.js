@@ -31,6 +31,7 @@ import {
 import COLORS from "../../../shared/constants/colors.js";
 import { useListings } from "../api/useListings.js";
 import { parseSmartQuery } from "../../../shared/api/mappers.js";
+import { fetchDiscoveryOptions } from "../../../shared/api/locations.js";
 import { fetchListingDetail } from "../api/listings.js";
 import {
   matchesStatusFilter,
@@ -54,7 +55,7 @@ const POPULAR_LOCALITIES = [
   "Guindy",
 ];
 
-const TOP_CATEGORIES = ["House", "Townhouse", "Pool", "Apartment", "Villa", "Plot"];
+const TOP_CATEGORIES = ["Apartment", "Home / Villa", "Plot", "Commercial"];
 
 const SORT_OPTIONS = [
   { id: "relevance", label: "Relevance" },
@@ -76,7 +77,7 @@ const BUDGET_OPTIONS = [
 
 const BHK_OPTIONS = ["All BHK", "1 BHK", "2 BHK", "3 BHK", "4+ BHK"];
 
-const PROPERTY_TYPES = ["All Types", "Home", "Plot", "Villa", "Apartment", "Commercial"];
+const PROPERTY_TYPES = ["All Types", "Home / Villa", "Plot", "Apartment", "Commercial"];
 
 const STATUS_OPTIONS = ["All Status", "Ready to move", "Under Construction", "New Launch"];
 
@@ -95,6 +96,17 @@ export default function SearchScreen({ navigation, route }) {
   const initialStatus = route?.params?.constructionStatus || "All Status";
 
   const [searchQuery, setSearchQuery] = useState(initialLocality);
+  const [selectedState, setSelectedState] = useState(route?.params?.state || "");
+  const [selectedDistrict, setSelectedDistrict] = useState(route?.params?.district || "");
+  const [selectedCity, setSelectedCity] = useState(route?.params?.city || "");
+  const [selectedPincode, setSelectedPincode] = useState(route?.params?.pincode || "");
+  const [discoveryOpts, setDiscoveryOpts] = useState({
+    states: [],
+    districts: [],
+    cities: [],
+    localities: [],
+    pincodes: [],
+  });
   const [dealTab, setDealTab] = useState(initialDeal);
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [selectedSort, setSelectedSort] = useState("relevance");
@@ -173,6 +185,22 @@ export default function SearchScreen({ navigation, route }) {
       sub.remove();
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchDiscoveryOptions({
+      state: selectedState || undefined,
+      district: selectedDistrict || undefined,
+      city: selectedCity || undefined,
+    })
+      .then((opts) => {
+        if (active) setDiscoveryOpts(opts);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedState, selectedDistrict, selectedCity]);
 
   // Listen to incoming route parameter changes
   useEffect(() => {
@@ -270,7 +298,11 @@ export default function SearchScreen({ navigation, route }) {
       dealTab,
       selectedType: effectiveType,
       searchQuery: smartQuery.q,
+      state: selectedState,
+      district: selectedDistrict,
+      city: selectedCity,
       locality: "",
+      pincode: selectedPincode,
       bhk: effectiveBhk,
       presetMinRupees: budgetPreset ? budgetPreset.min : 0,
       presetMaxRupees: budgetPreset ? budgetPreset.max : Infinity,
@@ -287,14 +319,16 @@ export default function SearchScreen({ navigation, route }) {
       // Category pseudo-filter (no backend equivalent for Pool/Townhouse).
       if (selectedCategory !== "All") {
         const catLower = selectedCategory.toLowerCase();
-        if (catLower === "pool") {
+        const type = (item.type || "").toLowerCase();
+        if (catLower === "home / villa" || catLower === "townhouse") {
+          if (type !== "house" && type !== "home" && type !== "villa" && type !== "home / villa") return false;
+        } else if (catLower === "apartment") {
+          if (type !== "apartment" && type !== "builder floor" && type !== "studio apartment") return false;
+        } else if (catLower === "pool") {
           const desc = (item.description || "").toLowerCase();
           const title = (item.title || "").toLowerCase();
           if (!desc.includes("pool") && !title.includes("pool")) return false;
-        } else if (catLower === "townhouse") {
-          const type = (item.type || "").toLowerCase();
-          if (type !== "house" && type !== "villa") return false;
-        } else if ((item.type || "").toLowerCase() !== catLower) {
+        } else if (type !== catLower) {
           return false;
         }
       }
@@ -322,6 +356,10 @@ export default function SearchScreen({ navigation, route }) {
 
   const handleClearAllFilters = () => {
     setSearchQuery("");
+    setSelectedState("");
+    setSelectedDistrict("");
+    setSelectedCity("");
+    setSelectedPincode("");
     setSelectedCategory("All");
     setSelectedBudget("All Budgets");
     setSelectedBhk("All BHK");
@@ -370,7 +408,9 @@ export default function SearchScreen({ navigation, route }) {
             ]}
             numberOfLines={1}
           >
-            {searchQuery ? searchQuery : "Search City/Locality/Project"}
+            {searchQuery || selectedState || selectedDistrict || selectedCity || selectedPincode
+              ? [searchQuery, selectedCity, selectedDistrict, selectedState, selectedPincode].filter(Boolean).join(" • ")
+              : "Search State, City, Locality or PIN"}
           </Text>
           {searchQuery.length > 0 ? (
             <TouchableOpacity
@@ -404,13 +444,13 @@ export default function SearchScreen({ navigation, route }) {
       {isSearchFocused && (
         <View style={styles.suggestionsContainer}>
           <View style={styles.suggestionsHeader}>
-            <Text style={styles.suggestionsLabel}>Popular Chennai Localities</Text>
+            <Text style={styles.suggestionsLabel}>Popular Localities</Text>
             <TouchableOpacity onPress={() => setIsSearchFocused(false)}>
               <Text style={styles.closeSuggestionsText}>Done</Text>
             </TouchableOpacity>
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.suggestionChipsScroll}>
-            {POPULAR_LOCALITIES.map((loc) => (
+            {(discoveryOpts.localities.length > 0 ? discoveryOpts.localities : POPULAR_LOCALITIES).slice(0, 12).map((loc) => (
               <TouchableOpacity
                 key={loc}
                 style={[
@@ -454,6 +494,10 @@ export default function SearchScreen({ navigation, route }) {
               (selectedBudget !== "All Budgets" ||
                 selectedBhk !== "All BHK" ||
                 selectedType !== "All Types" ||
+                selectedState ||
+                selectedDistrict ||
+                selectedCity ||
+                selectedPincode ||
                 minBudget > 0 ||
                 maxBudget < Infinity) &&
                 styles.filterIconPillActive,
@@ -465,6 +509,18 @@ export default function SearchScreen({ navigation, route }) {
             }}
           >
             <SlidersHorizontal size={15} color="#334155" />
+          </TouchableOpacity>
+
+          {/* State Dropdown Pill */}
+          <TouchableOpacity
+            style={[styles.filterDropdownPill, selectedState && styles.filterDropdownPillActive]}
+            activeOpacity={0.8}
+            onPress={() => setActiveDropdown(activeDropdown === "state" ? null : "state")}
+          >
+            <Text style={[styles.filterDropdownText, selectedState && styles.filterDropdownTextActive]}>
+              {selectedState || "State"}
+            </Text>
+            <ChevronDown size={14} color={selectedState ? COLORS.primary : "#64748B"} />
           </TouchableOpacity>
 
           {/* Sort Dropdown Pill */}
@@ -551,7 +607,9 @@ export default function SearchScreen({ navigation, route }) {
         <Text style={styles.resultsCountDivider}> | </Text>
         <Text style={styles.resultsCountSubtext}>
           {selectedType !== "All Types" ? `${selectedType} in ` : "Property in "}
-          {searchQuery.trim() ? searchQuery.trim() : "Chennai"} for {dealTab}
+          {searchQuery.trim()
+            ? searchQuery.trim()
+            : [selectedCity, selectedDistrict, selectedState, selectedPincode].filter(Boolean).join(", ") || "India"} for {dealTab}
         </Text>
       </View>
       {smartLabels.length > 0 ? (
@@ -681,6 +739,62 @@ export default function SearchScreen({ navigation, route }) {
                 {selectedSort === opt.id && <Check size={18} color={COLORS.primary} />}
               </TouchableOpacity>
             ))}
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* State Options Modal */}
+      <Modal
+        visible={activeDropdown === "state"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActiveDropdown(null)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setActiveDropdown(null)}
+        >
+          <View style={styles.dropdownSheet}>
+            <View style={styles.dropdownHeader}>
+              <Text style={styles.dropdownTitle}>Select State</Text>
+              <TouchableOpacity onPress={() => setActiveDropdown(null)}>
+                <X size={20} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false}>
+              <TouchableOpacity
+                style={[styles.dropdownItem, !selectedState && styles.dropdownItemActive]}
+                onPress={() => {
+                  setSelectedState("");
+                  setSelectedDistrict("");
+                  setSelectedCity("");
+                  setActiveDropdown(null);
+                }}
+              >
+                <Text style={[styles.dropdownItemText, !selectedState && styles.dropdownItemTextActive]}>
+                  All India States
+                </Text>
+                {!selectedState && <Check size={18} color={COLORS.primary} />}
+              </TouchableOpacity>
+              {discoveryOpts.states.map((st) => (
+                <TouchableOpacity
+                  key={st}
+                  style={[styles.dropdownItem, selectedState === st && styles.dropdownItemActive]}
+                  onPress={() => {
+                    setSelectedState(st);
+                    setSelectedDistrict("");
+                    setSelectedCity("");
+                    setActiveDropdown(null);
+                  }}
+                >
+                  <Text style={[styles.dropdownItemText, selectedState === st && styles.dropdownItemTextActive]}>
+                    {st}
+                  </Text>
+                  {selectedState === st && <Check size={18} color={COLORS.primary} />}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
           </View>
         </TouchableOpacity>
       </Modal>
@@ -956,7 +1070,11 @@ export default function SearchScreen({ navigation, route }) {
           setIsSearchModalOpen(false);
           setFromNavbar(false);
           navigation.setParams({ openFilterModal: undefined, fromNavbar: undefined });
-          setSearchQuery(filters.locality);
+          setSearchQuery(filters.locality || "");
+          setSelectedState(filters.state || "");
+          setSelectedDistrict(filters.district || "");
+          setSelectedCity(filters.city || "");
+          setSelectedPincode(filters.pincode || "");
           setSelectedType(filters.propertyType);
           setSelectedBhk(filters.bhk);
           setMinBudget(filters.budgetMin);
@@ -976,6 +1094,10 @@ export default function SearchScreen({ navigation, route }) {
         }}
         dealType={dealTab}
         initialLocality={searchQuery}
+        initialState={selectedState}
+        initialDistrict={selectedDistrict}
+        initialCity={selectedCity}
+        initialPincode={selectedPincode}
         initialPropertyType={selectedType}
         initialBhk={selectedBhk}
         initialStatus={selectedStatus}

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "545910753208",
+    "project_id": "restamp-a3176",
+    "storage_bucket": "restamp-a3176.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:545910753208:android:39a0cd1de8e9b9e758314d",
+        "android_client_info": {
+          "package_name": "com.restamp.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyArvCjbrgntQpXV14TLF432_VtYUoNhAZ8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

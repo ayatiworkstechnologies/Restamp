@@ -33,10 +33,30 @@ export async function fetchMe() {
   return apiGetAuth("/auth/me");
 }
 
+export async function refreshAuthToken(refreshToken) {
+  return apiPost("/auth/refresh", { refresh_token: refreshToken });
+}
+
+export async function logoutServerSession(accessToken) {
+  return apiPost(
+    "/auth/logout",
+    undefined,
+    accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined
+  );
+}
+
 export async function updateProfileEmail(email) {
   return apiPatchAuth("/users/me", { email: email || "" });
 }
 
 export async function updateProfileName(displayName) {
   return apiPatchAuth("/users/me", { display_name: displayName });
+}
+
+export async function completeRegistration({ displayName, email, role }) {
+  const payload = { display_name: displayName, role };
+  if (email && String(email).trim()) {
+    payload.email = String(email).trim();
+  }
+  return apiPost("/auth/complete-registration", payload);
 }

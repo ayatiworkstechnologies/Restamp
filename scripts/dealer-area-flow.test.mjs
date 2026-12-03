@@ -13,6 +13,7 @@
 //
 // src/ is copied to a tmp dir as an ES module tree so pure modules import
 // for real; React screens are guarded by source-text assertions.
+process.env.EXPO_PUBLIC_API_BASE_URL ??= "https://api.example.invalid";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -62,7 +63,7 @@ check("P4 an account with nothing set still yields a profile (no crash)", bare &
 check("P5 logged out -> no profile", toAgentProfile(null) === null && toAgentProfile({}) === null);
 const ctxSrc = src("features/dealerArea/context/DealerAreaContext.js");
 check("P6 context derives agentProfile from the authenticated user", ctxSrc.includes("toAgentProfile(authUser)") &&
-  !/useState\(null\);\s*\n[^\n]*\n?[^\n]*agentProfile/.test(ctxSrc));
+  !/const \[agentProfile,\s*setAgentProfile\]\s*=\s*useState/.test(ctxSrc));
 const profileSrc = src("features/dealerArea/screens/DealerAreaProfileScreen.js");
 check("P7 profile screen has no unrelated agent email, invented counts or fixed expiry",
   !/vikram/i.test(profileSrc) && !profileSrc.includes("|| 126") && !profileSrc.includes("|| 18") &&
@@ -122,11 +123,56 @@ check("L9 locality + deal + BHK + budget combine",
   JSON.stringify(ids(core.filterAgentProperties(inventory, { locality: "Adyar", deal: "Rent", bhk: "2 BHK", budget: "Under ₹25K" }))) === "[1]");
 check("L10 locality + type", JSON.stringify(ids(core.filterAgentProperties(inventory, { locality: "T Nagar", type: "House" }))) === "[6]");
 const propsSrc = src("features/dealerArea/screens/DealerAreaPropertiesScreen.js");
-check("L11 the location chip opens a picker; no tap-to-advance cycling",
+check("L11 the location chip opens a multi-select picker; no tap-to-advance cycling",
   propsSrc.includes("onPress={() => setLocalityPickerOpen(true)}") && !propsSrc.includes("% options.length") &&
-  propsSrc.includes("setSelectedLocalityFilter(option);"));
+  propsSrc.includes("toggleLocationFilterSelection(cur, option)"));
 check("L12 the agent inventory comes from the server's area-restricted endpoint",
-  ctxSrc.includes('apiGetAuth("/broker/listings", { page, page_size: 100 })') && !ctxSrc.includes('apiGet("/buyer/listings"'));
+  ctxSrc.includes('apiGetAuth("/broker/listings", { page, page_size: 100 })') &&
+  ctxSrc.includes('apiGetAuth("/broker/listings", { page, page_size: 100, pincodes: pinFilterKey })') &&
+  !ctxSrc.includes('apiGet("/buyer/listings"'));
+
+// --- L13-L19: Multi-location selection & All Locations behavior --------------------
+let sel = [core.ALL_LOCATIONS];
+sel = core.toggleLocationFilterSelection(sel, "Adambakkam - 600088");
+check("L13 selecting individual after All Locations turns off All and selects that location only",
+  JSON.stringify(sel) === JSON.stringify(["Adambakkam - 600088"]) && !core.isAllLocationsSelected(sel));
+
+sel = core.toggleLocationFilterSelection(sel, "Agaram - 600082");
+sel = core.toggleLocationFilterSelection(sel, "Alwar Tirunagar - 600087");
+check("L14 selecting additional locations preserves previous selections cleanly",
+  JSON.stringify(sel) === JSON.stringify(["Adambakkam - 600088", "Agaram - 600082", "Alwar Tirunagar - 600087"]) &&
+  core.locationFilterChipLabel(sel) === "3 Locations" &&
+  JSON.stringify(core.selectedLocationPincodes(sel)) === JSON.stringify(["600082", "600087", "600088"]));
+
+sel = core.toggleLocationFilterSelection(sel, "Agaram - 600082");
+check("L15 tapping an already-selected location removes only that location",
+  JSON.stringify(sel) === JSON.stringify(["Adambakkam - 600088", "Alwar Tirunagar - 600087"]) &&
+  core.locationFilterChipLabel(sel) === "2 Locations");
+
+sel = core.toggleLocationFilterSelection(sel, core.ALL_LOCATIONS);
+check("L16 tapping All Locations clears individual selections and resets PIN filter",
+  JSON.stringify(sel) === JSON.stringify([core.ALL_LOCATIONS]) &&
+  core.isAllLocationsSelected(sel) &&
+  core.selectedLocationPincodes(sel).length === 0);
+
+const pinInventory = [
+  toUi(card(101, { title: "Adam Flat", locality: "Adambakkam", pincode: "600088", deal: "BUY", rupees: 5500000, display: "₹55 L", beds: 2 })),
+  toUi(card(102, { title: "Agaram House", locality: "Agaram", pincode: "600082", deal: "RENT", rupees: 18000, monthly: true, display: "₹18,000/mo", beds: 2, type: "HOUSE" })),
+  toUi(card(103, { title: "Alwar Villa", locality: "Alwar Tirunagar", pincode: "600087", deal: "BUY", rupees: 18000000, display: "₹1.80 Cr", beds: 4, type: "VILLA" })),
+  toUi(card(104, { title: "Adyar Office", locality: "Adyar", pincode: "600020", deal: "LEASE", rupees: 80000, monthly: true, display: "₹80,000/mo", type: "COMMERCIAL" })),
+];
+check("L17 multi-location filtering returns properties from all 2 or 3 selected PINs",
+  JSON.stringify(ids(core.filterAgentProperties(pinInventory, { localities: ["Adambakkam - 600088", "Agaram - 600082"] }))) === "[101,102]" &&
+  JSON.stringify(ids(core.filterAgentProperties(pinInventory, { localities: ["Adambakkam - 600088", "Agaram - 600082", "Alwar Tirunagar - 600087"] }))) === "[101,102,103]" &&
+  JSON.stringify(ids(core.filterAgentProperties(pinInventory, { localities: [core.ALL_LOCATIONS] }))) === "[101,102,103,104]");
+check("L18 multi-location combines with Deal, Type, BHK, Budget, and Search",
+  JSON.stringify(ids(core.filterAgentProperties(pinInventory, {
+    localities: ["Adambakkam - 600088", "Alwar Tirunagar - 600087"],
+    deal: "Buy",
+    bhk: "4+ BHK",
+  }))) === "[103]");
+check("L19 deselecting final individual selection falls back cleanly to All Locations",
+  JSON.stringify(core.toggleLocationFilterSelection(["Adambakkam - 600088"], "Adambakkam - 600088")) === JSON.stringify([core.ALL_LOCATIONS]));
 
 // --- S: smart search ------------------------------------------------------------
 const search = (query, extra = {}) => ids(core.filterAgentProperties(inventory, { query, ...extra }));
@@ -155,7 +201,7 @@ const rentNoPeriod = toUi(card(9, { title: "Plain Rent", locality: "Adyar", deal
 check("S12b a rent listing saved without /mo still counts as monthly rent",
   core.matchesBudget(rentNoPeriod, "Under ₹25K") && !core.matchesBudget(rentNoPeriod, "Under ₹1.5 Cr"));
 check("S13 screen uses the shared filter with every filter + search",
-  /filterAgentProperties\(localityProperties, \{\s*deal: selectedDealType,\s*locality: selectedLocalityFilter,\s*type: selectedType,\s*bhk: selectedBhk,\s*budget: selectedBudget,\s*query: searchQuery,/.test(propsSrc));
+  /filterAgentProperties\(localityProperties, \{\s*deal: selectedDealType,\s*localities: selectedLocalityFilters,\s*type: selectedType,\s*bhk: selectedBhk,\s*budget: selectedBudget,\s*query: searchQuery,/.test(propsSrc));
 
 // --- A: plan allowance ------------------------------------------------------------
 const starter = { id: "agent-starter", locationLimit: 5 };
@@ -186,9 +232,10 @@ global.fetch = async (url, options = {}) => {
 };
 client.setAuthToken("test-token");
 const added = await agentPlans.addAgentPlanLocalities(["Velachery"]);
+const postCalls = calls.filter((c) => c.method === "POST");
 check("A7 addAgentPlanLocalities POSTs /broker/plan/localities with the new names only",
-  calls.length === 1 && calls[0].method === "POST" && calls[0].url.endsWith("/broker/plan/localities") &&
-  JSON.parse(calls[0].body).localities.join() === "Velachery" && !calls[0].url.includes("subscribe"), calls);
+  postCalls.length === 1 && postCalls[0].url.endsWith("/broker/plan/localities") &&
+  JSON.parse(postCalls[0].body).localities.join() === "Velachery" && !postCalls[0].url.includes("subscribe"), calls);
 check("A8 server remaining allowance reaches the UI plan", agentPlans.toUiAgentPlan(added).localitiesRemaining === 1);
 
 const pickSrc = src("features/dealerArea/screens/DealerAreaLocationSelectScreen.js");

@@ -21,12 +21,14 @@ process.env.TZ = "Asia/Kolkata";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
 const tmp = mkdtempSync(join(tmpdir(), "owner-lead-detail-test-"));
-copyFileSync(join(SRC, "shared", "api", "client.js"), join(tmp, "client.js"));
+stageRoleDeps(tmp);
+stageApiClient(tmp);
 copyFileSync(join(SRC, "shared", "api", "mappers.js"), join(tmp, "mappers.js"));
 writeFileSync(
   join(tmp, "owner.js"),
@@ -34,6 +36,7 @@ writeFileSync(
     .replace(/from "[^"]*client(\.js)?"/g, 'from "./client.js"')
     .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
 );
+applyRoleImports(tmp, ["owner.js"]);
 const owner = await import(join(tmp, "owner.js"));
 const client = await import(join(tmp, "client.js"));
 const { toOwnerLead, toOwnerProperty, fetchOwnerLead, fetchAllOwnerLeads, fetchLeadNotes, addLeadNote, updateOwnerLeadStatus, leadDateLabel, LEAD_DATE_UNAVAILABLE } = owner;
@@ -487,12 +490,14 @@ check(
     detailSrc.includes("Couldn't refresh lead details.") &&
     detailSrc.includes("onPress={loadLead}")
 );
+// Redesigned lead detail (fc9f54a): same intent, current markup.
 check(
   "S3 the thread renders from real data with an honest empty state (no fabricated quotes)",
-  detailSrc.includes("{lead.messages.map((entry, idx) => (") &&
+  detailSrc.includes("lead.messages.map((entry, idx) => {") &&
     detailSrc.includes("{entry.body}") &&
+    detailSrc.includes(">No messages yet<") &&
     !detailSrc.includes("lead.lastMessage") // detail never summarizes; it shows the full thread
-);
+)
 check(
   "S4 list cards show the thread summary with the honest date fallback (§D identical values)",
   leadsSrc.includes('{lead.lastMessage || lead.message || "No message provided."}') &&

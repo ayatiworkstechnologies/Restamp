@@ -19,6 +19,7 @@
 // cannot run in this harness; their behavior is verified by source
 // assertions below plus inspection and `npm run build:web` (Metro parse).
 // Stated here, not claimed.
+import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -28,7 +29,8 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
 const BUYER_API = join(ROOT, "..", "src", "features", "buyer", "api");
 const tmp = mkdtempSync(join(tmpdir(), "buyer-flow-test-"));
-for (const f of ["client.js", "mappers.js", "contact.js"]) {
+stageApiClient(tmp);
+for (const f of ["mappers.js", "contact.js"]) {
   copyFileSync(join(SHARED_API, f), join(tmp, f));
 }
 for (const f of ["enquiries.js", "buyerMode.js", "buyerModeCore.js"]) {

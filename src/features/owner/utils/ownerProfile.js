@@ -11,13 +11,22 @@
 
 export const OWNER_NAME_MAX_LENGTH = 255;
 
+const PLACEHOLDER_NAMES = new Set([
+  "Owner",
+  "User",
+  "Buyer",
+  "Dealer",
+  "My Account",
+  "Guest",
+]);
+
 /**
- * Initial text for the name editor: the owner's current chosen name, or ""
- * when the current value is a placeholder ("Owner") or phone-shaped.
+ * Initial text for the name editor: the user's current chosen name, or ""
+ * when the current value is a placeholder ("Owner", "User", etc.) or phone-shaped.
  */
 export function initialOwnerNameDraft(name, phone) {
   const current = typeof name === "string" ? name.trim() : "";
-  if (!current || current === "Owner") return "";
+  if (!current || PLACEHOLDER_NAMES.has(current)) return "";
   if (phone && current === String(phone).trim()) return "";
   if (/^\+?[\d\s()-]{6,}$/.test(current)) return "";
   return current;

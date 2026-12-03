@@ -49,14 +49,18 @@ export async function fetchCapabilities() {
  * app mode is switched to that role first (the backend requires it; it refuses
  * the other poster type with 409 POSTER_TYPE_CONFLICT). Rejects on failure.
  */
-export async function activatePlan(planCode, role) {
+export async function activatePlan(planCode, role, idempotencyKey = null) {
   if (role === "OWNER" || role === "BROKER") {
     // Lazy: users.js pulls in react-native; keep this module importable by
     // the plain-Node script tests that load the plan APIs.
     const { setMyRole } = await import("./users.js");
     await setMyRole(role);
   }
-  return apiPost("/subscriptions/bypass", { plan_code: planCode });
+  const body = { plan_code: planCode };
+  if (idempotencyKey) {
+    body.idempotency_key = String(idempotencyKey);
+  }
+  return apiPost("/subscriptions/bypass", body);
 }
 
 /** True when an error is the backend's Owner/Dealer exclusivity refusal. */

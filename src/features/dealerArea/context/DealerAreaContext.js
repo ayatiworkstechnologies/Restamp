@@ -1,10 +1,21 @@
-import React, { createContext, useContext, useState, useMemo, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { AGENT_MODULE_ENABLED } from "../../../shared/constants/features.js";
 import { apiGetAuth } from "../../../shared/api/client.js";
 import { toUiProperty } from "../../../shared/api/mappers.js";
 import { fetchAgentPlan, toUiAgentPlan } from "../../../shared/api/dealerAreaPlans.js";
+import {
+  fetchDealerDashboard,
+  fetchDealerPurchasedLocations,
+} from "../../../shared/api/ownerPlans.js";
+import { filterActivePurchasedLocations } from "../../owner/utils/profilePlans.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
-import { toAgentProfile } from "../utils/dealerAreaCore.js";
+import {
+  extractOptionPincode,
+  filterPropertiesByActivePincodes,
+  formatPurchasedPinOptionLabel,
+  normalizePincode,
+  toAgentProfile,
+} from "../utils/dealerAreaCore.js";
 
 // Backend transaction type -> the deal key the agent screens filter on.
 const BADGE_BY_TRANSACTION = { BUY: "sale", RESALE: "resale", RENT: "rent", LEASE: "lease" };
@@ -23,8 +34,10 @@ export function AgentProvider({ children }) {
   const [hasActivePlan, setHasActivePlan] = useState(false);
   const [agentPlan, setAgentPlan] = useState(null);
 
-  // Localities covered by the Agent
+  // Localities / PINs covered by the Agent / Dealer
   const [selectedLocalities, setSelectedLocalities] = useState([]);
+  const [purchasedLocations, setPurchasedLocations] = useState([]);
+  const [activePurchasedPincodes, setActivePurchasedPincodes] = useState([]);
 
   // Agent Profile details: identity comes from the logged-in account; only
   // locally tracked extras (e.g. dealsClosedCount) are kept in state.
@@ -78,8 +91,19 @@ export function AgentProvider({ children }) {
     }
   };
 
+  const clearPlanState = useCallback(({ expired = false } = {}) => {
+    setHasActivePlan(false);
+    setIsPlanExpired(Boolean(expired));
+    setAgentPlan(null);
+    setPurchasedLocations([]);
+    setActivePurchasedPincodes([]);
+    setSelectedLocalities([]);
+    setLocalityProperties([]);
+    setInventoryStatus("ready");
+  }, []);
+
   // Apply a server-saved agent plan (GET /broker/plan or a purchase result).
-  const applyServerPlan = (server) => {
+  const applyServerPlan = useCallback((server) => {
     if (!AGENT_MODULE_ENABLED || !server || !server.has_plan) return;
     const ui = toUiAgentPlan(server);
     const end = server.valid_until ? new Date(server.valid_until) : null;
@@ -91,12 +115,71 @@ export function AgentProvider({ children }) {
     setIsPlanExpired(false);
     setAgentPlan({ ...ui, status: "active", daysRemaining });
     setSelectedLocalities(Array.isArray(server.localities) ? server.localities : []);
-  };
+  }, []);
+
+  const applyPurchasedCoverage = useCallback((purchasedData, server = null) => {
+    if (!AGENT_MODULE_ENABLED || !purchasedData) return false;
+    const filtered = filterActivePurchasedLocations(purchasedData);
+    if (!filtered.active.length) return false;
+
+    const dedupedByPin = [];
+    const seenPins = new Set();
+    for (const item of filtered.active) {
+      const pin = normalizePincode(item?.pincode) || extractOptionPincode(item);
+      if (!pin || seenPins.has(pin)) continue;
+      seenPins.add(pin);
+      dedupedByPin.push({ ...item, pincode: pin });
+    }
+    if (!dedupedByPin.length) return false;
+
+    const activePins = Array.from(seenPins).sort();
+    const labels = dedupedByPin.map(formatPurchasedPinOptionLabel).filter(Boolean);
+
+    setPurchasedLocations(dedupedByPin);
+    setActivePurchasedPincodes(activePins);
+    setSelectedLocalities(labels);
+    setHasActivePlan(true);
+    setIsPlanExpired(false);
+
+    if (server && server.has_plan) {
+      const ui = toUiAgentPlan(server);
+      const end = server.valid_until ? new Date(server.valid_until) : null;
+      const daysRemaining = end
+        ? Math.max(0, Math.ceil((end.getTime() - Date.now()) / (24 * 60 * 60 * 1000)))
+        : null;
+      setAgentPlan({ ...ui, status: "active", daysRemaining, localities: labels });
+    } else {
+      const nearestExp = dedupedByPin.reduce((min, loc) => {
+        const ts = loc?.expires_at ? Date.parse(String(loc.expires_at)) : NaN;
+        if (!Number.isFinite(ts)) return min;
+        return min == null || ts < min ? ts : min;
+      }, null);
+      const daysRemaining = nearestExp
+        ? Math.max(0, Math.ceil((nearestExp - Date.now()) / (24 * 60 * 60 * 1000)))
+        : null;
+      setAgentPlan({
+        id: "agent-pin",
+        name: "Dealer PIN Plan",
+        locationLimit: activePins.length,
+        hasPurchased: true,
+        status: "active",
+        daysRemaining,
+        isDealer: true,
+        localities: labels,
+      });
+    }
+    return true;
+  }, []);
 
   // The plan lives on the server: load it whenever a user logs in, and clear
   // it on logout, so a purchased plan survives reloads and new logins.
   const { user: authUser } = useAuth();
   const authUserId = authUser?.id ?? null;
+  const authRole = String(authUser?.role || authUser?.current_role || "").toUpperCase();
+  const [brokerSessionConfirmed, setBrokerSessionConfirmed] = useState(authRole === "BROKER");
+  const brokerSessionConfirmedRef = useRef(authRole === "BROKER");
+  const [dashboardAvailableCount, setDashboardAvailableCount] = useState(null);
+  const [dashboardStatus, setDashboardStatus] = useState("idle");
   const agentProfile = useMemo(() => {
     const base = toAgentProfile(authUser);
     return base ? { ...profileExtras, ...base } : null;
@@ -104,28 +187,109 @@ export function AgentProvider({ children }) {
   // planLoaded: the server's answer for this account has arrived, so "no
   // plan" is a fact (AgentNavigator then asks for the free-trial area).
   const [planLoaded, setPlanLoaded] = useState(false);
+  const coverageSyncSeq = useRef(0);
+
+  useEffect(() => {
+    if (authUserId == null) {
+      brokerSessionConfirmedRef.current = false;
+      setBrokerSessionConfirmed(false);
+      setDashboardAvailableCount(null);
+      setDashboardStatus("idle");
+      return;
+    }
+    if (authRole === "BROKER") {
+      brokerSessionConfirmedRef.current = true;
+      setBrokerSessionConfirmed(true);
+    } else if (authRole) {
+      brokerSessionConfirmedRef.current = false;
+      setBrokerSessionConfirmed(false);
+    }
+  }, [authUserId, authRole]);
+
+  const confirmBrokerRole = useCallback(() => {
+    brokerSessionConfirmedRef.current = true;
+    setBrokerSessionConfirmed(true);
+  }, []);
+
+  const syncPlanAndCoverage = useCallback(
+    async ({ bumpInventory = false, forDealer = false } = {}) => {
+      if (!AGENT_MODULE_ENABLED) return;
+      const mySeq = ++coverageSyncSeq.current;
+      if (authUserId == null) {
+        clearPlanState({ expired: false });
+        setAgentProfile({});
+        brokerSessionConfirmedRef.current = false;
+        setBrokerSessionConfirmed(false);
+        setDashboardAvailableCount(null);
+        setDashboardStatus("idle");
+        setPlanLoaded(true);
+        return;
+      }
+      if (forDealer) {
+        brokerSessionConfirmedRef.current = true;
+        setBrokerSessionConfirmed(true);
+      }
+      const canFetchBrokerEndpoints =
+        forDealer || authRole === "BROKER" || brokerSessionConfirmedRef.current;
+      if (canFetchBrokerEndpoints) {
+        setDashboardStatus("loading");
+      }
+      const [purchasedRes, serverRes, dashRes] = await Promise.allSettled([
+        fetchDealerPurchasedLocations(),
+        fetchAgentPlan(),
+        canFetchBrokerEndpoints ? fetchDealerDashboard() : Promise.resolve(null),
+      ]);
+      if (coverageSyncSeq.current !== mySeq) return;
+
+      const purchasedData = purchasedRes.status === "fulfilled" ? purchasedRes.value : null;
+      const server = serverRes.status === "fulfilled" ? serverRes.value : null;
+
+      if (canFetchBrokerEndpoints) {
+        if (dashRes.status === "fulfilled" && dashRes.value) {
+          setDashboardAvailableCount(dashRes.value.available_property_count);
+          setDashboardStatus("ready");
+        } else if (dashRes.status === "rejected") {
+          setDashboardAvailableCount(null);
+          setDashboardStatus("error");
+        }
+      }
+
+      if (purchasedData) {
+        const applied = applyPurchasedCoverage(purchasedData, server);
+        if (applied) {
+          if (bumpInventory) setInventoryVersion((v) => v + 1);
+        } else {
+          const filtered = filterActivePurchasedLocations(purchasedData);
+          if (filtered.expired.length > 0 && (!server || !server.has_plan)) {
+            clearPlanState({ expired: true });
+          } else if (server && server.has_plan) {
+            setPurchasedLocations([]);
+            setActivePurchasedPincodes([]);
+            applyServerPlan(server);
+            if (bumpInventory) setInventoryVersion((v) => v + 1);
+          } else {
+            clearPlanState({ expired: false });
+          }
+        }
+      } else if (server && server.has_plan) {
+        applyServerPlan(server);
+        if (bumpInventory) setInventoryVersion((v) => v + 1);
+      } else {
+        clearPlanState({ expired: false });
+      }
+      setPlanLoaded(true);
+    },
+    [authUserId, authRole, brokerSessionConfirmed, applyPurchasedCoverage, applyServerPlan, clearPlanState]
+  );
+
   useEffect(() => {
     if (!AGENT_MODULE_ENABLED) return undefined;
     setPlanLoaded(false);
-    if (authUserId == null) {
-      setHasActivePlan(false);
-      setAgentPlan(null);
-      setSelectedLocalities([]);
-      setAgentProfile({});
-      setPlanLoaded(true);
-      return undefined;
-    }
-    let cancelled = false;
-    fetchAgentPlan().then((server) => {
-      if (cancelled) return;
-      if (server) applyServerPlan(server);
-      setPlanLoaded(true);
-    });
+    syncPlanAndCoverage({ bumpInventory: false });
     return () => {
-      cancelled = true;
+      coverageSyncSeq.current += 1;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authUserId]);
+  }, [authUserId, syncPlanAndCoverage]);
 
   // Renew Plan handler
   const renewPlan = () => {
@@ -258,10 +422,37 @@ export function AgentProvider({ children }) {
   const [localityProperties, setLocalityProperties] = useState([]);
   const [inventoryStatus, setInventoryStatus] = useState("loading");
   const [inventoryVersion, setInventoryVersion] = useState(0);
+  const [activePinFilter, setActivePinFilter] = useState([]);
   const reloadInventory = useCallback(() => setInventoryVersion((v) => v + 1), []);
+  const reloadPlanAndCoverage = useCallback(() => {
+    if (!AGENT_MODULE_ENABLED || authUserId == null) return;
+    syncPlanAndCoverage({ bumpInventory: true });
+  }, [authUserId, syncPlanAndCoverage]);
+  const reloadDealerDashboard = useCallback(() => {
+    if (!AGENT_MODULE_ENABLED || authUserId == null) return Promise.resolve();
+    return syncPlanAndCoverage({ bumpInventory: true, forDealer: true });
+  }, [authUserId, syncPlanAndCoverage]);
+  const markDashboardError = useCallback(() => {
+    setDashboardAvailableCount(null);
+    setDashboardStatus("error");
+  }, []);
+
+  const setLocationPinFilter = useCallback((pins) => {
+    const clean = Array.from(
+      new Set((Array.isArray(pins) ? pins : []).map((p) => normalizePincode(p)).filter(Boolean))
+    ).sort();
+    setActivePinFilter((prev) => {
+      if (prev.length === clean.length && prev.every((v, i) => v === clean[i])) return prev;
+      return clean;
+    });
+  }, []);
+
   const localitiesKey = selectedLocalities.join("|");
+  const activePinsKey = activePurchasedPincodes.join(",");
+  const pinFilterKey = activePinFilter.join(",");
+  const isBrokerActive = authRole === "BROKER" || brokerSessionConfirmed;
   useEffect(() => {
-    if (!AGENT_MODULE_ENABLED || selectedLocalities.length === 0) {
+    if (!AGENT_MODULE_ENABLED || !isBrokerActive || (selectedLocalities.length === 0 && activePurchasedPincodes.length === 0 && !hasActivePlan)) {
       setLocalityProperties([]);
       setInventoryStatus("ready");
       return undefined;
@@ -273,7 +464,10 @@ export function AgentProvider({ children }) {
       let failed = false;
       try {
         for (let page = 1; page <= 5; page++) {
-          const data = await apiGetAuth("/broker/listings", { page, page_size: 100 });
+          const data =
+            activePinFilter.length > 0
+              ? await apiGetAuth("/broker/listings", { page, page_size: 100, pincodes: pinFilterKey })
+              : await apiGetAuth("/broker/listings", { page, page_size: 100 });
           const items = (data && data.items) || [];
           cards.push(...items);
           if (items.length < 100 || cards.length >= ((data && data.total) || 0)) break;
@@ -283,28 +477,35 @@ export function AgentProvider({ children }) {
         failed = true;
       }
       if (cancelled) return;
-      setLocalityProperties(
-        failed
-          ? []
-          : cards.map((card) => {
-              const ui = toUiProperty(card);
-              ui.badgeType = BADGE_BY_TRANSACTION[ui.transactionType] || "sale";
-              return ui;
-            })
-      );
+      const mapped = failed
+        ? []
+        : cards.map((card) => {
+            const ui = toUiProperty(card);
+            const normPin = normalizePincode(card.pincode);
+            if (normPin) ui.pincode = normPin;
+            ui.badgeType = BADGE_BY_TRANSACTION[ui.transactionType] || "sale";
+            return ui;
+          });
+      const scoped =
+        !failed && activePurchasedPincodes.length > 0
+          ? filterPropertiesByActivePincodes(mapped, activePurchasedPincodes)
+          : mapped;
+      setLocalityProperties(scoped);
       setInventoryStatus(failed ? "error" : "ready");
     })();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [localitiesKey, inventoryVersion]);
+  }, [localitiesKey, activePinsKey, inventoryVersion, pinFilterKey, hasActivePlan, isBrokerActive]);
 
   const contextValue = useMemo(() => ({
     planLoaded,
     hasActivePlan,
     agentPlan,
     selectedLocalities,
+    purchasedLocations,
+    activePurchasedPincodes,
     agentProfile,
     leads,
     visits,
@@ -313,7 +514,14 @@ export function AgentProvider({ children }) {
     isPlanExpired,
     localityProperties,
     inventoryStatus,
+    dashboardAvailableCount,
+    dashboardStatus,
     reloadInventory,
+    reloadPlanAndCoverage,
+    reloadDealerDashboard,
+    confirmBrokerRole,
+    markDashboardError,
+    setLocationPinFilter,
     activatePlan,
     applyServerPlan,
     renewPlan,
@@ -330,6 +538,8 @@ export function AgentProvider({ children }) {
     hasActivePlan,
     agentPlan,
     selectedLocalities,
+    purchasedLocations,
+    activePurchasedPincodes,
     agentProfile,
     leads,
     visits,
@@ -337,7 +547,15 @@ export function AgentProvider({ children }) {
     isPlanExpired,
     localityProperties,
     inventoryStatus,
+    dashboardAvailableCount,
+    dashboardStatus,
     reloadInventory,
+    reloadPlanAndCoverage,
+    reloadDealerDashboard,
+    confirmBrokerRole,
+    markDashboardError,
+    setLocationPinFilter,
+    applyServerPlan,
   ]);
 
   return (

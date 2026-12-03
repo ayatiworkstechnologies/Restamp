@@ -55,13 +55,14 @@ import { useAuth } from "../../auth/context/AuthContext.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import ViewNumberButton from "../components/ViewNumberButton.js";
 import { enterOwnerFlow } from "../../../shared/api/users.js";
+import { freshAddParams } from "../../owner/api/owner.js";
 import PropertyDetailModal from "../components/PropertyDetailModal.js";
 import CategoryFilledIcon from "../components/CategoryFilledIcon.js";
 import SearchPropertyModal from "../components/SearchPropertyModal.js";
 import { apiGet, describeLoadError } from "../../../shared/api/client.js";
 import { toUiProperty } from "../../../shared/api/mappers.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
-import { getUnreadCount, subscribeNotifications } from "../../../shared/data/notificationsStore.js";
+import { useNotificationBadge } from "../../../shared/data/useNotifications.js";
 
 const { width } = Dimensions.get("window");
 const CARD_WIDTH = Math.min(300, Math.max(260, Math.round(width * 0.78)));
@@ -173,6 +174,7 @@ const renderCategoryIcon = (iconName, isSelected) => {
 export default function HomeScreen({ navigation, route }) {
   // Set when Home is opened from the Owner / Dealer / Agent navbar.
   const modeRole = route?.params?.modeRole;
+  const isDealerMode = String(modeRole || "").toLowerCase() === "dealer";
   const [dealType, setDealType] = useState("Buy");
   const [selectedType, setSelectedType] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -196,7 +198,7 @@ export default function HomeScreen({ navigation, route }) {
     if (ownerSwitching) return;
     setOwnerSwitching(true);
     try {
-      await enterOwnerFlow(navigation, auth, "Add");
+      await enterOwnerFlow(navigation, auth, "Add", freshAddParams());
     } finally {
       setOwnerSwitching(false);
     }
@@ -220,13 +222,8 @@ export default function HomeScreen({ navigation, route }) {
 
   // Selected Property for Detail Modal
   const [selectedProperty, setSelectedProperty] = useState(null);
-  const [unreadNotifCount, setUnreadNotifCount] = useState(getUnreadCount());
-
-  useEffect(() => {
-    return subscribeNotifications(() => {
-      setUnreadNotifCount(getUnreadCount());
-    });
-  }, []);
+  // Server unread count for the current account + mode (0 for guests).
+  const unreadNotifCount = useNotificationBadge();
 
   // Search & Filter Modal States
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
@@ -315,10 +312,11 @@ export default function HomeScreen({ navigation, route }) {
       // absent optional field.
       if (selectedType && selectedType !== "all") {
         const allowedTypes = {
-          house: ["house", "home"],
+          "home-villa": ["house", "home", "villa", "home / villa"],
+          house: ["house", "home", "villa", "home / villa"],
           plot: ["plot"],
-          villa: ["villa"],
-          apartment: ["apartment"],
+          villa: ["house", "home", "villa", "home / villa"],
+          apartment: ["apartment", "builder floor", "studio apartment"],
           commercial: ["commercial"],
         }[selectedType] || [selectedType];
         const itemType = (item.type || "").toLowerCase();
@@ -499,7 +497,7 @@ export default function HomeScreen({ navigation, route }) {
           {/* Left Side Restamp Logotype */}
           <View style={styles.logoContainer}>
             <RestampWordmark height={20} />
-            <RoleBadge role={modeRole} />
+            <RoleBadge role={modeRole || "buyer"} />
           </View>
 
           {/* Right Side Header Actions: Login + Notification Bell. Owner mode
@@ -642,7 +640,8 @@ export default function HomeScreen({ navigation, route }) {
           </View>
         </View>
 
-        {/* ================= POST YOUR PROPERTY PROMO BANNER ================= */}
+        {/* ================= POST YOUR PROPERTY PROMO BANNER (Buyer & Owner only; hidden for Dealers) ================= */}
+        {!isDealerMode && (
         <View style={styles.postPropertyWrapper}>
           <TouchableOpacity
             style={styles.postPropertyCard}
@@ -678,6 +677,7 @@ export default function HomeScreen({ navigation, route }) {
             </View>
           </TouchableOpacity>
         </View>
+        )}
 
         {/* ================= RECOMMENDED PROPERTIES (SINGLE ROW SLIDER) ================= */}
         <View style={styles.sectionHeader}>

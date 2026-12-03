@@ -3,20 +3,28 @@
  *
  * Backend contract (see backend app/routers/buyer.py, owner.py + services/visits.py):
  * - POST /buyer/visits {property_listing_id, scheduled_at (ISO datetime), note?}
- *   -> 201 VisitOut (REQUESTED/BUYER). Listing must be VERIFIED+AVAILABLE,
- *   scheduled_at must be in the future.
+ *   -> 201 VisitOut (PENDING, initiator BUYER). Listing must be
+ *   VERIFIED+AVAILABLE, scheduled_at must be in the future.
  * - GET /buyer/visits?status?&page?&page_size? -> VisitsResponse (own visits).
  * - GET /buyer/visits/{id} -> VisitOut (own only, else 404).
- * - PATCH /buyer/visits/{id} {scheduled_at?, status?, note?} — buyers confirm/decline
- *   owner-proposed visits, reschedule requested/confirmed times, cancel open
- *   visits. Status is one of CONFIRMED/DECLINED/CANCELLED (buyers can never
- *   COMPLETED; that is owner-only).
+ * - PATCH /buyer/visits/{id} {status} and PATCH /owner/visits/{id} {status}:
+ *   status is CONFIRMED / REJECTED / DECLINED / CANCELLED / COMPLETED. There
+ *   is NO rescheduling and no note editing (every time/note edit is a 422).
  * - POST /owner/visits {property_listing_id, buyer_user_id, scheduled_at, note?}
- *   -> 201 VisitOut (PROPOSED/OWNER). Buyer must hold an enquiry or contact
- *   relationship on the listing.
- * - GET /owner/visits (+filters), GET /owner/visits/{id}, PATCH
- *   /owner/visits/{id} (confirm/decline buyer requests, reschedule, cancel,
- *   complete confirmed visits).
+ *   -> 201 VisitOut (PENDING, initiator OWNER). Buyer must hold an enquiry or
+ *   contact relationship on the listing.
+ * - GET /owner/visits?property_listing_id?&status?&page?&page_size? (page_size
+ *   1..100) -> { items, page, page_size, total }; GET /owner/visits/{id}.
+ *
+ * Permissions: every VisitOut carries `actions` {can_confirm, can_reject,
+ * can_decline, can_cancel, can_complete}, computed by the server for THIS
+ * viewer (status, buyer vs owner side, closed lead). They are the ONLY source
+ * of which buttons a screen shows (toUiVisit -> `actions`); the app never
+ * derives permissions from the status or the app mode. A missing or
+ * non-boolean flag means "not allowed". Each action sends exactly one status
+ * (VISIT_ACTION_STATUS), so REJECTED is only ever sent where the server
+ * offered can_reject (PENDING) and DECLINED where it offered can_decline
+ * (legacy REQUESTED/PROPOSED).
  * All calls require the matching role (401 anonymous / 403 wrong role);
  * invisible listings and foreign visits are 404; invalid moves are 422.
  *
@@ -30,6 +38,46 @@
 import { apiGetAuth, apiPatchAuth, apiPost } from "./client.js";
 import { PARTNER_LABEL } from "../constants/features.js";
 import { withBuyerMode } from "../../features/buyer/api/buyerMode.js";
+
+/** UI action -> the backend flag that allows it. */
+export const VISIT_ACTION_FLAGS = {
+  confirm: "can_confirm",
+  reject: "can_reject",
+  decline: "can_decline",
+  cancel: "can_cancel",
+  complete: "can_complete",
+};
+
+/** UI action -> the one PATCH status it sends. */
+export const VISIT_ACTION_STATUS = {
+  confirm: "CONFIRMED",
+  reject: "REJECTED",
+  decline: "DECLINED",
+  cancel: "CANCELLED",
+  complete: "COMPLETED",
+};
+
+export const NO_VISIT_ACTIONS = Object.freeze({ confirm: false, reject: false, decline: false, cancel: false, complete: false });
+
+/**
+ * The server's per-viewer `actions` object -> { confirm, reject, decline,
+ * cancel, complete } booleans. Fail-safe: a flag is true ONLY when the server
+ * sent exactly `true`; a missing object, a missing flag, a string "true" or
+ * any other value is false (the button is hidden).
+ */
+export function normalizeVisitActions(raw) {
+  const out = { ...NO_VISIT_ACTIONS };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [action, flag] of Object.entries(VISIT_ACTION_FLAGS)) {
+    out[action] = raw[flag] === true;
+  }
+  return out;
+}
+
+/** True when the server offered at least one action to this viewer. */
+export function hasAnyVisitAction(actions) {
+  return !!actions && Object.keys(VISIT_ACTION_FLAGS).some((a) => actions[a] === true);
+}
 
 const MONTHS = {
   jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
@@ -110,7 +158,11 @@ export function toUiVisit(row) {
   const created = parseApiDateTime(row?.created_at);
   const status = String(row?.status || "").toUpperCase();
   const uiStatus =
-    status === "COMPLETED" ? "completed" : status === "CANCELLED" || status === "DECLINED" ? "cancelled" : "upcoming";
+    status === "COMPLETED"
+      ? "completed"
+      : status === "CANCELLED" || status === "DECLINED" || status === "REJECTED"
+        ? "cancelled"
+        : "upcoming";
   const listing = row?.listing || {};
   const rescheduled = parseApiDateTime(row?.rescheduled_at);
   const buyerName = chosenName(row?.buyer_display_name);
@@ -160,6 +212,8 @@ export function toUiVisit(row) {
     scheduledAt: valid ? valid.toISOString() : row?.scheduled_at || null,
     createdAt: created ? created.toISOString() : row?.created_at || null,
     rescheduledAt: rescheduled ? rescheduled.toISOString() : null,
+    // Server-computed, viewer-specific permissions (the only button source).
+    actions: normalizeVisitActions(row?.actions),
   };
 }
 
@@ -175,33 +229,14 @@ function chosenName(value) {
   return name;
 }
 
-/**
- * Initial values for ScheduleVisitModal when rescheduling an existing visit:
- * the visit's own date, time and note, so a reschedule starts from what was
- * agreed instead of today / 10:00 am / an empty note. The time uses the
- * modal's slot format ("04:00 pm", lower-case); an off-slot time such as
- * "04:30 pm" highlights no chip but is still kept if the user picks no other.
- * Missing values are left undefined so the modal keeps its own defaults.
- * @param {object} uiVisit - a toUiVisit() row
- */
-export function toScheduleModalInitial(uiVisit) {
-  const at = parseApiDateTime(uiVisit && uiVisit.scheduledAt);
-  return {
-    initialDate: at || undefined,
-    initialTime: at && uiVisit.time ? String(uiVisit.time).toLowerCase() : undefined,
-    initialNote: uiVisit && typeof uiVisit.note === "string" ? uiVisit.note : "",
-  };
-}
-
-// PATCH bodies: `note` is sent whenever the caller passes one (an empty
-// string clears it); omitted when undefined so a status-only change never
-// touches the note.
-function visitPatchBody({ scheduledAtISO, status, note } = {}) {
-  const body = {};
-  if (scheduledAtISO) body.scheduled_at = scheduledAtISO;
-  if (status) body.status = status;
-  if (note !== undefined && note !== null) body.note = String(note).slice(0, 2000);
-  return body;
+// PATCH bodies carry ONLY a status: rescheduling and note edits no longer
+// exist (the backend refuses them). An unknown status is refused here, so an
+// invented value never reaches the server.
+const PATCH_STATUSES = Object.values(VISIT_ACTION_STATUS);
+export function visitStatusBody(status) {
+  const value = String(status || "").toUpperCase();
+  if (!PATCH_STATUSES.includes(value)) throw new Error("Unknown visit status");
+  return { status: value };
 }
 
 // --- Buyer ---------------------------------------------------------------
@@ -229,8 +264,8 @@ export async function fetchBuyerVisit(visitId) {
   return withBuyerMode(() => apiGetAuth(`/buyer/visits/${visitId}`));
 }
 
-export async function updateBuyerVisit(visitId, { scheduledAtISO, status, note } = {}) {
-  const body = visitPatchBody({ scheduledAtISO, status, note });
+export async function updateBuyerVisit(visitId, { status } = {}) {
+  const body = visitStatusBody(status);
   return withBuyerMode(() => apiPatchAuth(`/buyer/visits/${visitId}`, body));
 }
 
@@ -255,11 +290,52 @@ export async function fetchOwnerVisits({ propertyListingId, status, page = 1, pa
   return apiGetAuth("/owner/visits", params);
 }
 
+/** Hard stop for the fetch-all helpers (100 rows/page -> 2,000 visits). */
+export const OWNER_VISITS_MAX_PAGES = 20;
+
+/**
+ * Every row for a paged visit list (page_size 100, the backend's maximum)
+ * until `total` is reached, a short page arrives, or the page cap is hit.
+ * Rows are de-duplicated by id. Any page failure rejects (no partial truth).
+ */
+export async function fetchAllVisitPages(fetchPage, filters = {}) {
+  const rows = [];
+  const seen = new Set();
+  let total = null;
+  for (let page = 1; page <= OWNER_VISITS_MAX_PAGES; page += 1) {
+    const response = await fetchPage({ ...filters, page, pageSize: 100 });
+    const items = Array.isArray(response?.items) ? response.items : [];
+    if (Number.isFinite(Number(response?.total))) total = Number(response.total);
+    for (const row of items) {
+      if (row && row.id != null && !seen.has(row.id)) {
+        seen.add(row.id);
+        rows.push(row);
+      }
+    }
+    if (items.length < 100 || (total !== null && rows.length >= total)) break;
+  }
+  return { items: rows, total: total ?? rows.length };
+}
+
+/**
+ * Every owner visit for a filter. Lead screens use it so an open visit is
+ * never missed because it sat beyond the first page (D3: no second proposal
+ * while one is open).
+ */
+export function fetchAllOwnerVisits({ propertyListingId, status } = {}, fetchPage = fetchOwnerVisits) {
+  return fetchAllVisitPages(fetchPage, { propertyListingId, status });
+}
+
+/** Every buyer visit (finding the open visit on a listing, D3). */
+export function fetchAllBuyerVisits({ status } = {}, fetchPage = fetchBuyerVisits) {
+  return fetchAllVisitPages(fetchPage, { status });
+}
+
 export async function fetchOwnerVisit(visitId) {
   return apiGetAuth(`/owner/visits/${visitId}`);
 }
 
-export async function updateOwnerVisit(visitId, { scheduledAtISO, status, note } = {}) {
-  const body = visitPatchBody({ scheduledAtISO, status, note });
+export async function updateOwnerVisit(visitId, { status } = {}) {
+  const body = visitStatusBody(status);
   return apiPatchAuth(`/owner/visits/${visitId}`, body);
 }

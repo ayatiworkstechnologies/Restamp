@@ -1,4 +1,5 @@
-import { API_BASE_URL } from "../../../shared/api/client.js";
+import { buildApiUrl } from "../../../config/api.js";
+import { REQUEST_TIMEOUT_MS } from "../../../shared/api/client.js";
 import { AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
 
 export const QUICK_ACTIONS = {
@@ -232,16 +233,34 @@ export function getLocalAiReply(question, role = "Buyer", language = "en") {
 }
 
 export function getResolvedChatUrl() {
-  const envUrl = process.env.EXPO_PUBLIC_CHAT_API_URL;
-  if (envUrl && envUrl.trim().length > 0) {
-    return envUrl.trim();
-  }
-  return `${API_BASE_URL}/chat`;
+  return buildApiUrl("/chat");
 }
 
 export function getResolvedTranscribeUrl() {
-  const chatUrl = getResolvedChatUrl();
-  return chatUrl.replace(/\/chat\/?$/, "/transcribe");
+  return buildApiUrl("/transcribe");
+}
+
+function withBoundedTimeoutSignal(callerSignal) {
+  if (typeof AbortController === "undefined") {
+    return { signal: callerSignal, cleanup: () => {} };
+  }
+  const controller = new AbortController();
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort();
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
+    },
+  };
 }
 
 export async function sendRevaChat({ question, role = "Buyer", language = "en", history = [], signal, accessToken }) {
@@ -256,6 +275,7 @@ export async function sendRevaChat({ question, role = "Buyer", language = "en", 
   }
 
   const chatUrl = getResolvedChatUrl();
+  const bounded = withBoundedTimeoutSignal(signal);
 
   try {
     const headers = { "Content-Type": "application/json" };
@@ -273,7 +293,7 @@ export async function sendRevaChat({ question, role = "Buyer", language = "en", 
           content: m.text,
         })),
       }),
-      signal,
+      signal: bounded.signal,
     });
 
     if (response.ok) {
@@ -290,6 +310,8 @@ export async function sendRevaChat({ question, role = "Buyer", language = "en", 
     }
   } catch (err) {
     if (signal?.aborted) throw err;
+  } finally {
+    bounded.cleanup();
   }
 
   return getLocalAiReply(trimmed, role, lang);
@@ -326,17 +348,22 @@ export async function transcribeVoice({ uri, blob, language = "en", accessToken,
   const headers = {};
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
 
-  const response = await fetch(transcribeUrl, {
-    method: "POST",
-    headers,
-    body: formData,
-    signal,
-  });
+  const bounded = withBoundedTimeoutSignal(signal);
+  try {
+    const response = await fetch(transcribeUrl, {
+      method: "POST",
+      headers,
+      body: formData,
+      signal: bounded.signal,
+    });
 
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || typeof data.text !== "string") {
-    throw new Error(data.detail || data.error || "TRANSCRIPTION_FAILED");
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || typeof data.text !== "string") {
+      throw new Error(data.detail || data.error || "TRANSCRIPTION_FAILED");
+    }
+
+    return data.text.trim();
+  } finally {
+    bounded.cleanup();
   }
-
-  return data.text.trim();
 }

@@ -43,6 +43,7 @@ import {
   Armchair,
   Tag,
   Compass,
+  ShieldCheck,
   Maximize2,
   Car,
   Edit,
@@ -54,18 +55,27 @@ import { getInitials } from "../../../shared/utils/initials.js";
 import TYPOGRAPHY from "../../../shared/constants/typography.js";
 import { fetchListingDetail, fetchSimilar } from "../api/listings.js";
 import {
+  VISIT_ACTION_STATUS,
   createBuyerVisit,
-  fetchBuyerVisits,
+  fetchAllBuyerVisits,
+  fetchBuyerVisit,
   toUiVisit,
   toVisitPayload,
   updateBuyerVisit,
 } from "../../../shared/api/visits.js";
+import {
+  buyerVisitActions,
+  buyerVisitButtons,
+  buyerVisitFailureTitle,
+  buyerVisitSuccess,
+  shouldReloadAfterVisitError,
+} from "../utils/buyerVisits.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
 import PropertyGalleryModal from "./PropertyGalleryModal.js";
 import ScheduleVisitModal from "./ScheduleVisitModal.js";
 import { createEnquiry } from "../api/enquiries.js";
 import { getRevealedContact, revealContact } from "../../../shared/api/contact.js";
-import { ownerDialUrl, ownerWhatsAppUrl, ownerNameFor, visitErrorCopy } from "../utils/ownerContact.js";
+import { ownerDialUrl, ownerWhatsAppUrl, contactRevealErrorCopy, ownerNameFor, visitErrorCopy } from "../utils/ownerContact.js";
 import { isBuyerPlanRequired, BUYER_PLANS_ROUTE } from "../../../shared/api/buyerPlans.js";
 import { isAgentAreaRequired } from "../../../shared/api/dealerAreaPlans.js";
 import { promptAgentUpgrade } from "../../dealerArea/utils/dealerAreaUpgrade.js";
@@ -73,8 +83,14 @@ import { useNavigation } from "@react-navigation/native";
 import { recordViewed } from "../api/viewed.js";
 import { recordCallTap } from "../api/calls.js";
 import ViewNumberButton from "./ViewNumberButton.js";
+import PropertyLocationSection from "./PropertyLocationSection.js";
 import { getAuthTokenSync } from "../../../shared/api/client.js";
-import { buyerLeadClosedCopy, isVisitLeadClosedError } from "../../../shared/utils/visitStatus.js";
+import {
+  buyerLeadClosedCopy,
+  getVisitDisplay,
+  isOpenVisitStatus,
+  isVisitLeadClosedError,
+} from "../../../shared/utils/visitStatus.js";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const REC_CARD_WIDTH = 220;
@@ -172,6 +188,8 @@ function PropertyDetailModal({
   const [scheduledVisit, setScheduledVisit] = useState(null);
   const [isScheduleVisitOpen, setIsScheduleVisitOpen] = useState(false);
   const visitSubmitting = useRef(false);
+  // In-flight guard for actions on the existing visit (confirm/cancel/...).
+  const visitActionInFlight = useRef(false);
   const [isEnquiryModalOpen, setIsEnquiryModalOpen] = useState(false);
   const [enquiryTopic, setEnquiryTopic] = useState("Interested in buying");
   const [enquiryMessage, setEnquiryMessage] = useState(
@@ -180,6 +198,7 @@ function PropertyDetailModal({
   // Owner-entered details from the live listing detail (furnishing, facing,
   // floor). Cards opened from lists do not carry them.
   const [liveDetail, setLiveDetail] = useState(null);
+  const [loadingLocation, setLoadingLocation] = useState(false);
   const furnishingLabel = getFurnishingLabel(liveDetail?.furnishing || property?.furnishing);
   const facingLabel = liveDetail?.facing || property?.facing || null;
   // The real owner of THIS listing: the live detail's public-safe
@@ -210,18 +229,14 @@ function PropertyDetailModal({
     const backendId = property && property.backendId;
     if (ownerPreview || typeof backendId !== "number" || !getAuthTokenSync()) return;
     let cancelled = false;
-    fetchBuyerVisits({ page: 1, pageSize: 50 }).then(
+    // Every page, so an open visit (PENDING / legacy REQUESTED / PROPOSED /
+    // CONFIRMED) on this listing is never missed (D3: no second request).
+    fetchAllBuyerVisits().then(
       (resp) => {
         if (cancelled) return;
         const match = (resp?.items || [])
           .map(toUiVisit)
-          .find(
-            (v) =>
-              v.property_listing_id === backendId &&
-              (v.serverStatus === "REQUESTED" ||
-                v.serverStatus === "PROPOSED" ||
-                v.serverStatus === "CONFIRMED")
-          );
+          .find((v) => v.property_listing_id === backendId && isOpenVisitStatus(v.serverStatus));
         if (!cancelled) setScheduledVisit(match || null);
       },
       () => {
@@ -256,9 +271,11 @@ function PropertyDetailModal({
   // cards, which carry only the cover). Prevents mixing sample Unsplash
   // photos into a real listing's gallery. Mock flows keep existing fallback.
   const [liveGallery, setLiveGallery] = useState(undefined);
+  const [livePhotos, setLivePhotos] = useState(undefined);
   useEffect(() => {
     setLiveSimilar(undefined);
     setLiveGallery(undefined);
+    setLivePhotos(undefined);
     // Some entry points (saved, recently viewed, notifications) carry only
     // the numeric listing `id`; use it so the detail (owner name, gallery)
     // still loads.
@@ -282,14 +299,18 @@ function PropertyDetailModal({
     );
     const needsGallery = !property.gallery || property.gallery.length === 0;
     setLiveDetail(null);
+    setLoadingLocation(true);
     fetchListingDetail(backendId, { scope: detailScope }).then(
       (detail) => {
         if (cancelled) return;
         setLiveDetail(detail);
+        setLoadingLocation(false);
         if (needsGallery) setLiveGallery(detail.gallery || []);
+        if (Array.isArray(detail.photos)) setLivePhotos(detail.photos);
       },
       (e) => {
         if (cancelled) return;
+        setLoadingLocation(false);
         if (isAgentAreaRequired(e)) {
           // A property outside the agent's areas never opens (backend 402).
           if (onClose) onClose();
@@ -459,41 +480,20 @@ function PropertyDetailModal({
 
   const handleRequestSiteVisit = () => {
     if (scheduledVisit) {
-      // serverStatus is the backend state; `status` is only the UI bucket
-      // ("upcoming"), which never equals CONFIRMED/PROPOSED.
-      const serverStatus = scheduledVisit.serverStatus;
-      if (serverStatus === "PROPOSED") {
-        // The owner set this time: the buyer answers it (the backend lets
-        // only the owner move a proposed time).
-        Alert.alert(
-          "Site Visit",
-          `The owner proposed ${scheduledVisit.date} at ${scheduledVisit.time} for "${property.title}".\n\nWould you like to confirm this time?`,
-          [
-            { text: "Decline", style: "destructive", onPress: () => respondToProposedVisit("DECLINED") },
-            { text: "Confirm", onPress: () => respondToProposedVisit("CONFIRMED") },
-            { text: "Not Now", style: "cancel" },
-          ]
-        );
-        return;
-      }
-      const visitState = serverStatus === "CONFIRMED" ? "confirmed" : "requested";
+      // D1/D3: an open visit is managed, never duplicated or rescheduled.
+      // The choices are exactly the server's per-viewer flags.
+      const label = getVisitDisplay(scheduledVisit, "buyer").label;
+      const buttons = buyerVisitButtons(scheduledVisit).map((b) => ({
+        text: b.label,
+        style: b.tone === "danger" ? "destructive" : "default",
+        onPress: () => applyScheduledVisitAction(b.action),
+      }));
       Alert.alert(
         "Site Visit",
-        `Your site visit for "${property.title}" is ${visitState} for ${scheduledVisit.date} at ${scheduledVisit.time}.\n\nWould you like to reschedule or cancel?`,
-        [
-          {
-            text: "Cancel Visit",
-            style: "destructive",
-            onPress: () => {
-              cancelScheduledVisit();
-            },
-          },
-          {
-            text: "Reschedule",
-            onPress: () => setIsScheduleVisitOpen(true),
-          },
-          { text: "Keep Visit", style: "cancel" },
-        ]
+        `Your site visit for "${property.title}" on ${scheduledVisit.date} at ${scheduledVisit.time}: ${label}.`,
+        buttons.length
+          ? [...buttons, { text: "Not Now", style: "cancel" }]
+          : [{ text: "OK", style: "cancel" }]
       );
       return;
     }
@@ -516,62 +516,43 @@ function PropertyDetailModal({
     setIsScheduleVisitOpen(true);
   };
 
-  // Confirm or decline an owner-proposed time. The button and alert follow
-  // the server's answer only; nothing is shown as confirmed before it.
-  const respondToProposedVisit = (status) => {
-    const visitId = scheduledVisit && scheduledVisit.id;
-    if (typeof visitId !== "number") return;
-    updateBuyerVisit(visitId, { status }).then(
+  // Re-read the open visit after a refused/uncertain write: it may have
+  // changed elsewhere, so its status and buttons follow the server again.
+  const reloadScheduledVisit = (visitId) => {
+    fetchBuyerVisit(visitId).then(
       (row) => {
         const ui = toUiVisit(row);
-        setScheduledVisit(ui.serverStatus === "CONFIRMED" ? ui : null);
-        Alert.alert(
-          ui.serverStatus === "CONFIRMED" ? "Visit Confirmed" : "Visit Declined",
-          ui.serverStatus === "CONFIRMED"
-            ? `Your site visit is confirmed for ${ui.date} at ${ui.time}.`
-            : "You declined the owner's proposed time."
-        );
+        setScheduledVisit(isOpenVisitStatus(ui.serverStatus) ? ui : null);
       },
-      (e) => {
-        if (e && (e.status === 401 || e.kind === "login")) {
-          handleLoginRequired(
-            "Your session has expired. Log in again to manage your visit.",
-            () => respondToProposedVisit(status)
-          );
-          return;
-        }
-        if (isVisitLeadClosedError(e)) {
-          const copy = buyerLeadClosedCopy("change");
-          setScheduledVisit(null);
-          Alert.alert(copy.title, copy.message);
-          return;
-        }
-        Alert.alert(
-          "Couldn't update visit",
-          e && e.status === 422 && e.detail
-            ? e.detail
-            : "Please check your connection and try again."
-        );
+      (err) => {
+        if (err && err.status === 404) setScheduledVisit(null);
       }
     );
   };
 
-  const cancelScheduledVisit = () => {
-    const visitId = scheduledVisit && scheduledVisit.id;
-    if (typeof visitId !== "number") {
-      setScheduledVisit(null);
-      return;
-    }
-    updateBuyerVisit(visitId, { status: "CANCELLED" }).then(
-      () => {
-        setScheduledVisit(null);
-        Alert.alert("Visit Cancelled", "Your scheduled visit has been cancelled.");
+  // One write path for actions on the open visit: only a server-offered
+  // action is sent, with exactly its one status. Nothing is shown as done
+  // before the server answers.
+  const applyScheduledVisitAction = (action) => {
+    const visit = scheduledVisit;
+    const status = VISIT_ACTION_STATUS[action];
+    if (!visit || typeof visit.id !== "number" || !status || !buyerVisitActions(visit)[action]) return;
+    if (visitActionInFlight.current) return;
+    visitActionInFlight.current = true;
+    updateBuyerVisit(visit.id, { status }).then(
+      (row) => {
+        visitActionInFlight.current = false;
+        const ui = toUiVisit(row);
+        setScheduledVisit(isOpenVisitStatus(ui.serverStatus) ? ui : null);
+        const done = buyerVisitSuccess(ui.serverStatus || status);
+        Alert.alert(done.title, done.message);
       },
       (e) => {
+        visitActionInFlight.current = false;
         if (e && (e.status === 401 || e.kind === "login")) {
           handleLoginRequired(
             "Your session has expired. Log in again to manage your visit.",
-            () => cancelScheduledVisit()
+            () => applyScheduledVisitAction(action)
           );
           return;
         }
@@ -581,9 +562,12 @@ function PropertyDetailModal({
           Alert.alert(copy.title, copy.message);
           return;
         }
+        reloadScheduledVisit(visit.id);
         Alert.alert(
-          "Couldn't cancel visit",
-          "Please check your connection and try again."
+          buyerVisitFailureTitle(action),
+          shouldReloadAfterVisitError(e)
+            ? "This visit has changed. It has been refreshed with its latest status."
+            : "Please check your connection and try again."
         );
       }
     );
@@ -617,18 +601,20 @@ function PropertyDetailModal({
       Alert.alert("Invalid Date/Time", e?.message || "Please choose a future date and time.");
       return;
     }
+    // D3: never a second request while a visit on this listing is open
+    // (and no rescheduling: the sheet only ever creates a new visit).
+    if (scheduledVisit) {
+      setIsScheduleVisitOpen(false);
+      return;
+    }
     // One request at a time: repeated taps never send a second visit.
     if (visitSubmitting.current) return;
     visitSubmitting.current = true;
-    const existingId = scheduledVisit && scheduledVisit.id;
-    const request =
-      typeof existingId === "number"
-        ? updateBuyerVisit(existingId, { scheduledAtISO: payload.scheduled_at })
-        : createBuyerVisit({
-            listingId: backendId,
-            scheduledAtISO: payload.scheduled_at,
-            note: payload.note,
-          });
+    const request = createBuyerVisit({
+      listingId: backendId,
+      scheduledAtISO: payload.scheduled_at,
+      note: payload.note,
+    });
     request.finally(() => {
       visitSubmitting.current = false;
     }).catch(() => {});
@@ -637,19 +623,14 @@ function PropertyDetailModal({
         setIsScheduleVisitOpen(false);
         const ui = toUiVisit(row);
         setScheduledVisit(ui);
+        // Copy follows the status the server returned (a new visit is
+        // PENDING: awaiting the owner).
         const confirmed = row.status === "CONFIRMED";
-        const proposed = row.status === "PROPOSED";
         Alert.alert(
-          confirmed
-            ? "Site Visit Confirmed"
-            : proposed
-              ? "Visit Proposal Sent"
-              : "Site Visit Requested",
+          confirmed ? "Site Visit Confirmed" : "Site Visit Requested",
           confirmed
             ? `Your site visit for "${property.title}" is confirmed for ${ui.date} at ${ui.time}. You can manage it under Activity > Visits.`
-            : proposed
-              ? `The owner proposed ${ui.date} at ${ui.time} for "${property.title}". Review and confirm it under Activity > Visits.`
-              : `Your visit request for "${property.title}" is recorded for ${ui.date} at ${ui.time}. The owner can confirm it or propose another time; track it under Activity > Visits.`,
+            : `Your visit request for "${property.title}" is recorded for ${ui.date} at ${ui.time}. The owner can confirm or reject it; track it under Activity > Visits.`,
           [{ text: "OK" }]
         );
       },
@@ -678,7 +659,7 @@ function PropertyDetailModal({
           return;
         }
         if (isVisitLeadClosedError(e)) {
-          const copy = buyerLeadClosedCopy(typeof existingId === "number" ? "change" : "request");
+          const copy = buyerLeadClosedCopy("request");
           setIsScheduleVisitOpen(false);
           setScheduledVisit(null);
           Alert.alert(copy.title, copy.message);
@@ -703,12 +684,11 @@ function PropertyDetailModal({
         setIsScheduleVisitOpen(false);
         if (copy.kind === "duplicate") {
           // Show the visit that is already open on this property.
-          fetchBuyerVisits({ page: 1, pageSize: 50 }).then(
+          fetchAllBuyerVisits().then(
             (resp) => {
               const open = (resp?.items || [])
                 .map(toUiVisit)
-                .find((v) => v.property_listing_id === backendId &&
-                  ["REQUESTED", "PROPOSED", "CONFIRMED"].includes(v.serverStatus));
+                .find((v) => v.property_listing_id === backendId && isOpenVisitStatus(v.serverStatus));
               if (open) setScheduledVisit(open);
             },
             () => {}
@@ -793,6 +773,9 @@ function PropertyDetailModal({
         setCallSheet({ phone, backendId, ownListing: contact.ownListing });
       },
       (e) => {
+        // The reveal failure's real reason, shared with the card sheet's
+        // note (404 -> not offered, 5xx -> our side, offline -> connection).
+        const copy = contactRevealErrorCopy(e);
         if (isAgentAreaRequired(e)) {
           // Agent outside its plan's areas: offer the AGENT upgrade (never buyer plans).
           if (onClose) onClose();
@@ -806,10 +789,7 @@ function PropertyDetailModal({
           return;
         }
         if (e && e.status === 404) {
-          Alert.alert(
-            "Contact Number Unavailable",
-            "The owner's contact number is not available for this property."
-          );
+          Alert.alert(copy.title, copy.message);
           return;
         }
         if (e && (e.status === 401 || e.kind === "login")) {
@@ -827,10 +807,7 @@ function PropertyDetailModal({
           );
           return;
         }
-        Alert.alert(
-          "Couldn't fetch number",
-          "Please check your connection and try again."
-        );
+        Alert.alert(copy.title, copy.message);
       }
     );
   };
@@ -1296,6 +1273,20 @@ function PropertyDetailModal({
                   Floor Level
                 </Text>
               </View>
+
+              {liveDetail?.reraLabel ? (
+                <View style={styles.detailGridCell}>
+                  <View style={styles.detailValueRow}>
+                    <ShieldCheck size={18} color="#0F172A" strokeWidth={1.8} style={{ marginRight: 6 }} />
+                    <Text style={styles.detailValueText} numberOfLines={1}>
+                      {liveDetail.reraLabel}
+                    </Text>
+                  </View>
+                  <Text style={styles.detailLabelText} numberOfLines={1}>
+                    RERA Registration
+                  </Text>
+                </View>
+              ) : null}
             </View>
           </View>
 
@@ -1310,6 +1301,31 @@ function PropertyDetailModal({
             <Text style={styles.descriptionText}>
               No amenities have been listed for this property yet.
             </Text>
+          </View>
+
+          {/* 7b. LOCATION — exact pin only when the backend sent one (signed-in
+              buyer / dealer inside plan area); guests get the public address
+              and a login prompt, never coordinates. */}
+          <View style={styles.sectionContainer}>
+            <PropertyLocationSection
+              location={liveDetail ? liveDetail.exactLocation : null}
+              address={displayAddress}
+              isGuest={!getAuthTokenSync()}
+              loading={loadingLocation}
+              onLoginPress={() =>
+                handleLoginRequired(
+                  "Log in to view the exact location of this property on the map.",
+                  () => {
+                    const id = property && property.backendId;
+                    if (typeof id !== "number") return;
+                    fetchListingDetail(id, { scope: ownerPreview ? "owner" : listingScope }).then(
+                      (detail) => setLiveDetail(detail),
+                      () => {}
+                    );
+                  }
+                )
+              }
+            />
           </View>
 
           {/* 8. FURNISHING STATUS — only the listing's real value. */}
@@ -1732,7 +1748,7 @@ function PropertyDetailModal({
 
               {/* Quick Localities List */}
               <Text style={styles.quickLocalitiesLabel}>
-                Select Chennai Locality
+                Popular Localities
               </Text>
               <ScrollView
                 style={styles.localitiesListScroll}
@@ -1803,7 +1819,13 @@ function PropertyDetailModal({
         <PropertyGalleryModal
           visible={isGalleryOpen}
           onClose={() => setIsGalleryOpen(false)}
-          photos={property.photos || displayImages}
+          photos={
+            Array.isArray(livePhotos) && livePhotos.length > 0
+              ? livePhotos
+              : Array.isArray(property.photos) && property.photos.length > 0
+              ? property.photos
+              : displayImages
+          }
           property={property}
         />
 
@@ -1869,7 +1891,7 @@ function PropertyDetailModal({
                     <View style={styles.enquiryPropLocRow}>
                       <MapPin size={12} color="#64748B" style={{ marginRight: 4 }} />
                       <Text style={styles.enquiryPropLoc} numberOfLines={1}>
-                        {property?.location || "Chennai"}
+                        {property?.location || "Location not specified"}
                       </Text>
                     </View>
                   </View>

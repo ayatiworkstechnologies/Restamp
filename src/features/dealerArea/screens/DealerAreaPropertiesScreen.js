@@ -1,14 +1,16 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import {
   View,
   Text,
   StyleSheet,
   StatusBar,
   TouchableOpacity,
+  Pressable,
   TextInput,
   Modal,
   ActivityIndicator,
 } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { ScrollView } from "../../../shared/components/KeyboardSafe.js";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -21,7 +23,16 @@ import {
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import { useAgent } from "../context/DealerAreaContext.js";
-import { ALL_LOCATIONS, filterAgentProperties, locationFilterOptions } from "../utils/dealerAreaCore.js";
+import {
+  ALL_LOCATIONS,
+  filterAgentProperties,
+  isAllLocationsSelected,
+  localityKey,
+  locationFilterChipLabel,
+  locationFilterOptions,
+  selectedLocationPincodes,
+  toggleLocationFilterSelection,
+} from "../utils/dealerAreaCore.js";
 import PropertyDetailModal from "../../buyer/components/PropertyDetailModal.js";
 import PropertySearchCard, { useViewNumber, ViewNumberSheet } from "../../buyer/components/PropertySearchCard.js";
 import EmptyState from "../../owner/components/EmptyState.js";
@@ -46,6 +57,8 @@ export default function AgentPropertiesScreen({ navigation, headerAccessory = nu
     localityProperties,
     inventoryStatus,
     reloadInventory,
+    reloadPlanAndCoverage,
+    setLocationPinFilter,
   } = useAgent();
   const { isWishlisted, toggleWishlist } = useWishlist();
   const requireAuth = useRequireAuth(navigation);
@@ -53,9 +66,15 @@ export default function AgentPropertiesScreen({ navigation, headerAccessory = nu
   // screen uses; an agent outside its areas gets the agent upgrade prompt.
   const viewNumber = useViewNumber({ navigation, requireAuth });
 
+  useFocusEffect(
+    useCallback(() => {
+      reloadPlanAndCoverage?.();
+    }, [reloadPlanAndCoverage])
+  );
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDealType, setSelectedDealType] = useState("All");
-  const [selectedLocalityFilter, setSelectedLocalityFilter] = useState(ALL_LOCATIONS);
+  const [selectedLocalityFilters, setSelectedLocalityFilters] = useState([ALL_LOCATIONS]);
   const [selectedType, setSelectedType] = useState("All Types");
   const [selectedBhk, setSelectedBhk] = useState("All BHK");
   const [selectedBudget, setSelectedBudget] = useState("All Budgets");
@@ -63,6 +82,13 @@ export default function AgentPropertiesScreen({ navigation, headerAccessory = nu
   // Selected property for detail view modal
   const [activePropertyModal, setActivePropertyModal] = useState(null);
 
+  const allLocationsActive = isAllLocationsSelected(selectedLocalityFilters);
+  const locationChipLabel = locationFilterChipLabel(selectedLocalityFilters);
+
+  // Sync selected PIN codes to backend query helper (empty = all covered locations).
+  useEffect(() => {
+    setLocationPinFilter?.(selectedLocationPincodes(selectedLocalityFilters));
+  }, [selectedLocalityFilters, setLocationPinFilter]);
 
   // Every filter and the smart search apply together (dealerAreaCore.js), so a
   // locality, deal, type, BHK or budget choice never resets another.
@@ -70,7 +96,7 @@ export default function AgentPropertiesScreen({ navigation, headerAccessory = nu
     () =>
       filterAgentProperties(localityProperties, {
         deal: selectedDealType,
-        locality: selectedLocalityFilter,
+        localities: selectedLocalityFilters,
         type: selectedType,
         bhk: selectedBhk,
         budget: selectedBudget,
@@ -79,7 +105,7 @@ export default function AgentPropertiesScreen({ navigation, headerAccessory = nu
     [
       localityProperties,
       selectedDealType,
-      selectedLocalityFilter,
+      selectedLocalityFilters,
       selectedType,
       selectedBhk,
       selectedBudget,
@@ -87,17 +113,22 @@ export default function AgentPropertiesScreen({ navigation, headerAccessory = nu
     ]
   );
 
-  // Locality filter: a picker (All Locations + each plan locality). A choice
-  // stays selected; it used to advance to the next locality on every tap.
+  // Locality filter: multi-select picker (All Locations + each plan locality).
   const [localityPickerOpen, setLocalityPickerOpen] = useState(false);
   const localityOptions = useMemo(() => locationFilterOptions(selectedLocalities), [selectedLocalities]);
-  // A locality removed from the plan can't stay selected.
+  // Prune any location removed from the plan; fall back to All Locations when none remain.
   useEffect(() => {
-    if (!localityOptions.includes(selectedLocalityFilter)) setSelectedLocalityFilter(ALL_LOCATIONS);
-  }, [localityOptions, selectedLocalityFilter]);
+    setSelectedLocalityFilters((cur) => {
+      if (isAllLocationsSelected(cur)) return [ALL_LOCATIONS];
+      const optionKeys = new Set(localityOptions.map(localityKey));
+      const kept = cur.filter((opt) => optionKeys.has(localityKey(opt)));
+      if (kept.length === 0) return [ALL_LOCATIONS];
+      return kept.length === cur.length ? cur : kept;
+    });
+  }, [localityOptions]);
   const hasActiveFilters =
     selectedDealType !== "All" ||
-    selectedLocalityFilter !== ALL_LOCATIONS ||
+    !allLocationsActive ||
     selectedType !== "All Types" ||
     selectedBhk !== "All BHK" ||
     selectedBudget !== "All Budgets" ||
@@ -166,26 +197,23 @@ export default function AgentPropertiesScreen({ navigation, headerAccessory = nu
           <TouchableOpacity
             style={[
               styles.filterChip,
-              selectedLocalityFilter !== ALL_LOCATIONS && styles.filterChipActive,
+              !allLocationsActive && styles.filterChipActive,
             ]}
             onPress={() => setLocalityPickerOpen(true)}
             activeOpacity={0.8}
           >
             <MapPin
               size={12}
-              color={
-                selectedLocalityFilter !== ALL_LOCATIONS ? "#2563EB" : "#64748B"
-              }
+              color={!allLocationsActive ? "#2563EB" : "#64748B"}
               style={{ marginRight: 4 }}
             />
             <Text
               style={[
                 styles.filterChipText,
-                selectedLocalityFilter !== ALL_LOCATIONS &&
-                  styles.filterChipTextActive,
+                !allLocationsActive && styles.filterChipTextActive,
               ]}
             >
-              {selectedLocalityFilter}
+              {locationChipLabel}
             </Text>
           </TouchableOpacity>
 
@@ -291,7 +319,7 @@ export default function AgentPropertiesScreen({ navigation, headerAccessory = nu
             buttonTitle={hasActiveFilters ? "Reset Filters" : null}
             onButtonPress={() => {
               setSelectedDealType("All");
-              setSelectedLocalityFilter(ALL_LOCATIONS);
+              setSelectedLocalityFilters([ALL_LOCATIONS]);
               setSelectedType("All Types");
               setSelectedBhk("All BHK");
               setSelectedBudget("All Budgets");
@@ -327,12 +355,15 @@ export default function AgentPropertiesScreen({ navigation, headerAccessory = nu
         onRequestClose={() => setLocalityPickerOpen(false)}
       >
         <View style={styles.modalOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setLocalityPickerOpen(false)} />
           <View style={styles.matchSheetContainer}>
             <View style={styles.sheetHeader}>
               <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={styles.sheetTitle}>Filter by Location</Text>
                 <Text style={styles.sheetSubtitle} numberOfLines={1}>
-                  Your plan covers {selectedLocalities.length} localit{selectedLocalities.length === 1 ? "y" : "ies"}
+                  {allLocationsActive
+                    ? `Your plan covers ${selectedLocalities.length} localit${selectedLocalities.length === 1 ? "y" : "ies"}`
+                    : `${selectedLocalityFilters.length} selected · tap to add or remove`}
                 </Text>
               </View>
               <TouchableOpacity style={styles.closeSheetBtn} onPress={() => setLocalityPickerOpen(false)}>
@@ -341,14 +372,17 @@ export default function AgentPropertiesScreen({ navigation, headerAccessory = nu
             </View>
             <ScrollView style={styles.leadsSheetScroll} showsVerticalScrollIndicator={false}>
               {localityOptions.map((option) => {
-                const active = option === selectedLocalityFilter;
+                const active =
+                  option === ALL_LOCATIONS
+                    ? allLocationsActive
+                    : !allLocationsActive &&
+                      selectedLocalityFilters.some((sel) => localityKey(sel) === localityKey(option));
                 return (
                   <TouchableOpacity
                     key={option}
                     style={styles.localityOptionRow}
                     onPress={() => {
-                      setSelectedLocalityFilter(option);
-                      setLocalityPickerOpen(false);
+                      setSelectedLocalityFilters((cur) => toggleLocationFilterSelection(cur, option));
                     }}
                     activeOpacity={0.8}
                   >

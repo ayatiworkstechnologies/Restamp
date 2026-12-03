@@ -14,7 +14,7 @@
  * number already revealed instead of asking the server again. Nothing is
  * persisted; a new login (new token) starts empty.
  */
-import { apiPost, getAuthTokenSync } from "./client.js";
+import { apiGetAuth, apiPost, getAuthTokenSync } from "./client.js";
 import { withBuyerMode } from "../../features/buyer/api/buyerMode.js";
 
 const revealed = new Map();
@@ -55,4 +55,12 @@ export async function revealContact(listingId) {
 export async function revealContactPhone(listingId) {
   const contact = await revealContact(listingId);
   return contact ? contact.phone : null;
+}
+
+/**
+ * Fetch the authenticated user's contact credit entitlement (free 3 lifetime +
+ * purchased balance, never time-expiring).
+ */
+export async function fetchContactCredits() {
+  return apiGetAuth("/buyer/contact-credits");
 }

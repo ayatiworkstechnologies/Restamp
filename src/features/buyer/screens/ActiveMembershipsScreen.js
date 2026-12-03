@@ -50,7 +50,7 @@ export default function ActiveMembershipsScreen({ navigation }) {
   };
 
   const handleSwitchToAgent = () => {
-    navigation.navigate("AgentNavigator");
+    navigation.navigate("DealerNavigator", { screen: "Dashboard" });
   };
 
   const handleManageOwnerPlan = () => {

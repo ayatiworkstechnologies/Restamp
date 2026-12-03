@@ -18,6 +18,7 @@
 //      AGENT_AREA_NOT_IN_PLAN) offers the AGENT upgrade, never buyer plans;
 //      the free trial (one area) starts from the Menu or the first-time gate.
 // Run with: node scripts/agent-activity.test.mjs  (plain node, no deps)
+process.env.EXPO_PUBLIC_API_BASE_URL ??= "https://api.example.invalid";
 import { cpSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -29,6 +30,13 @@ const src = (p) => readFileSync(join(SRC, p), "utf8");
 const tmp = mkdtempSync(join(tmpdir(), "agent-activity-test-"));
 cpSync(SRC, join(tmp, "src"), { recursive: true });
 writeFileSync(join(tmp, "package.json"), '{"type":"module"}');
+// shared/api/users.js imports Alert from the react-native package, which plain node
+// cannot load; point that one import at a one-line stub (all app modules stay real).
+writeFileSync(join(tmp, "rn-stub.js"), "export const Alert = { alert() {} };\n");
+{
+  const usersPath = join(tmp, "src", "shared", "api", "users.js");
+  writeFileSync(usersPath, readFileSync(usersPath, "utf8").replace('from "react-native"', 'from "../../../rn-stub.js"'));
+}
 const patch = (rel, from, to) => {
   const p = join(tmp, "src", rel);
   writeFileSync(p, readFileSync(p, "utf8").split(from).join(to));
@@ -108,7 +116,7 @@ check("A1 the agent Activity tab renders the buyer My Activity screen",
 check("A2 same tab label and icon as the buyer Activity tab; old Leads screen not in the tab bar",
   /Activity: \{\s*label: "Activity",\s*Icon: HugeClock,/.test(nav) && !nav.includes("AgentLeadsScreen") &&
   !nav.includes('name="Leads"'));
-const agentDir = join(SRC, "features", "agent", "screens");
+const agentDir = join(SRC, "features", "dealerArea", "screens");
 const strayLeads = readdirSync(agentDir).filter((f) => f.endsWith(".js") &&
   readFileSync(join(agentDir, f), "utf8").includes('navigation.navigate("Leads")'));
 check("A3 no agent screen still navigates to the removed Leads tab", strayLeads.length === 0, strayLeads);
@@ -122,8 +130,8 @@ check("B2 the five remaining tabs are unchanged",
   ["wishlist", "call", "messages", "visits", "viewed"].every((t) => saved.includes(`onPress={() => setActiveTab("${t}")}`)) &&
   saved.includes('const ACTIVITY_TABS = ["wishlist", "call", "messages", "visits", "viewed"];'));
 check("B3 browse buttons go to Home for buyers and to the caller's route for agents",
-  saved.includes('export default function SavedScreen({ navigation, route, browseRoute = "Home" })') &&
-  !saved.includes('navigation.navigate("Home")') && (saved.match(/navigation\.navigate\(browseRoute\)/g) || []).length === 4);
+  /export default function SavedScreen\(\{ navigation, route, browseRoute = "Home"[,}]/.test(saved) &&
+  !saved.includes('navigation.navigate("Home")') && (saved.match(/navigation\.navigate\(browseRoute\)/g) || []).length === 4)
 check("B4 an old initialTab of \"agents\" falls back to the wishlist",
   saved.includes("ACTIVITY_TABS.includes(route?.params?.initialTab)"));
 
@@ -214,14 +222,16 @@ check("T8 agent detail and similar come from the area-restricted /broker endpoin
   listingsSrc.includes("apiGetAuth(`/broker/listings/${listingId}/similar`, { limit })"));
 const modal2 = src("features/buyer/components/PropertyDetailModal.js");
 check("T9 the property sheet passes the scope and offers the agent upgrade on every area refusal",
-  modal2.includes("fetchListingDetail(backendId, { scope: listingScope })") &&
+  // An owner previewing their own listing reads it with the owner scope; everyone else keeps listingScope.
+  modal2.includes('const detailScope = ownerPreview ? "owner" : listingScope;') &&
+  modal2.includes("fetchListingDetail(backendId, { scope: detailScope })") &&
   modal2.includes("fetchSimilar(backendId, 5, { scope: listingScope })") &&
   (modal2.match(/if \(isAgentAreaRequired\(e\)\) \{/g) || []).length >= 5);
 const ctx2 = src("features/dealerArea/context/DealerAreaContext.js");
 check("T10 the free trial has no invented day count; the plan's load state is known",
   ctx2.includes(": null;") && ctx2.includes("setPlanLoaded(true)") && ctx2.includes("planLoaded,"));
 check("T11 startAgentTrial posts the one area to /broker/trial",
-  src("shared/api/dealerAreaPlans.js").includes('apiPost("/broker/trial", { locality: String(locality || "").trim() })'));
+  src("shared/api/dealerAreaPlans.js").includes('apiPost("/broker/trial", group_ids.length ? { group_id: group_ids[0] } : { locality: label })'));
 const pick = src("features/dealerArea/screens/DealerAreaLocationSelectScreen.js");
 check("T12 trial setup: exactly one area (a new pick replaces it), Start Free Trial, no payment route",
   pick.includes('route?.params?.trial === true && !allowance.active') && pick.includes("setSelectedLocalities([locName]);") &&
@@ -250,8 +260,10 @@ check("U2 the agent tabs open only after the server confirms BROKER, then the in
   gate.indexOf("return <AgentTabs />;") > gate.indexOf('if (roleState === "pending")'));
 const ctxU = src("features/dealerArea/context/DealerAreaContext.js");
 check("U3 a failed inventory load is an error state with a reload, never an empty list posing as 'no properties'",
-  ctxU.includes('setInventoryStatus(failed ? "error" : "ready");') && ctxU.includes("}, [localitiesKey, inventoryVersion]);") &&
-  ctxU.includes("inventoryStatus,\n    reloadInventory,"));
+  ctxU.includes('setInventoryStatus(failed ? "error" : "ready");') &&
+  ctxU.includes("localitiesKey, activePinsKey, inventoryVersion") &&
+  ctxU.includes("inventoryStatus,") &&
+  ctxU.includes("reloadInventory,"));
 const propsU = src("features/dealerArea/screens/DealerAreaPropertiesScreen.js");
 check("U4 Properties shows loading / 'Could not load properties.' + Try Again before the empty state",
   propsU.indexOf('inventoryStatus === "loading"') > -1 &&

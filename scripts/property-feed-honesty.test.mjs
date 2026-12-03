@@ -19,6 +19,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -26,7 +27,8 @@ const SHARED_API = join(ROOT, "..", "src", "shared", "api");
 const BUYER_API = join(ROOT, "..", "src", "features", "buyer", "api");
 const OWNER_API = join(ROOT, "..", "src", "features", "owner", "api");
 const tmp = mkdtempSync(join(tmpdir(), "feed-honesty-test-"));
-copyFileSync(join(SHARED_API, "client.js"), join(tmp, "client.js"));
+stageRoleDeps(tmp);
+stageApiClient(tmp);
 copyFileSync(join(SHARED_API, "mappers.js"), join(tmp, "mappers.js"));
 copyFileSync(join(BUYER_API, "listings.js"), join(tmp, "listings.js"));
 copyFileSync(join(OWNER_API, "owner.js"), join(tmp, "owner.js"));
@@ -38,6 +40,7 @@ for (const f of ["owner.js", "listings.js"]) {
       .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
   );
 }
+applyRoleImports(tmp, ["owner.js", "listings.js"]);
 const { fetchListingDetail, fetchSimilar } = await import(join(tmp, "listings.js"));
 const { selectPropertyLeads, sumOwnerMetrics } = await import(join(tmp, "owner.js"));
 

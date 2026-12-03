@@ -185,8 +185,11 @@ export default function ViewNumberButton({
           <Phone size={15} color={COLORS.textSecondary} style={{ marginRight: 8 }} />
           <Text style={styles.maskText}>+91 ••••• •{last4 || "••••"}</Text>
         </View>
+        <Text style={styles.upgradeHint}>
+          You have used all your contact credits. Upgrade your Buyer plan to unlock more property owner contact numbers.
+        </Text>
         <TouchableOpacity style={[styles.btn, styles.planBtn]} onPress={goToPlans} activeOpacity={0.85}>
-          <Text style={[styles.text, { color: "#FFFFFF" }]}>Get Buyer Plan to view</Text>
+          <Text style={[styles.text, { color: "#FFFFFF" }]}>Upgrade Buyer Plan</Text>
         </TouchableOpacity>
       </View>
     );
@@ -259,4 +262,11 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
   },
   maskText: { fontSize: 14, fontWeight: "700", color: COLORS.textDark, letterSpacing: 0.5 },
+  upgradeHint: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    marginTop: 6,
+    lineHeight: 16,
+  },
 });

@@ -130,7 +130,10 @@ export function toUiAgentPlan(server) {
     amountPaid: price,
     priceNumeric: rupees,
     hasPurchased: true,
-    validity: server.is_trial === true ? "Free trial" : "30 Days",
+    validity:
+      server.is_trial === true
+        ? "Free trial"
+        : `${server.duration_days || 30} Days`,
     expiryDate: validUntil
       ? validUntil.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
       : undefined,

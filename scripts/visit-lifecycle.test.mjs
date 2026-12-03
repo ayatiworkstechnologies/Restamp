@@ -5,14 +5,15 @@
 //      removed, under review) say so instead of offering a proposal the
 //      backend must refuse — previously shown as "The visit or listing
 //      could not be found"
-//   C  Owner counter-proposal on a buyer request (REQUESTED -> PROPOSED at
-//      the new time) is offered and described honestly
-//   B  Buyer answers an owner-proposed time (confirm/decline), never
-//      "reschedules" it, and sees who set the time
+//   C  Owner/Dealer visit buttons are EXACTLY the server's per-viewer
+//      `actions` flags (M6 D1); rescheduling/counter-proposals are gone (D2)
+//   B  Buyer answers an owner-proposed time only through the server's
+//      flags, never "reschedules" it, and sees who set the time
 // Run with: node scripts/visit-lifecycle.test.mjs  (plain node, no deps)
 //
 // src/ is copied to a tmp dir as an ES module tree so pure modules import
 // for real; React screens are guarded by source-text assertions.
+process.env.EXPO_PUBLIC_API_BASE_URL ??= "https://api.example.invalid";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -100,26 +101,35 @@ check(
     ownerVisits.ownerVisitErrorMessage({ status: 404 }, "propose").title === "Couldn't propose visit"
 );
 
-// --- C: owner counter-proposal ---------------------------------------------
+// --- C: owner/Dealer actions follow the server flags (M6 D1/D2) -------------
 const actions = ownerVisits.ownerVisitActions;
-check("C1 REQUESTED: owner may confirm, decline, counter-propose, cancel", JSON.stringify(actions("REQUESTED")) === JSON.stringify({ confirm: true, decline: true, reschedule: true, complete: false, cancel: true }));
-check("C2 PROPOSED: owner may only move/cancel their own proposal", actions("PROPOSED").confirm === false && actions("PROPOSED").reschedule === true);
-check("C3 terminal statuses offer nothing", ["DECLINED", "CANCELLED", "COMPLETED", "", null].every((s) => Object.values(actions(s)).every((v) => v === false)));
-check("C4 counter-proposal label", ownerVisits.ownerRescheduleLabel("REQUESTED") === "Propose New Time" && ownerVisits.ownerRescheduleLabel("CONFIRMED") === "Reschedule");
-check(
-  "C5 success copy never calls a counter-proposal booked",
-  ownerVisits.ownerRescheduleSuccess("REQUESTED").title === "New Time Proposed" &&
-    /confirm or decline/.test(ownerVisits.ownerRescheduleSuccess("REQUESTED").message) &&
-    ownerVisits.ownerRescheduleSuccess("CONFIRMED").title === "Visit Rescheduled"
-);
+const allFlags = { confirm: true, reject: true, decline: true, cancel: true, complete: true };
+const none = (a) => Object.values(a).every((v) => v === false);
+check("C1 the status alone never yields a button (a bare status string or row)", none(actions("REQUESTED")) && none(actions({ serverStatus: "PENDING" })) && none(actions({ serverStatus: "CONFIRMED" })));
+check("C2 a PENDING row shows exactly what the server offered (confirm/reject/cancel)",
+  JSON.stringify(actions({ serverStatus: "PENDING", actions: { confirm: true, reject: true, decline: false, cancel: true, complete: false } })) ===
+    JSON.stringify({ confirm: true, reject: true, decline: false, cancel: true, complete: false }));
+check("C3 missing visit / missing flags -> no buttons", none(actions(null)) && none(actions({ actions: {} })) && none(actions({ actions: { confirm: "yes", cancel: 1 } })));
+check("C4 a closed lead hides every button even if flags say otherwise", none(actions({ actions: allFlags }, { leadClosed: true })));
+check("C5 no reschedule key and no reschedule helpers remain", !("reschedule" in actions({ actions: allFlags })) &&
+  ownerVisits.ownerRescheduleLabel === undefined && ownerVisits.ownerRescheduleSuccess === undefined);
+check("C6 success copy follows the status actually sent",
+  ownerVisits.ownerVisitSuccess("REJECTED").title === "Visit Rejected" && ownerVisits.ownerVisitSuccess("CONFIRMED").title === "Visit Confirmed" &&
+    ownerVisits.ownerVisitSuccess("CANCELLED").title === "Visit Cancelled" && ownerVisits.ownerVisitSuccess("COMPLETED").title === "Visit Completed" &&
+    ownerVisits.ownerVisitSuccess("DECLINED").title === "Visit Declined");
 const ownerScreens = ["OwnerLeadsScreen.js", "OwnerPropertyLeadsScreen.js", "OwnerLeadDetailScreen.js", "OwnerVisitsScreen.js"];
 check(
-  "C6 every owner reschedule path uses the status-aware success copy",
+  "C7 no owner screen PATCHes a time or opens a reschedule sheet",
   ownerScreens.every((s) => {
     const text = src(`features/owner/screens/${s}`);
-    return text.includes("ownerRescheduleSuccess(") && !text.includes('Alert.alert("Visit Rescheduled", "The proposed time was updated.")');
+    // Code only: comments may still mention the legacy "Rescheduled" display label.
+    return !text.includes("scheduledAtISO") && !text.includes("toScheduleModalInitial") &&
+      !/["'`](Reschedule(?!d)|Propose New Time)/.test(text) && !/setReschedule|rescheduleVisit|submitReschedule|ownerReschedule/.test(text);
   })
 );
+check("C8 a refused status change says the visit was refreshed; a refused proposal keeps the server's text",
+  /refreshed/.test(ownerVisits.ownerVisitErrorMessage({ status: 422, detail: "Invalid status transition" }, "confirm").message) &&
+    ownerVisits.ownerVisitErrorMessage({ status: 422, detail: "Visit already open" }, "propose").message === "Visit already open");
 
 // --- B: buyer side ------------------------------------------------------------
 const origin = visitStatus.getVisitOriginLabel;
@@ -132,16 +142,39 @@ check("B6 status label still comes from the server status", visitStatus.getVisit
 check("B7 the Visits card shows who set the time", savedSrc.includes('getVisitOriginLabel(item, "buyer")'));
 const modalSrc = src("features/buyer/components/PropertyDetailModal.js");
 check(
-  "B8 property modal branches on serverStatus (the UI bucket is never CONFIRMED/PROPOSED)",
-  modalSrc.includes("const serverStatus = scheduledVisit.serverStatus;") &&
-    !/scheduledVisit\.status === "(CONFIRMED|PROPOSED)"/.test(modalSrc)
+  "B8 property modal never branches on a status for its visit buttons (server flags only)",
+  !/serverStatus === "(CONFIRMED|PROPOSED|REQUESTED|PENDING)"/.test(modalSrc) &&
+    !/scheduledVisit\.status === "(CONFIRMED|PROPOSED)"/.test(modalSrc) &&
+    modalSrc.includes("buyerVisitButtons(scheduledVisit)")
 );
 check(
-  "B9 an owner-proposed time is answered (confirm/decline), not rescheduled by the buyer",
-  /serverStatus === "PROPOSED"\) \{[\s\S]{0,700}respondToProposedVisit\("DECLINED"\)[\s\S]{0,200}respondToProposedVisit\("CONFIRMED"\)/.test(modalSrc) &&
-    modalSrc.includes("updateBuyerVisit(visitId, { status })")
+  "B9 the open visit is answered through its flags, never rescheduled or re-requested",
+  modalSrc.includes("updateBuyerVisit(visit.id, { status })") && !modalSrc.includes("scheduledAtISO: payload.scheduled_at })\n") &&
+    !/text: "Reschedule"/.test(modalSrc) && /if \(scheduledVisit\) \{\s*setIsScheduleVisitOpen\(false\);\s*return;/.test(modalSrc)
 );
 check("B10 success copy points at Activity > Visits", !modalSrc.includes("Saved > Visits") && modalSrc.includes("Activity > Visits"));
+
+// --- P14-P18: lead detail gates a NEW proposal on the same live-listing rule as the backend --
+const detail = src("features/owner/screens/OwnerLeadDetailScreen.js");
+check("P14 lead detail: Propose Visit is disabled with the reason shown when the listing is not live",
+  /const proposeBlockedReason =\s*lead && !leadClosed && !ownerVisitIsOpen \? leadVisitBlockedReason\(matchedProperty, lead\) : null;/.test(detail) &&
+    detail.includes("disabled={!!proposeBlockedReason || visitBusy || visitsLoading || visitsError}") && detail.includes("{proposeBlockedReason}"));
+check("P15 lead detail: the submit handler refuses a blocked proposal before calling the API",
+  /if \(proposeBlockedReason\) \{[\s\S]{0,120}Alert\.alert\("Couldn't propose visit", proposeBlockedReason\);[\s\S]{0,30}return;/.test(detail) &&
+    detail.indexOf("if (proposeBlockedReason) {") < detail.indexOf("await proposeVisitForLead(lead, visitData)"));
+{
+  const copy = ownerVisits.ownerVisitErrorMessage({ status: 422, detail: "Visits can only be scheduled on a live listing" }, "propose");
+  check("P16 a backend refusal (422) is shown with the server's own reason",
+    copy.title === "Couldn't propose visit" && copy.message === "Visits can only be scheduled on a live listing");
+}
+for (const [label, prop] of [["pending", { verification_status: "PENDING", listing_status: "AVAILABLE" }],
+  ["rejected", { verification_status: "REJECTED", listing_status: "AVAILABLE" }],
+  ["closed", { verification_status: "VERIFIED", listing_status: "CLOSED" }],
+  ["removed", { unavailable: true }]]) {
+  check(`P17 ${label} listing blocks a new proposal`, typeof ownerVisits.leadVisitBlockedReason(prop, { status: "new" }) === "string");
+}
+check("P18 a live (VERIFIED + AVAILABLE) listing allows a proposal",
+  ownerVisits.leadVisitBlockedReason({ verification_status: "VERIFIED", listing_status: "AVAILABLE" }, { status: "new" }) === null);
 
 if (failures) {
   console.log(`\n${failures} failure(s)`);

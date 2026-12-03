@@ -10,6 +10,7 @@
 // stubbed via global.fetch — no backend is contacted. LoginScreen imports
 // React and cannot run in this harness; its wiring is guarded by source-text
 // assertions below plus `npx expo export -p web` (Metro parse).
+import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -17,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), "otp-display-test-"));
-copyFileSync(join(ROOT, "..", "src", "shared", "api", "client.js"), join(tmp, "client.js"));
+stageApiClient(tmp);
 writeFileSync(
   join(tmp, "auth.js"),
   readFileSync(join(ROOT, "..", "src", "features", "auth", "api", "auth.js"), "utf8")

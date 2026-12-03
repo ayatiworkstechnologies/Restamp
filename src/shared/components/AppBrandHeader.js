@@ -15,18 +15,21 @@ import { enterBuyerFlow, enterOwnerFlow, ensureRole } from "../api/users.js";
 import { useOwner } from "../../features/owner/context/OwnerContext.js";
 import { useAgent } from "../../features/dealerArea/context/DealerAreaContext.js";
 import { useRequireAuth } from "../../features/auth/useRequireAuth.js";
-import { getUnreadCount, subscribeNotifications } from "../data/notificationsStore.js";
+import { useNotificationBadge } from "../data/useNotifications.js";
 import { useReva } from "../../features/reva/context/RevaContext.js";
+import { resolveRoleBadgeKey } from "../../features/auth/loginRouting.js";
 
 // Mode tag shown beside the logo so the user always knows which side they are on.
 const ROLE_BADGE = {
+  buyer: { label: "Buyer", bg: "#ECFDF5", fg: "#047857" },
   owner: { label: "Owner", bg: "#EFF6FF", fg: "#1D4ED8" },
   dealer: { label: "Dealer", bg: "#FEF3C7", fg: "#B45309" },
   agent: { label: "Dealer", bg: "#ECFDF5", fg: "#047857" },
 };
 
 export function RoleBadge({ role }) {
-  const badge = ROLE_BADGE[role];
+  const key = resolveRoleBadgeKey(role);
+  const badge = key ? ROLE_BADGE[key] : null;
   if (!badge) return null;
   return (
     <View style={[styles.roleBadge, { backgroundColor: badge.bg }]}>
@@ -46,13 +49,8 @@ function AppBrandHeader({
   const auth = useAuth();
   const { openReva } = useReva();
   const [switchingRole, setSwitchingRole] = useState(false);
-  const [unreadNotifCount, setUnreadNotifCount] = useState(getUnreadCount());
-
-  useEffect(() => {
-    return subscribeNotifications(() => {
-      setUnreadNotifCount(getUnreadCount());
-    });
-  }, []);
+  // Server unread count for the current account + mode (0 when logged out).
+  const unreadNotifCount = useNotificationBadge();
   // Role switches are protected (Change 2): guests log in first, then the
   // switch resumes. enterOwnerFlow/enterBuyerFlow still enforce backend
   // roles afterwards — a stale pre-login auth object can only cost one
@@ -99,7 +97,7 @@ function AppBrandHeader({
       const rootNav = navigation?.getParent?.() || navigation;
       rootNav.reset({
         index: 0,
-        routes: [{ name: swapTarget === "agent" ? "AgentNavigator" : "OwnerNavigator" }],
+        routes: [{ name: swapTarget === "agent" ? "DealerNavigator" : "OwnerNavigator" }],
       });
     } catch (e) {
       Alert.alert(

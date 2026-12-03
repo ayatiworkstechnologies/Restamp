@@ -15,12 +15,14 @@ process.env.TZ = "Asia/Kolkata";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
 const tmp = mkdtempSync(join(tmpdir(), "buyer-viewed-test-"));
-copyFileSync(join(SRC, "shared", "api", "client.js"), join(tmp, "client.js"));
+stageRoleDeps(tmp);
+stageApiClient(tmp);
 const file_sources = {
   "viewed.js": join(SRC, "features", "buyer", "api", "viewed.js"),
   "visits.js": join(SRC, "shared", "api", "visits.js"),
@@ -36,6 +38,7 @@ for (const [f, srcPath] of Object.entries(file_sources)) {
       .replace(/from "\.\/([A-Za-z]+)(\.js)?"/g, 'from "./$1.js"')
   );
 }
+applyRoleImports(tmp, ["visits.js"]);
 const client = await import(join(tmp, "client.js"));
 const buyerMode = await import(join(tmp, "buyerMode.js"));
 const { recordViewed, fetchViewed, toUiViewed } = await import(join(tmp, "viewed.js"));
@@ -131,13 +134,15 @@ const row = (extra = {}) => ({ id: 5, property_listing_id: 12, buyer_user_id: 7,
 check("S1 SavedScreen declares callHistory again (C2: Calls tab crashed with ReferenceError)", savedSrc.includes("const [callHistory, setCallHistory] = useState([])") && savedSrc.includes("No call activity yet"));
 check("S2 Viewed rows without a card are dropped", savedSrc.includes(".map(toUiViewed).filter(Boolean)"));
 check("S3 Viewed tab has loading/error state", savedSrc.includes("setViewedLoading(true)") && savedSrc.includes("setViewedError(err)"));
-check("S4 Saved (wishlist) tab still renders the wishlist, not viewed history", savedSrc.includes("{wishlist.map((property) => {"));
+check("S4 Saved (wishlist) tab still renders the wishlist, not viewed history",
+  savedSrc.includes("{wishlist.filter(matchesSearch).map((property) => {"))
 check(
+  // Every real listing a buyer opens is recorded; an owner previewing their own listing is not a viewer.
   "S5 PropertyDetailModal records every real listing it opens, fire-and-forget",
   (modalSrc.includes('import { recordViewed } from "../api/viewed";') || modalSrc.includes('import { recordViewed } from "../api/viewed.js";')) &&
-    modalSrc.includes('if (!visible || typeof backendId !== "number") return;') &&
+    modalSrc.includes('if (ownerPreview || !visible || typeof backendId !== "number") return;') &&
     modalSrc.includes("recordViewed(backendId).then((recorded) => {")
-);
+)
 check(
   "S6 the tracking hook runs before the modal's early return (hook order kept)",
   modalSrc.indexOf("recordViewed(backendId)") < modalSrc.indexOf("if (!visible || !property) return null;")

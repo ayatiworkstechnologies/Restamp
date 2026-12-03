@@ -1,12 +1,13 @@
 import React, { useState, memo } from "react";
 import { Image } from "react-native";
+import { isRenderableImageUri } from "../utils/imageUri.js";
 
 export const DEFAULT_PROPERTY_FALLBACK = null;
 
 /**
- * Robust, high-performance image wrapper that intercepts broken URLs (like seed.local)
- * and catches network load errors, seamlessly falling back to high-res property images.
- * Memoized to prevent thousands of unnecessary re-renders in property lists.
+ * Robust, high-performance image wrapper that intercepts broken URLs (like seed.local),
+ * allows valid remote (http/https) AND local device/preview URIs (file://, content://,
+ * blob:, data:image/, ph://, assets-library://), and catches load errors seamlessly.
  */
 function SafeImageComponent({ source, style, fallbackUri, onError, ...props }) {
   const [errorUri, setErrorUri] = useState(null);
@@ -17,8 +18,7 @@ function SafeImageComponent({ source, style, fallbackUri, onError, ...props }) {
       : null;
 
   const isInvalid =
-    rawUri !== null &&
-    (!rawUri || rawUri.includes("seed.local") || !rawUri.startsWith("http"));
+    rawUri !== null && !isRenderableImageUri(rawUri);
 
   const hasError = Boolean(rawUri && errorUri === rawUri);
 

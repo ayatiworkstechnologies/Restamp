@@ -1,5 +1,5 @@
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import { Platform, DeviceEventEmitter, View } from "react-native";
 import { NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
@@ -17,6 +17,7 @@ import SearchScreen from "../../features/buyer/screens/SearchScreen.js";
 import SavedScreen from "../../features/buyer/screens/SavedScreen.js";
 import ExploreScreen from "../../features/buyer/screens/ExploreScreen.js";
 import ProfileScreen from "../../features/buyer/screens/ProfileScreen.js";
+import EmailSettingsScreen from "../../features/buyer/screens/EmailSettingsScreen.js";
 import MenuScreen from "../../features/buyer/screens/MenuScreen.js";
 import EnquiriesScreen from "../../features/buyer/screens/EnquiriesScreen.js";
 import NotificationScreen from "../../features/buyer/screens/NotificationScreen.js";
@@ -24,6 +25,7 @@ import ActiveMembershipsScreen from "../../features/buyer/screens/ActiveMembersh
 
 import OwnerNavigator from "../../features/owner/navigation/OwnerNavigator.js";
 import DealerNavigator from "../../features/dealer/navigation/DealerNavigator.js";
+import DealerPurchasedLocationsScreen from "../../features/dealer/screens/DealerPurchasedLocationsScreen.js";
 import PaymentHistoryScreen from "../../features/owner/screens/PaymentHistoryScreen.js";
 import OwnerPlanConfirmScreen from "../../features/owner/screens/OwnerPlanConfirmScreen.js";
 import OwnerPaymentScreen from "../../features/owner/screens/OwnerPaymentScreen.js";
@@ -34,7 +36,6 @@ import OwnerLeadDetailScreen from "../../features/owner/screens/OwnerLeadDetailS
 import OwnerPropertyLeadsScreen from "../../features/owner/screens/OwnerPropertyLeadsScreen.js";
 import OwnerVisitsScreen from "../../features/owner/screens/OwnerVisitsScreen.js";
 
-import AgentNavigator from "../../features/dealerArea/navigation/DealerAreaNavigator.js";
 import AgentLocationSelectScreen from "../../features/dealerArea/screens/DealerAreaLocationSelectScreen.js";
 import AgentPlanConfirmScreen from "../../features/dealerArea/screens/DealerAreaPlanConfirmScreen.js";
 import AgentPaymentScreen from "../../features/dealerArea/screens/DealerAreaPaymentScreen.js";
@@ -42,11 +43,17 @@ import AgentPaymentSuccessScreen from "../../features/dealerArea/screens/DealerA
 import AgentLeadDetailScreen from "../../features/dealerArea/screens/DealerAreaLeadDetailScreen.js";
 import AgentEarningsScreen from "../../features/dealerArea/screens/DealerAreaEarningsScreen.js";
 import LoginScreen from "../../features/auth/screens/LoginScreen.js";
+import SwitchAccountScreen from "../../features/auth/screens/SwitchAccountScreen.js";
 import { AGENT_MODULE_ENABLED } from "../constants/features.js";
 import { navigationRef } from "./navRef.js";
+import { useNotificationSessionSync } from "../data/useNotifications.js";
+import { usePushNotificationSync } from "../data/usePushNotifications.js";
 import RequireAuth from "./RequireAuth.js";
 import { useAuth } from "../../features/auth/context/AuthContext.js";
-import { AUTH_ENTRY_ROUTE, planSessionNavigation } from "../../features/auth/session.js";
+import { normalizeRoleCode } from "../../features/auth/loginRouting.js";
+import { ensureRole } from "../api/users.js";
+import { getAuthTokenSync } from "../api/client.js";
+import { AUTH_ENTRY_ROUTE, planSessionNavigation, resolveRestoredHomePlan } from "../../features/auth/session.js";
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -78,14 +85,35 @@ const tabConfig = {
   },
 };
 
-function MainTabs() {
+function MainTabs({ navigation }) {
   // Lift the tab bar above the phone's gesture/nav bar (edge-to-edge Android).
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(insets.bottom, Platform.OS === "ios" ? 16 : 0);
+  const auth = useAuth();
+  const authRef = useRef(auth);
+  authRef.current = auth;
+
+  const syncBuyerRole = useCallback(() => {
+    if (typeof navigation?.isFocused === "function" && !navigation.isFocused()) return;
+    const currentAuth = authRef.current;
+    if (!currentAuth?.isAuthenticated || !getAuthTokenSync()) return;
+    if (normalizeRoleCode(currentAuth?.user?.role) === "BUYER") return;
+    ensureRole(currentAuth, "BUYER").catch(() => {});
+  }, [navigation]);
+
+  useEffect(() => {
+    syncBuyerRole();
+    const unsubscribe = navigation?.addListener?.("focus", syncBuyerRole);
+    return typeof unsubscribe === "function" ? unsubscribe : undefined;
+  }, [navigation, syncBuyerRole]);
+
   return (
     <Tab.Navigator
       detachInactiveScreens={true}
       freezeOnBlur={true}
+      screenListeners={{
+        focus: syncBuyerRole,
+      }}
       screenOptions={({ route }) => {
         const config = tabConfig[route.name] || tabConfig.Home;
         const IconComponent = config.Icon;
@@ -186,6 +214,9 @@ const guarded = (Component) => {
 };
 
 const GuardedProfile = guarded(ProfileScreen);
+const GuardedSwitchAccount = guarded(SwitchAccountScreen);
+const GuardedPaymentHistory = guarded(PaymentHistoryScreen);
+const GuardedEmailSettings = guarded(EmailSettingsScreen);
 const GuardedEnquiries = guarded(EnquiriesScreen);
 const GuardedActiveMemberships = guarded(ActiveMembershipsScreen);
 // Every plan link opens the one Plans menu (RolePlans) on the matching tab;
@@ -201,6 +232,7 @@ const GuardedBuyerPlans = plansRedirect("buyer");
 const GuardedNotifications = guarded(NotificationScreen);
 const GuardedOwnerNavigator = guarded(OwnerNavigator);
 const GuardedDealerNavigator = guarded(DealerNavigator);
+const GuardedDealerPurchasedLocations = guarded(DealerPurchasedLocationsScreen);
 const GuardedOwnerPlans = plansRedirect("owner");
 const GuardedOwnerPlanConfirm = guarded(OwnerPlanConfirmScreen);
 const GuardedOwnerPayment = guarded(OwnerPaymentScreen);
@@ -212,7 +244,11 @@ const GuardedOwnerPropertyLeads = guarded(OwnerPropertyLeadsScreen);
 const GuardedOwnerVisits = guarded(OwnerVisitsScreen);
 
 export default function AppNavigator() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading, visitedRoles } = useAuth();
+  // Notifications follow the signed-in user + server-confirmed role (cleared
+  // on logout, re-fetched for the next account or mode).
+  useNotificationSessionSync();
+  usePushNotificationSync();
 
   // Track the previous session so a logout can be told apart from "the app
   // simply started logged out" (a guest may keep browsing the public tabs).
@@ -220,6 +256,15 @@ export default function AppNavigator() {
   useEffect(() => {
     if (isAuthenticated) wasAuthenticatedRef.current = true;
   }, [isAuthenticated]);
+
+  // Freeze initial restored navigation state once session loading completes so
+  // Buyer/Owner/Dealer users land directly on their active role shell without
+  // any Login -> Home flicker or remount resets on subsequent state updates.
+  const restoredInitialState = useMemo(() => {
+    if (isLoading || !isAuthenticated) return undefined;
+    return resolveRestoredHomePlan(user, visitedRoles).initialState;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading]);
 
   // Authentication state is the single source of truth for the navigation
   // shell: while the session is resolving nothing is rendered (no flash of
@@ -245,7 +290,7 @@ export default function AppNavigator() {
   }
 
   return (
-    <NavigationContainer theme={navTheme} ref={navigationRef}>
+    <NavigationContainer theme={navTheme} ref={navigationRef} initialState={restoredInitialState}>
       <Stack.Navigator
         initialRouteName={isAuthenticated ? "MainTabs" : AUTH_ENTRY_ROUTE}
         screenOptions={{
@@ -257,8 +302,10 @@ export default function AppNavigator() {
         }}
       >
         <Stack.Screen name="Login" component={LoginScreen} />
+        <Stack.Screen name="SwitchAccount" component={GuardedSwitchAccount} />
         <Stack.Screen name="MainTabs" component={MainTabs} />
         <Stack.Screen name="Profile" component={GuardedProfile} />
+        <Stack.Screen name="EmailSettings" component={GuardedEmailSettings} />
         <Stack.Screen name="Activity" component={SavedScreen} />
         <Stack.Screen name="Saved" component={SavedScreen} />
         <Stack.Screen name="Enquiries" component={GuardedEnquiries} />
@@ -277,7 +324,7 @@ export default function AppNavigator() {
 
         {/* Standalone plans page for Owner / Dealer / Agent (no buyer tabs). */}
         <Stack.Screen name="RolePlans" component={MenuScreen} />
-        <Stack.Screen name="PaymentHistory" component={PaymentHistoryScreen} />
+        <Stack.Screen name="PaymentHistory" component={GuardedPaymentHistory} />
 
         {/* BUYER PLANS (lead quota — reached when free contacts are used up) */}
         <Stack.Screen name="BuyerPlans" component={GuardedBuyerPlans} />
@@ -290,6 +337,7 @@ export default function AppNavigator() {
         <Stack.Screen name="OwnerPaymentFailed" component={GuardedOwnerPaymentFailed} />
         <Stack.Screen name="OwnerNavigator" component={GuardedOwnerNavigator} />
         <Stack.Screen name="DealerNavigator" component={GuardedDealerNavigator} />
+        <Stack.Screen name="DealerPurchasedLocations" component={GuardedDealerPurchasedLocations} />
         <Stack.Screen name="OwnerPublishSuccess" component={GuardedOwnerPublishSuccess} />
         <Stack.Screen name="OwnerLeadDetail" component={GuardedOwnerLeadDetail} />
         <Stack.Screen name="OwnerPropertyLeads" component={GuardedOwnerPropertyLeads} />
@@ -302,7 +350,7 @@ export default function AppNavigator() {
             <Stack.Screen name="AgentPlanConfirm" component={AgentPlanConfirmScreen} />
             <Stack.Screen name="AgentPayment" component={AgentPaymentScreen} />
             <Stack.Screen name="AgentPaymentSuccess" component={AgentPaymentSuccessScreen} />
-            <Stack.Screen name="AgentNavigator" component={AgentNavigator} />
+            <Stack.Screen name="AgentNavigator" component={GuardedDealerNavigator} />
             <Stack.Screen name="AgentLeadDetail" component={AgentLeadDetailScreen} />
             <Stack.Screen name="AgentEarnings" component={AgentEarningsScreen} />
           </>

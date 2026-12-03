@@ -12,6 +12,7 @@ import {
 // with a light tint of the same colour as the fill.
 const ICONS = {
   all: LayoutGrid,
+  "home-villa": House,
   house: House,
   plot: LandPlot,
   villa: Hotel,

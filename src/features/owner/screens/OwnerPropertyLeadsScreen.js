@@ -35,15 +35,13 @@ import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
 import LeadSourceBadge from "../components/LeadSourceBadge.js";
 import { useOwner, selectOwnerScopedProperties } from "../context/OwnerContext.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
-import { selectPropertyLeads, fetchOwnerLeads, toOwnerLead, updateOwnerLeadStatus } from "../api/owner.js";
-import { fetchOwnerVisits, toUiVisit, toVisitPayload, updateOwnerVisit } from "../../../shared/api/visits.js";
-import { getVisitDisplay } from "../../../shared/utils/visitStatus.js";
+import { selectPropertyLeads, fetchOwnerLeads, toOwnerLead, updateOwnerLeadStatus, editListingParams } from "../api/owner.js";
+import { fetchAllOwnerVisits, toUiVisit } from "../../../shared/api/visits.js";
+import { getVisitDisplay, isOpenVisitStatus } from "../../../shared/utils/visitStatus.js";
 import {
   isClosedLeadError,
   isLeadClosed,
   leadVisitBlockedReason,
-  ownerRescheduleLabel,
-  ownerRescheduleSuccess,
   ownerVisitErrorMessage,
   proposeVisitForLead,
 } from "../utils/ownerVisits.js";
@@ -51,6 +49,7 @@ import { contactLeadBuyer } from "../utils/contactLeadBuyer.js";
 import StatusBadge from "../components/StatusBadge.js";
 import EmptyState from "../components/EmptyState.js";
 import OwnerSiteVisitModal from "./OwnerSiteVisitModal.js";
+import { isContactDetailsRefusal, KEEP_SHEET_OPEN } from "../utils/contactPrivacy.js";
 import OwnerCloseLeadModal from "./OwnerCloseLeadModal.js";
 import OwnerPropertyDetailModal from "./OwnerPropertyDetailModal.js";
 
@@ -156,15 +155,27 @@ export default function OwnerPropertyLeadsScreen({ route, navigation }) {
   }, [loadLeads]);
 
   const [ownerVisits, setOwnerVisits] = useState([]);
+  // "loading" | "ready" | "error": a proposal is offered only once the
+  // listing's visits are known (an unseen open visit must not get a second).
+  const [visitsState, setVisitsState] = useState("loading");
 
   const loadOwnerVisits = useCallback(() => {
     if (routeListingId == null) {
       setOwnerVisits([]);
+      setVisitsState("ready");
       return;
     }
-    fetchOwnerVisits({ propertyListingId: routeListingId, page: 1, pageSize: 100 }).then(
-      (resp) => setOwnerVisits((resp?.items || []).map(toUiVisit)),
-      () => setOwnerVisits([])
+    setVisitsState((prev) => (prev === "ready" ? prev : "loading"));
+    // Every page for the listing, so no open visit is missed.
+    fetchAllOwnerVisits({ propertyListingId: routeListingId }).then(
+      (resp) => {
+        setOwnerVisits((resp?.items || []).map(toUiVisit));
+        setVisitsState("ready");
+      },
+      () => {
+        setOwnerVisits([]);
+        setVisitsState("error");
+      }
     );
   }, [routeListingId]);
 
@@ -256,7 +267,7 @@ export default function OwnerPropertyLeadsScreen({ route, navigation }) {
   const activeVisitByBuyer = useMemo(() => {
     const map = new Map();
     (ownerVisits || [])
-      .filter((visit) => ["REQUESTED", "PROPOSED", "CONFIRMED"].includes(visit.serverStatus))
+      .filter((visit) => isOpenVisitStatus(visit.serverStatus))
       .forEach((visit) => {
         const key = Number(visit.buyer_user_id);
         const existing = map.get(key);
@@ -432,7 +443,7 @@ export default function OwnerPropertyLeadsScreen({ route, navigation }) {
                 {property.title}
               </Text>
               <Text style={styles.propertyMeta} numberOfLines={1}>
-                {property.locality || "Chennai"} · {formattedPrice}
+                {[property.locality || property.propertyLocality, property.city || property.propertyCity].filter(Boolean).join(", ") || "Location not specified"} · {formattedPrice}
               </Text>
             </View>
             <ChevronRight size={16} color={COLORS.lightText} />
@@ -599,7 +610,14 @@ export default function OwnerPropertyLeadsScreen({ route, navigation }) {
 
                   {/* A new proposal needs a live listing (see
                       leadVisitBlockedReason); otherwise say why instead. */}
-                  {!leadVisit && leadVisitBlockedReason(property, lead) ? (
+                  {/* D2/D3: an open visit has no reschedule and blocks a
+                      second proposal; its actions live on the lead detail
+                      (server flags). Unknown visit state offers nothing. */}
+                  {leadVisit || visitsState === "loading" ? null : visitsState === "error" ? (
+                    <Text style={styles.visitBlockedText}>
+                      Couldn't load this listing's visits, so a new visit can't be proposed yet. Reopen this screen to retry.
+                    </Text>
+                  ) : leadVisitBlockedReason(property, lead) ? (
                     <Text style={styles.visitBlockedText}>
                       {leadVisitBlockedReason(property, lead)}
                     </Text>
@@ -609,13 +627,7 @@ export default function OwnerPropertyLeadsScreen({ route, navigation }) {
                       onPress={() => setSelectedLeadForVisit(lead)}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.scheduleVisitBtnText}>
-                        {!leadVisit
-                          ? "Propose a Visit"
-                          : leadVisit.serverStatus === "REQUESTED"
-                            ? ownerRescheduleLabel("REQUESTED")
-                            : "Update Visit"}
-                      </Text>
+                      <Text style={styles.scheduleVisitBtnText}>Propose a Visit</Text>
                     </TouchableOpacity>
                   )}
                 </TouchableOpacity>
@@ -627,15 +639,12 @@ export default function OwnerPropertyLeadsScreen({ route, navigation }) {
         <View style={{ height: 40 }} />
       </ScrollView>
 
-      {/* Site Visit Modal — reschedules open pre-filled with the visit's own
-          date/time/note (toScheduleModalInitial, §E); proposals start empty. */}
+      {/* Site Visit Modal — a NEW proposal only (no rescheduling; never
+          while this buyer has an open visit on the listing). */}
       {selectedLeadForVisit && (
         <OwnerSiteVisitModal
           visible={!!selectedLeadForVisit}
           lead={selectedLeadForVisit}
-          visit={
-            activeVisitByBuyer.get(Number(selectedLeadForVisit.buyer_user_id)) || null
-          }
           onClose={() => setSelectedLeadForVisit(null)}
           onVisitScheduled={async (leadId, visitDetails) => {
             const lead = selectedLeadForVisit;
@@ -643,36 +652,14 @@ export default function OwnerPropertyLeadsScreen({ route, navigation }) {
               setSelectedLeadForVisit(null);
               return;
             }
-            const existingVisit = lead
-              ? activeVisitByBuyer.get(Number(lead.buyer_user_id))
-              : null;
+            if (lead && activeVisitByBuyer.get(Number(lead.buyer_user_id))) {
+              setSelectedLeadForVisit(null);
+              Alert.alert("Visit Already Open", "This buyer already has an open site visit for this property.");
+              return;
+            }
             try {
-              if (existingVisit && typeof existingVisit.id === "number") {
-                let scheduledAtISO;
-                try {
-                  scheduledAtISO = toVisitPayload({
-                    date: visitDetails?.date || visitDetails?.fullDate,
-                    time: visitDetails?.time,
-                  }).scheduled_at;
-                } catch (error) {
-                  Alert.alert("Invalid Date/Time", error?.message || "Please choose a future date and time.");
-                  return;
-                }
-                // §E: PATCH `note` only when the owner edited it in the
-                // modal — an emptied note is sent as "" (server clears it);
-                // a pure time change never rewrites the shared note.
-                const noteChanged =
-                  String(visitDetails?.note ?? "") !== String(existingVisit.note ?? "");
-                await updateOwnerVisit(existingVisit.id, {
-                  scheduledAtISO,
-                  ...(noteChanged ? { note: visitDetails?.note ?? "" } : {}),
-                });
-                const done = ownerRescheduleSuccess(existingVisit.serverStatus);
-                Alert.alert(done.title, done.message);
-              } else {
-                await proposeVisitForLead(lead, visitDetails);
-                Alert.alert("Visit Proposed", "The buyer can now confirm or decline the proposed time.");
-              }
+              await proposeVisitForLead(lead, visitDetails);
+              Alert.alert("Visit Proposed", "The buyer can now confirm or decline the proposed time.");
               setSelectedLeadForVisit(null);
               loadOwnerVisits();
             } catch (error) {
@@ -684,11 +671,18 @@ export default function OwnerPropertyLeadsScreen({ route, navigation }) {
                 Alert.alert("Invalid Date/Time", error.message);
                 return;
               }
-              const copy = ownerVisitErrorMessage(error, existingVisit ? "reschedule" : "propose");
+              const copy = ownerVisitErrorMessage(error, "propose");
               Alert.alert(copy.title, copy.message);
+              // M9: contact details in the note before the buyer unlocked
+              // this listing: nothing was saved; keep the sheet and the note.
+              if (isContactDetailsRefusal(error)) return KEEP_SHEET_OPEN;
               if (isClosedLeadError(error)) {
                 setSelectedLeadForVisit(null);
                 loadLeads();
+                loadOwnerVisits();
+              } else if (error?.status === 422 || error?.status === 409) {
+                // e.g. a visit was opened meanwhile: show the real state.
+                setSelectedLeadForVisit(null);
                 loadOwnerVisits();
               }
             }
@@ -718,7 +712,7 @@ export default function OwnerPropertyLeadsScreen({ route, navigation }) {
           onClose={() => setShowPropertyModal(false)}
           onEdit={() => {
             setShowPropertyModal(false);
-            navigation.navigate("Add", { editingProperty: property });
+            navigation.navigate("Add", editListingParams(property, 1));
           }}
         />
       )}

@@ -15,7 +15,7 @@ import {
 import COLORS from "../../../shared/constants/colors.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
 import { getRevealedContact, revealContact } from "../../../shared/api/contact.js";
-import { OWNER_NAME_FALLBACK, ownerDialUrl, ownerNameFor, ownerWhatsAppUrl } from "../utils/ownerContact.js";
+import { OWNER_NAME_FALLBACK, contactRevealErrorCopy, ownerDialUrl, ownerNameFor, ownerWhatsAppUrl } from "../utils/ownerContact.js";
 import { isBuyerPlanRequired, BUYER_PLANS_ROUTE } from "../../../shared/api/buyerPlans.js";
 import { isAgentAreaRequired } from "../../../shared/api/dealerAreaPlans.js";
 import { promptAgentUpgrade } from "../../dealerArea/utils/dealerAreaUpgrade.js";
@@ -51,6 +51,18 @@ export function cardSpecs(property) {
     beds: displayCount(property.beds),
     baths: displayCount(property.baths),
   };
+}
+
+export function formatPhotoCountLabel(property) {
+  const count =
+    typeof property?.photoCount === "number" && Number.isFinite(property.photoCount)
+      ? Math.max(0, Math.floor(property.photoCount))
+      : Array.isArray(property?.gallery)
+      ? property.gallery.filter((u) => typeof u === "string" && u.trim() !== "").length
+      : 0;
+  if (count === 0) return "No photos";
+  if (count === 1) return "1 photo";
+  return `${count} photos`;
 }
 
 export default function PropertySearchCard({
@@ -90,10 +102,10 @@ export default function PropertySearchCard({
         />
       </TouchableOpacity>
 
-      {/* 10 Photos Badge in Bottom Right (Matching Image 2) */}
+      {/* Photo Count Badge in Bottom Right */}
       <View style={styles.photoCountBadge}>
         <Text style={styles.photoCountText}>
-          {property.gallery ? `${property.gallery.length} photos` : "10 photos"}
+          {formatPhotoCountLabel(property)}
         </Text>
       </View>
     </View>
@@ -324,12 +336,17 @@ export function useViewNumber({ navigation, requireAuth }) {
   // Contact-reveal state for the open sheet: "idle" | "loading" |
   // "revealed" | "failed" | "login". A number is shown, copied, or dialed
   // only in "revealed", i.e. after the authorized backend call succeeds.
+  // revealError carries the failure's cause (the caught ApiError, or null
+  // when there is nothing genuine to reveal) so the failed note states the
+  // real reason instead of always blaming the connection.
   const [revealState, setRevealState] = useState("idle");
+  const [revealError, setRevealError] = useState(null);
   const revealReq = useRef(0);
 
   const handleViewNumber = (property) => {
     setViewedNumberProperty(property);
     setContact(null);
+    setRevealError(null);
     const backendId = property && property.backendId;
     if (typeof backendId !== "number") {
       // No backend record behind this card: nothing genuine to reveal.
@@ -375,6 +392,7 @@ export function useViewNumber({ navigation, requireAuth }) {
           navigation.navigate(BUYER_PLANS_ROUTE, { reason: "quota" });
           return;
         }
+        setRevealError(e);
         setRevealState("failed");
       }
     );
@@ -398,6 +416,7 @@ export function useViewNumber({ navigation, requireAuth }) {
     revealedPhone: contact ? contact.phone : null,
     ownerName: ownerNameFor(viewedNumberProperty, contact),
     revealState,
+    revealError,
     close: () => setViewedNumberProperty(null),
     handleViewNumber,
     handleLoginFromSheet,
@@ -520,7 +539,9 @@ export function ViewNumberSheet({ state }) {
             </Text>
           ) : state.revealState === "failed" ? (
             <Text style={styles.sheetAvailabilityNote}>
-              The contact number could not be loaded. Check your connection and reopen to retry.
+              {/* The failure's real reason: connection problems say so, a 404
+                  says the number is not offered, a server failure says so. */}
+              {contactRevealErrorCopy(state.revealError).message}
             </Text>
           ) : (
             <Text style={styles.sheetAvailabilityNote}>

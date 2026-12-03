@@ -40,7 +40,7 @@ check("R8 RevaChatbot imports expo-speech", chatbotSource.includes("expo-speech"
 check("R9 RevaChatbot imports expo-audio", chatbotSource.includes("expo-audio"));
 check("R10 RevaChatbot supports push-to-talk microphone", chatbotSource.includes("toggleMicrophone"));
 check("R11 RevaChatbot supports speech playback", chatbotSource.includes("speakWords"));
-check("R12 RevaChatbot renders language switcher", chatbotSource.includes("languageBar"));
+check("R12 RevaChatbot renders language switcher", chatbotSource.includes("langSwitch"));
 
 // 4. Verify App.js integration
 const appSource = readFileSync(join(ROOT, "App.js"), "utf8");
@@ -53,7 +53,8 @@ const headerSource = readFileSync(
   "utf8"
 );
 check("R15 AppBrandHeader shows the RESTAMP wordmark", headerSource.includes("<RestampWordmark"));
-check("R16 AppBrandHeader renders Reva AI shortcut button", headerSource.includes("Reva AI"));
+check("R16 AppBrandHeader keeps the Reva AI integration wiring (the shortcut lives in the chatbot shell now)",
+  headerSource.includes("useReva("));
 
 // 6. Verify backend router voice, transcribe, and Agaram 2.5B model
 const backendRouter = readFileSync(
@@ -62,7 +63,7 @@ const backendRouter = readFileSync(
 );
 check("R17 backend reva router defines POST /chat", backendRouter.includes('@router.post("/chat"'));
 check("R18 backend reva router defines POST /transcribe", backendRouter.includes('@router.post("/transcribe"'));
-check("R19 backend reva router queries Agaram 2.5B", backendRouter.includes("_query_agaram"));
+check("R19 backend reva router queries Agaram 2.5B", backendRouter.includes("_query_provider("));
 check("R20 backend reva router uses Agaram 2.5B model ID", backendRouter.includes("murai-labs/agaram-2.5b-instruct"));
 check("R21 backend reva router includes Agaram crisis safety footer", backendRouter.includes("Tele-MANAS"));
 

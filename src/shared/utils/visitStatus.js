@@ -5,17 +5,34 @@
  * Pure module (no React / react-native imports) so it is unit-tested from
  * scripts/visit-status.test.mjs and reused by StatusBadge.
  *
- * Server statuses (app/services/visits.py) are unchanged:
- * REQUESTED, PROPOSED, CONFIRMED, DECLINED, CANCELLED, COMPLETED.
- * "Rescheduled" is a DISPLAY state only: the visit is open (REQUESTED /
- * PROPOSED / CONFIRMED) and the server reports `rescheduled_at` (set when the
- * time changes, cleared when the status changes). Action buttons must keep
- * following the server status, never the display label.
+ * Server statuses (app/services/visits.py): PENDING (every new visit),
+ * CONFIRMED, REJECTED (a PENDING visit turned down), CANCELLED, COMPLETED,
+ * plus the legacy REQUESTED / PROPOSED / DECLINED rows that predate Phase 5.
+ * Open = PENDING, REQUESTED, PROPOSED, CONFIRMED; the rest are terminal.
+ * "Rescheduled" is a DISPLAY state only, for legacy open rows whose
+ * `rescheduled_at` the server still reports (rescheduling no longer exists).
+ * Action buttons never follow the status or this label: they follow the
+ * server's per-viewer `actions` flags (shared/api/visits.js toUiVisit).
  */
 import COLORS from "../constants/colors";
 
-export const VISIT_STATUSES = ["REQUESTED", "PROPOSED", "CONFIRMED", "DECLINED", "CANCELLED", "COMPLETED"];
-export const OPEN_VISIT_STATUSES = ["REQUESTED", "PROPOSED", "CONFIRMED"];
+export const VISIT_STATUSES = [
+  "PENDING",
+  "REQUESTED",
+  "PROPOSED",
+  "CONFIRMED",
+  "REJECTED",
+  "DECLINED",
+  "CANCELLED",
+  "COMPLETED",
+];
+export const OPEN_VISIT_STATUSES = ["PENDING", "REQUESTED", "PROPOSED", "CONFIRMED"];
+export const TERMINAL_VISIT_STATUSES = ["REJECTED", "DECLINED", "CANCELLED", "COMPLETED"];
+
+/** True for an open visit (a new request on the same listing is blocked). */
+export function isOpenVisitStatus(status) {
+  return OPEN_VISIT_STATUSES.includes(String(status || "").toUpperCase());
+}
 
 // Color roles from the contract. COLORS has no purple token; the purple pair
 // is the one StatusBadge already used for visit accents.
@@ -29,15 +46,23 @@ export const VISIT_TONES = {
 };
 
 // Display key -> tone. Lower-case keys are what StatusBadge receives.
+// PENDING / REJECTED use "visit_"-prefixed keys: StatusBadge also renders
+// LISTING statuses, where "pending" means "PENDING VERIFICATION" and
+// "rejected" a rejected listing — those must never take visit colors.
 export const VISIT_TONE_BY_KEY = {
   rescheduled: "purple",
+  visit_pending: "orange",
   requested: "orange",
   proposed: "orange",
   confirmed: "green",
   declined: "red",
+  visit_rejected: "red",
   cancelled: "grey",
   completed: "blue",
 };
+
+// Server status -> display key (only the two that collide with listing keys differ).
+const DISPLAY_KEY = { PENDING: "visit_pending", REJECTED: "visit_rejected" };
 
 function normalizeStatus(visit) {
   const raw = visit ? visit.serverStatus ?? visit.status : null;
@@ -60,7 +85,7 @@ export function isVisitRescheduled(visit) {
 /**
  * Presentation for one visit, from the viewer's side.
  * @param {object} visit - a toUiVisit() row ({serverStatus, rescheduledAt}) or a raw VisitOut ({status, rescheduled_at})
- * @param {"buyer"|"owner"} viewer
+ * @param {"buyer"|"owner"} viewer - "owner" covers Dealers acting on their own listings
  * @returns {{key: string, label: string, tone: string, color: string, background: string, serverStatus: string|null, isRescheduled: boolean}}
  */
 export function getVisitDisplay(visit, viewer = "owner") {
@@ -70,13 +95,15 @@ export function getVisitDisplay(visit, viewer = "owner") {
     return { key: "unknown", label: "Status unavailable", tone: "grey", ...tone, serverStatus: null, isRescheduled: false };
   }
   const isRescheduled = isVisitRescheduled(visit);
-  const key = isRescheduled ? "rescheduled" : serverStatus.toLowerCase();
+  const key = isRescheduled ? "rescheduled" : DISPLAY_KEY[serverStatus] || serverStatus.toLowerCase();
   const labels = {
     rescheduled: "Rescheduled",
+    visit_pending: viewer === "buyer" ? "Awaiting owner" : "Awaiting your decision",
     requested: viewer === "buyer" ? "Requested" : "Requested by buyer",
     proposed: viewer === "buyer" ? "Awaiting your reply" : "Proposed",
     confirmed: "Confirmed",
     declined: "Declined",
+    visit_rejected: "Rejected",
     cancelled: "Cancelled",
     completed: "Completed",
   };

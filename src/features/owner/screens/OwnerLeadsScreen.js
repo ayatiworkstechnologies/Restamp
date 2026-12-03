@@ -41,15 +41,14 @@ import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
 import LeadSourceBadge from "../components/LeadSourceBadge.js";
 import { useOwner, selectOwnerScopedProperties } from "../context/OwnerContext.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
-import { fetchAllOwnerLeads, toOwnerLead, updateOwnerLeadStatus, fetchAllOwnerListings, toOwnerProperty, pickDefaultLeadProperty, groupOwnerLeads, leadPropertyLabel, leadDateLabel } from "../api/owner.js";
-import { fetchOwnerVisits, toUiVisit, toVisitPayload, updateOwnerVisit } from "../../../shared/api/visits.js";
-import { getVisitDisplay } from "../../../shared/utils/visitStatus.js";
+import { enterBuyerFlow } from "../../../shared/api/users.js";
+import { fetchAllOwnerLeads, toOwnerLead, updateOwnerLeadStatus, fetchAllOwnerListings, toOwnerProperty, pickDefaultLeadProperty, groupOwnerLeads, leadPropertyLabel, leadDateLabel, editListingParams } from "../api/owner.js";
+import { fetchAllOwnerVisits, toUiVisit } from "../../../shared/api/visits.js";
+import { getVisitDisplay, isOpenVisitStatus } from "../../../shared/utils/visitStatus.js";
 import {
   isClosedLeadError,
   isLeadClosed,
   leadVisitBlockedReason,
-  ownerRescheduleLabel,
-  ownerRescheduleSuccess,
   ownerVisitErrorMessage,
   proposeVisitForLead,
 } from "../utils/ownerVisits.js";
@@ -57,6 +56,7 @@ import { contactLeadBuyer } from "../utils/contactLeadBuyer.js";
 import StatusBadge from "../components/StatusBadge.js";
 import EmptyState from "../components/EmptyState.js";
 import OwnerSiteVisitModal from "./OwnerSiteVisitModal.js";
+import { isContactDetailsRefusal, KEEP_SHEET_OPEN } from "../utils/contactPrivacy.js";
 import OwnerCloseLeadModal from "./OwnerCloseLeadModal.js";
 import OwnerPropertyDetailModal from "./OwnerPropertyDetailModal.js";
 
@@ -71,7 +71,8 @@ const LEAD_FILTERS = [
 
 export default function OwnerLeadsScreen({ navigation, route, headerAccessory = null }) {
   const { properties: localProperties, leads, updateLeadStatus } = useOwner();
-  const { user: authUser } = useAuth();
+  const auth = useAuth();
+  const authUser = auth?.user;
   // The owning account: local rows are only used when they belong to the
   // authenticated owner (the backend scopes the server list).
   const ownerUserId = authUser?.id ?? null;
@@ -211,22 +212,29 @@ export default function OwnerLeadsScreen({ navigation, route, headerAccessory = 
 
   const [ownerVisits, setOwnerVisits] = useState([]);
   const [visitsLoading, setVisitsLoading] = useState(false);
+  // True when the listing's visits could not be loaded: a proposal is then
+  // withheld, because an open visit we cannot see must not get a second one.
+  const [visitsError, setVisitsError] = useState(false);
 
   const loadOwnerVisits = useCallback(() => {
     if (selectedListingId == null) {
       setOwnerVisits([]);
       setVisitsLoading(false);
+      setVisitsError(false);
       return;
     }
     setVisitsLoading(true);
-    fetchOwnerVisits({ propertyListingId: selectedListingId, page: 1, pageSize: 100 }).then(
+    // Every page for the listing, so no open visit is missed.
+    fetchAllOwnerVisits({ propertyListingId: selectedListingId }).then(
       (resp) => {
         setOwnerVisits((resp?.items || []).map(toUiVisit));
         setVisitsLoading(false);
+        setVisitsError(false);
       },
       () => {
         setOwnerVisits([]);
         setVisitsLoading(false);
+        setVisitsError(true);
       }
     );
   }, [selectedListingId]);
@@ -320,7 +328,7 @@ export default function OwnerLeadsScreen({ navigation, route, headerAccessory = 
   const activeVisitByBuyer = useMemo(() => {
     const map = new Map();
     (ownerVisits || [])
-      .filter((visit) => ["REQUESTED", "PROPOSED", "CONFIRMED"].includes(visit.serverStatus))
+      .filter((visit) => isOpenVisitStatus(visit.serverStatus))
       .forEach((visit) => {
         const key = Number(visit.buyer_user_id);
         const existing = map.get(key);
@@ -435,11 +443,8 @@ export default function OwnerLeadsScreen({ navigation, route, headerAccessory = 
     );
   };
 
-  const handleSwitchToBuyer = () => {
-    navigation.reset({
-      index: 0,
-      routes: [{ name: "MainTabs" }],
-    });
+  const handleSwitchToBuyer = async () => {
+    await enterBuyerFlow(navigation, auth);
   };
 
   const formattedPrice = selectedProperty
@@ -747,7 +752,14 @@ export default function OwnerLeadsScreen({ navigation, route, headerAccessory = 
                   {/* A new proposal needs a live listing; leads on closed,
                       removed or unverified listings say so instead of
                       offering a button the server must refuse. */}
-                  {!leadVisit && leadVisitBlockedReason(selectedProperty, lead) ? (
+                  {/* D2/D3: an open visit has no reschedule and blocks a
+                      second proposal; its actions live on the lead detail
+                      (server flags). Unknown visit state offers nothing. */}
+                  {leadVisit || visitsLoading ? null : visitsError ? (
+                    <Text style={styles.visitBlockedText}>
+                      Couldn't load this listing's visits, so a new visit can't be proposed yet. Reopen this screen to retry.
+                    </Text>
+                  ) : leadVisitBlockedReason(selectedProperty, lead) ? (
                     <Text style={styles.visitBlockedText}>
                       {leadVisitBlockedReason(selectedProperty, lead)}
                     </Text>
@@ -757,13 +769,7 @@ export default function OwnerLeadsScreen({ navigation, route, headerAccessory = 
                       onPress={() => setSelectedLeadForVisit(lead)}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.scheduleVisitBtnText}>
-                        {!leadVisit
-                          ? "Propose a Visit"
-                          : leadVisit.serverStatus === "REQUESTED"
-                            ? ownerRescheduleLabel("REQUESTED")
-                            : "Update Visit"}
-                      </Text>
+                      <Text style={styles.scheduleVisitBtnText}>Propose a Visit</Text>
                     </TouchableOpacity>
                   )}
                 </TouchableOpacity>
@@ -958,15 +964,12 @@ export default function OwnerLeadsScreen({ navigation, route, headerAccessory = 
         </Pressable>
       </Modal>
 
-      {/* Site Visit Modal — reschedules open pre-filled with the visit's own
-          date/time/note (toScheduleModalInitial); proposals start empty. */}
+      {/* Site Visit Modal — a NEW proposal only (no rescheduling; never
+          while this buyer has an open visit on the listing). */}
       {selectedLeadForVisit && (
         <OwnerSiteVisitModal
           visible={Boolean(selectedLeadForVisit)}
           lead={selectedLeadForVisit}
-          visit={
-            activeVisitByBuyer.get(Number(selectedLeadForVisit.buyer_user_id)) || null
-          }
           onClose={() => setSelectedLeadForVisit(null)}
           onVisitScheduled={async (leadId, visitData) => {
             const lead = selectedLeadForVisit;
@@ -974,35 +977,14 @@ export default function OwnerLeadsScreen({ navigation, route, headerAccessory = 
               setSelectedLeadForVisit(null);
               return;
             }
-            const existingVisit = lead
-              ? activeVisitByBuyer.get(Number(lead.buyer_user_id))
-              : null;
+            if (lead && activeVisitByBuyer.get(Number(lead.buyer_user_id))) {
+              setSelectedLeadForVisit(null);
+              Alert.alert("Visit Already Open", "This buyer already has an open site visit for this property.");
+              return;
+            }
             try {
-              if (existingVisit && typeof existingVisit.id === "number") {
-                let scheduledAtISO;
-                try {
-                  scheduledAtISO = toVisitPayload({
-                    date: visitData?.date || visitData?.fullDate,
-                    time: visitData?.time,
-                  }).scheduled_at;
-                } catch (error) {
-                  Alert.alert("Invalid Date/Time", error?.message || "Please choose a future date and time.");
-                  return;
-                }
-                // §E: PATCH the note only when the owner edited it in the
-                // modal — a pure time change never rewrites the shared note.
-                const noteChanged =
-                  String(visitData?.note ?? "") !== String(existingVisit.note ?? "");
-                await updateOwnerVisit(existingVisit.id, {
-                  scheduledAtISO,
-                  ...(noteChanged ? { note: visitData?.note ?? "" } : {}),
-                });
-                const done = ownerRescheduleSuccess(existingVisit.serverStatus);
-                Alert.alert(done.title, done.message);
-              } else {
-                await proposeVisitForLead(lead, visitData);
-                Alert.alert("Visit Proposed", "The buyer can now confirm or decline the proposed time.");
-              }
+              await proposeVisitForLead(lead, visitData);
+              Alert.alert("Visit Proposed", "The buyer can now confirm or decline the proposed time.");
               setSelectedLeadForVisit(null);
               loadOwnerVisits();
             } catch (error) {
@@ -1014,11 +996,18 @@ export default function OwnerLeadsScreen({ navigation, route, headerAccessory = 
                 Alert.alert("Invalid Date/Time", error.message);
                 return;
               }
-              const copy = ownerVisitErrorMessage(error, existingVisit ? "reschedule" : "propose");
+              const copy = ownerVisitErrorMessage(error, "propose");
               Alert.alert(copy.title, copy.message);
+              // M9: contact details in the note before the buyer unlocked
+              // this listing: nothing was saved; keep the sheet and the note.
+              if (isContactDetailsRefusal(error)) return KEEP_SHEET_OPEN;
               if (isClosedLeadError(error)) {
                 setSelectedLeadForVisit(null);
                 loadLeads();
+                loadOwnerVisits();
+              } else if (error?.status === 422 || error?.status === 409) {
+                // e.g. a visit was opened meanwhile: show the real state.
+                setSelectedLeadForVisit(null);
                 loadOwnerVisits();
               }
             }
@@ -1047,7 +1036,7 @@ export default function OwnerLeadsScreen({ navigation, route, headerAccessory = 
           onClose={() => setShowPropertyDetailModal(false)}
           onEdit={() => {
             setShowPropertyDetailModal(false);
-            navigation.navigate("Add", { editingProperty: selectedProperty });
+            navigation.navigate("Add", editListingParams(selectedProperty, 1));
           }}
         />
       )}

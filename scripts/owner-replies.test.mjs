@@ -20,12 +20,14 @@ process.env.TZ = "Asia/Kolkata";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
 const tmp = mkdtempSync(join(tmpdir(), "owner-replies-test-"));
-copyFileSync(join(SRC, "shared", "api", "client.js"), join(tmp, "client.js"));
+stageRoleDeps(tmp, { buyerModeFile: "roleBuyerMode.js" });
+stageApiClient(tmp);
 copyFileSync(join(SRC, "shared", "api", "mappers.js"), join(tmp, "mappers.js"));
 const fixImports = (text) =>
   text
@@ -35,6 +37,7 @@ const fixImports = (text) =>
 writeFileSync(join(tmp, "owner.js"), fixImports(readFileSync(join(SRC, "features", "owner", "api", "owner.js"), "utf8")));
 writeFileSync(join(tmp, "enquiries.js"), fixImports(readFileSync(join(SRC, "features", "buyer", "api", "enquiries.js"), "utf8")));
 writeFileSync(join(tmp, "buyerMode.js"), "export const withBuyerMode = (fn) => fn();\n");
+applyRoleImports(tmp, ["owner.js"]);
 const owner = await import(join(tmp, "owner.js"));
 const enquiries = await import(join(tmp, "enquiries.js"));
 const client = await import(join(tmp, "client.js"));
@@ -305,13 +308,14 @@ check(
       !catchBlock.includes("setReplyText(");
   })()
 );
+// Redesigned lead detail (fc9f54a): same intent, current markup.
 check(
   "W4 sending disables the button and the input; a second tap returns early",
   handler.includes("if (replySending) return;") &&
     detailSrc.includes("disabled={!replyText.trim() || replySending}") &&
     detailSrc.includes("editable={!replySending}") &&
-    detailSrc.includes('{replySending ? "Sending…" : "Send Reply"}')
-);
+    /\{replySending \? \(\s*<ActivityIndicator/.test(detailSrc)
+)
 check(
   "W5 a closed lead shows no reply box",
   /lead\.status === "closed" \?\s*\(\s*<Text[^>]*>\s*This lead is closed, so replies are turned off\./.test(detailSrc)
@@ -321,10 +325,11 @@ check(
   detailSrc.includes("{leadMessageSenderLabel(entry.sender)}") && !detailSrc.includes(">Buyer Messages<")
 );
 check(
-  "W7 the reply box reuses the existing note box, input and button styles",
-  /style=\{\[styles\.noteInputBox, styles\.replyBox\]\}/.test(detailSrc) &&
-    detailSrc.includes("styles.saveNoteBtnDisabled") && detailSrc.includes("<Send size={14}")
-);
+  "W7 the reply box uses the conversation card's input and send button, disabled while empty or sending",
+  detailSrc.includes("style={styles.rReplyBox}") && detailSrc.includes("style={styles.rReplyInput}") &&
+    detailSrc.includes("styles.rSendBtnDisabled") && detailSrc.includes("<Send size={16}") &&
+    detailSrc.includes('accessibilityLabel="Send reply"')
+)
 check(
   "W8 the buyer thread labels messages from the sender, never a hard-coded 'You'",
   savedSrc.includes("{enquirySenderLabel(m.sender)} · {m.timestamp}") && !savedSrc.includes("You · {m.timestamp}")

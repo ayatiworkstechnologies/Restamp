@@ -309,7 +309,7 @@ export default function AgentLocationSelectScreen({ route, navigation, onTrialSt
         if (onTrialStarted) {
           onTrialStarted(server);
         } else {
-          navigation.navigate("AgentNavigator");
+          navigation.navigate("DealerNavigator", { screen: "Dashboard" });
         }
       })
       .catch((e) => {

@@ -14,6 +14,7 @@
 // AccountScreen) import React and cannot run in this harness; their honesty
 // is guarded by source-text assertions below plus inspection and
 // `npm run build:web` (Metro parse). Stated here, not overstated.
+import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -23,7 +24,8 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
 const BUYER_API = join(ROOT, "..", "src", "features", "buyer", "api");
 const tmp = mkdtempSync(join(tmpdir(), "buyer-history-test-"));
-for (const f of ["client.js", "mappers.js"]) {
+stageApiClient(tmp);
+for (const f of ["mappers.js"]) {
   copyFileSync(join(SHARED_API, f), join(tmp, f));
 }
 for (const f of ["saved.js", "enquiries.js", "buyerMode.js", "buyerModeCore.js"]) {
@@ -274,8 +276,8 @@ check(
 );
 check(
   "M3 dead screens stay unregistered (no nav change)",
-  !appNavSrc.includes("MessageScreen") &&
-    !appNavSrc.includes("AccountScreen") &&
+  !/\bMessageScreen\b/.test(appNavSrc) &&
+    !/\bAccountScreen\b/.test(appNavSrc) &&
     appNavSrc.includes('name="Enquiries"')
 );
 
@@ -299,11 +301,12 @@ check(
       ownerApiSrc.includes("selectPropertyLeads") &&
       ownerApiSrc.includes("sumOwnerMetrics")
   );
+  const apiCfgSrc = src("src/config/api.js");
   check(
     "P3 API-URL config intact",
     clientSrc.includes("resolveApiBaseUrl") &&
       clientSrc.includes("isLocalHostUrl") &&
-      clientSrc.includes("DEFAULT_PROD_API_URL")
+      apiCfgSrc.includes("EXPO_PUBLIC_API_BASE_URL")
   );
 }
 

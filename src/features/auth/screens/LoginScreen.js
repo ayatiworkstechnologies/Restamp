@@ -41,9 +41,16 @@ import {
   maxPhoneDigits,
 } from "../phone.js";
 import { planLoginResume } from "../requireAuth.js";
-import { fetchAgentPlan } from "../../../shared/api/dealerAreaPlans.js";
+import { setMyRole } from "../../../shared/api/users.js";
+import {
+  buildRoleResetState,
+  navigatorForRole,
+  normalizeRoleCode,
+  resolvePostLoginDecision,
+  routeTargetForRole,
+} from "../loginRouting.js";
+import RoleSelectionView from "../components/RoleSelectionView.js";
 import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
-import { AGENT_UPGRADE_ROUTE, AGENT_UPGRADE_PARAMS } from "../../dealerArea/utils/dealerAreaUpgrade.js";
 import RestampLoginLogo from "../../../shared/components/RestampLoginLogo.js";
 
 // Development OTP code chip: appears only when the backend returned a code
@@ -145,9 +152,10 @@ export default function LoginScreen({ navigation }) {
   const keyboardVerticalOffset =
     insets.bottom > 0 ? insets.bottom + 16 : 20;
   const {
+    visitedRoles,
     loginWithToken,
-    saveProfileName,
-    saveProfileEmail,
+    completeOnboarding,
+    refreshMe,
     consumePendingAction,
     clearPendingAction,
   } = useAuth();
@@ -183,9 +191,11 @@ export default function LoginScreen({ navigation }) {
   const [email, setEmail] = useState("");
   const [emailFocused, setEmailFocused] = useState(false);
   const [emailTouched, setEmailTouched] = useState(false);
-  // Intended journey for a new account — only decides the next screen; it
-  // never removes or replaces another role on the account.
+  // Intended journey for a brand-new user (one initial role selected in Step 3).
   const [intendedRole, setIntendedRole] = useState("buyer");
+  // Returning users with multiple unlocked roles pick one in Step 4.
+  const [availableLoginRoles, setAvailableLoginRoles] = useState([]);
+  const [selectedLoginRole, setSelectedLoginRole] = useState("BUYER");
 
   // Timer for resend OTP
   const [timer, setTimer] = useState(30);
@@ -257,28 +267,21 @@ export default function LoginScreen({ navigation }) {
     }
   }, [step]);
 
-  // Server role of the account that just signed in. OWNER means the account
-  // was last used in owner mode (e.g. after the owner plan flow), so it lands
-  // on the Owner dashboard instead of buyer Home.
+  // Server role of the account that just signed in.
   const loginRoleRef = useRef(null);
-  // True when the account has an active, server-saved agent plan: it then
-  // lands on the Agent dashboard (checked after every successful login).
-  const hasAgentPlanRef = useRef(false);
-  // Agent role hidden: an area plan that comes with a Dealer plan lands on
-  // the Dealer page instead; a pure agent plan is ignored.
-  const hasDealerAreaPlanRef = useRef(false);
-  const loadAgentPlanFlag = async () => {
-    hasAgentPlanRef.current = false;
-    hasDealerAreaPlanRef.current = false;
-    if (!AGENT_MODULE_ENABLED) return;
-    const plan = await fetchAgentPlan();
-    hasAgentPlanRef.current = !!plan && AGENT_ROLE_VISIBLE;
-    // Agent role hidden: every BROKER plan is a Dealer plan on this backend
-    // (no separate is_dealer flag).
-    hasDealerAreaPlanRef.current = !!plan && !AGENT_ROLE_VISIBLE;
+
+  const navigateToRoleApp = (role) => {
+    loginSucceededRef.current = true;
+    const dest = buildRoleResetState(role, { visitedRoles });
+    if (navigation?.reset) {
+      navigation.reset(dest);
+      return;
+    }
+    const topRoute = dest.routes[dest.index];
+    navigation?.navigate(topRoute.name, topRoute.params);
   };
 
-  const enterAfterLogin = () => {
+  const enterAfterLogin = async (userObj) => {
     loginSucceededRef.current = true;
     let continuation = null;
     try {
@@ -305,46 +308,28 @@ export default function LoginScreen({ navigation }) {
       plan.action();
       return;
     }
-    if (hasDealerAreaPlanRef.current) {
-      if (navigation?.reset) {
-        navigation.reset({ index: 1, routes: [{ name: "MainTabs" }, { name: "DealerNavigator" }] });
-      } else {
-        navigation?.navigate("DealerNavigator");
-      }
+
+    const decision = resolvePostLoginDecision({
+      isProfileComplete: true,
+      availableRoles: userObj?.available_roles,
+      currentRole: userObj?.role,
+    });
+    if (decision.step === "select_role") {
+      setAvailableLoginRoles(decision.roles);
+      setSelectedLoginRole(decision.defaultRole);
+      setStep(4);
       return;
     }
-    if (hasAgentPlanRef.current) {
-      // Buyer tabs stay underneath so leaving agent mode still works.
-      if (navigation?.reset) {
-        navigation.reset({
-          index: 1,
-          routes: [{ name: "MainTabs" }, { name: "AgentNavigator", params: { screen: "Dashboard" } }],
-        });
-      } else {
-        navigation?.navigate("AgentNavigator", { screen: "Dashboard" });
+    const targetRole = decision.role || "BUYER";
+    if (userObj?.role !== targetRole) {
+      try {
+        await setMyRole(targetRole);
+        await refreshMe();
+      } catch {
+        // Navigate to target experience even if mode sync falls back cleanly
       }
-      return;
     }
-    if (loginRoleRef.current === "OWNER") {
-      // Buyer tabs stay underneath so leaving owner mode still works.
-      if (navigation?.reset) {
-        navigation.reset({
-          index: 1,
-          routes: [{ name: "MainTabs" }, { name: "OwnerNavigator", params: { screen: "Dashboard" } }],
-        });
-      } else {
-        navigation?.navigate("OwnerNavigator", { screen: "Dashboard" });
-      }
-      return;
-    }
-    if (navigation?.reset) {
-      navigation.reset({
-        index: 0,
-        routes: [{ name: "MainTabs" }],
-      });
-    } else {
-      navigation?.navigate("MainTabs");
-    }
+    navigateToRoleApp(targetRole);
   };
 
   const otpErrorMessage = (e) => {
@@ -438,11 +423,12 @@ export default function LoginScreen({ navigation }) {
       const userObj = await loginWithToken(tokenResp.access_token, {
         phone: fullPhone(),
         countryCode: selectedCountry.code,
+        refreshToken: tokenResp.refresh_token ?? null,
+        expiresIn: tokenResp.expires_in ?? null,
       });
       loginRoleRef.current = userObj?.role ?? null;
-      await loadAgentPlanFlag();
       if (userObj && userObj.isProfileComplete) {
-        enterAfterLogin();
+        await enterAfterLogin(userObj);
       } else {
         setFullName([userObj?.firstName, userObj?.lastName].filter(Boolean).join(" "));
         if (userObj?.email) setEmail(userObj.email);
@@ -560,40 +546,6 @@ export default function LoginScreen({ navigation }) {
     }
   };
 
-  // After the name: Buyer enters the app; Owner / Agent open their existing
-  // plan screens with Buyer Home underneath (no access is granted here).
-  const enterIntendedRole = () => {
-    if (intendedRole === "dealer") {
-      // Dealer: open the Menu's Dealer Plan tab (no access is granted here).
-      loginSucceededRef.current = true;
-      try {
-        clearPendingAction();
-      } catch {
-        // ignore
-      }
-      navigation.reset({
-        index: 0,
-        routes: [{ name: "MainTabs", params: { screen: "Menu", params: { initialTab: "dealer" } } }],
-      });
-      return;
-    }
-    if (intendedRole === "owner" || (intendedRole === "agent" && AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE)) {
-      loginSucceededRef.current = true;
-      try {
-        clearPendingAction();
-      } catch {
-        // ignore
-      }
-      const planRoute =
-        intendedRole === "owner"
-          ? { name: "OwnerPlans" }
-          : { name: AGENT_UPGRADE_ROUTE, params: AGENT_UPGRADE_PARAMS };
-      navigation.reset({ index: 1, routes: [{ name: "MainTabs" }, planRoute] });
-      return;
-    }
-    enterAfterLogin();
-  };
-
   const handleNameSubmit = async () => {
     const parts = fullName.trim().split(/\s+/).filter(Boolean);
     if (parts.length === 0) {
@@ -607,37 +559,47 @@ export default function LoginScreen({ navigation }) {
       setEmailTouched(true);
       return;
     }
+    const selectedRole = normalizeRoleCode(intendedRole) || "BUYER";
     setBusy(true);
     try {
-      await saveProfileName(trimmedFirst, trimmedLast);
-      if (trimmedEmail) {
-        try {
-          await saveProfileEmail(trimmedEmail);
-        } catch (e) {
-          // Name is saved; email is optional — tell the user, don't block.
-          Alert.alert(
-            "Email Not Saved",
-            e && e.status === 409
-              ? "That email is already used by another account. You can add a different one later in Profile."
-              : "We couldn't save your email. You can add it later in Profile."
-          );
-        }
+      await completeOnboarding({
+        firstName: trimmedFirst,
+        lastName: trimmedLast,
+        email: trimmedEmail || null,
+        role: selectedRole,
+      });
+      try {
+        clearPendingAction();
+      } catch {
+        // ignore
       }
-      enterIntendedRole();
+      navigateToRoleApp(selectedRole);
     } catch (e) {
       Alert.alert(
-        "Could Not Save Profile",
-        "Failed to save your profile name. Please try again."
+        "Could Not Complete Registration",
+        e && e.status === 409 && String(e?.data?.detail || "").toLowerCase().includes("email")
+          ? "That email is already used by another account. Please enter another email or leave it blank."
+          : "Failed to save your details. Please try again."
       );
     } finally {
       setBusy(false);
     }
   };
 
-  // Skip the name for now (the session is already valid); it is asked
-  // again on the next login until a name is saved.
-  const handleNameSkip = () => {
-    enterIntendedRole();
+  const handleRoleSelectSubmit = async () => {
+    if (!selectedLoginRole || busy) return;
+    setBusy(true);
+    try {
+      if (loginRoleRef.current !== selectedLoginRole) {
+        await setMyRole(selectedLoginRole);
+        await refreshMe();
+      }
+      navigateToRoleApp(selectedLoginRole);
+    } catch {
+      Alert.alert("Role Switch Failed", "Could not open the selected experience. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleSkip = () => {
@@ -1003,13 +965,6 @@ export default function LoginScreen({ navigation }) {
                 <ChevronLeft size={26} color="#0F172A" />
               </TouchableOpacity>
               <View style={{ flex: 1 }} />
-              <TouchableOpacity
-                onPress={handleNameSkip}
-                activeOpacity={0.7}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              >
-                <Text style={styles.lgSkipText}>Skip</Text>
-              </TouchableOpacity>
             </View>
 
             <ScrollView
@@ -1118,6 +1073,23 @@ export default function LoginScreen({ navigation }) {
               </TouchableOpacity>
             </View>
           </KeyboardAvoidingView>
+        )}
+
+        {/* ======================================================== */}
+        {/* STEP 4: ROLE SELECTION (MULTI-ROLE RETURNING ACCOUNTS)   */}
+        {/* ======================================================== */}
+        {step === 4 && (
+          <RoleSelectionView
+            title="Choose how to continue"
+            subtitle="Select the RESTAMP experience you want to open."
+            roles={availableLoginRoles}
+            selectedRole={selectedLoginRole}
+            onSelectRole={setSelectedLoginRole}
+            onBack={() => setStep(2)}
+            onContinue={handleRoleSelectSubmit}
+            busy={busy}
+            busyLabel="Opening..."
+          />
         )}
       </View>
 

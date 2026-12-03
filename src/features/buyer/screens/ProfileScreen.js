@@ -6,11 +6,9 @@ import {
   StatusBar,
   TouchableOpacity,
   Alert,
-  Modal,
-  TextInput,
   Platform,
 } from "react-native";
-import { ScrollView, KeyboardAvoidingView } from "../../../shared/components/KeyboardSafe.js";
+import { ScrollView } from "../../../shared/components/KeyboardSafe.js";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   User,
@@ -20,6 +18,7 @@ import {
   Heart,
   MessageSquare,
   Bell,
+  Mail,
   Globe,
   HelpCircle,
   FileCheck,
@@ -44,22 +43,27 @@ import { useOwner } from "../../owner/context/OwnerContext.js";
 import { useAgent } from "../../dealerArea/context/DealerAreaContext.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import { getAuthTokenSync } from "../../../shared/api/client.js";
-import { enterOwnerFlow } from "../../../shared/api/users.js";
+import { enterDealerFlow, enterOwnerFlow } from "../../../shared/api/users.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import { fetchMyEnquiries } from "../api/enquiries.js";
-import { fetchMyBuyerPlan, BUYER_PLANS_ROUTE } from "../../../shared/api/buyerPlans.js";
+import { BUYER_PLANS_ROUTE } from "../../../shared/api/buyerPlans.js";
+import { fetchContactCredits } from "../../../shared/api/contact.js";
 import { linkGoogleAccount } from "../../auth/api/auth.js";
 // No ".js" extension so Metro picks GoogleSignInButton.web.js on web.
 import GoogleSignInButton from "../../auth/components/GoogleSignInButton";
 import ConfirmationModal from "../../owner/components/ConfirmationModal.js";
+import EditProfileModal from "../../../shared/components/EditProfileModal.js";
 import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
+import { useEmailStatus } from "../../../shared/data/useEmailStatus.js";
+import { emailHeaderText } from "../../../shared/data/emailCore.js";
 
 export default function ProfileScreen({ navigation }) {
   const nav = useNavigation() || navigation;
   const { wishlist, wishlistSynced, refreshWishlist } = useWishlist();
   const { subscription } = useOwner();
   const { agentPlan, hasActivePlan, selectedLocalities } = useAgent();
-  const { user: authUser, logout, refreshMe, saveProfileName, saveProfileEmail } = useAuth();
+  const { user: authUser, logout, refreshMe } = useAuth();
+  const { status: emailStatus } = useEmailStatus();
   const authForOwnerEntry = { user: authUser, refreshMe };
   const [switchingOwner, setSwitchingOwner] = useState(false);
   // Owner entry is protected (Change 2): guests log in first, then resume.
@@ -82,7 +86,7 @@ export default function ProfileScreen({ navigation }) {
     );
 
   const handleSwitchToAgent = () => {
-    nav.navigate("AgentNavigator");
+    enterDealerFlow(nav, authForOwnerEntry, "Dashboard");
   };
 
   const handleManageOwnerPlan = () => {
@@ -107,9 +111,8 @@ export default function ProfileScreen({ navigation }) {
   // stale JWT claim) so the badge below always reflects the live role.
   const [authed, setAuthed] = useState(false);
   const [enquiriesTotal, setEnquiriesTotal] = useState(null);
-  // View Number balance from the server's buyer plan (free 3, or the paid
-  // plan's quota). Refreshed on focus so a purchase or reveal shows at once.
-  const [buyerPlan, setBuyerPlan] = useState(null);
+  // Contact credits balance (3 lifetime free + purchased balance; never expires).
+  const [contactCredits, setContactCredits] = useState(null);
   const isBuyerRole = authUser?.role === "BUYER";
   useFocusEffect(
     useCallback(() => {
@@ -122,9 +125,9 @@ export default function ProfileScreen({ navigation }) {
       refreshMe().catch(() => {});
       if (isBuyerRole) {
         refreshWishlist().catch(() => {});
-        fetchMyBuyerPlan().then(
-          (plan) => {
-            if (!cancelled) setBuyerPlan(plan || null);
+        fetchContactCredits().then(
+          (cc) => {
+            if (!cancelled) setContactCredits(cc || null);
           },
           () => {}
         );
@@ -137,7 +140,7 @@ export default function ProfileScreen({ navigation }) {
       } else if (!cancelled) {
         // Non-buyer role: drop any stale buyer count instead of showing it.
         setEnquiriesTotal(null);
-        setBuyerPlan(null);
+        setContactCredits(null);
       }
       return () => {
         cancelled = true;
@@ -160,9 +163,6 @@ export default function ProfileScreen({ navigation }) {
   });
 
   const [isEditing, setIsEditing] = useState(false);
-  const [editName, setEditName] = useState(userProfile.name);
-  const [editPhone, setEditPhone] = useState(userProfile.phone);
-  const [editEmail, setEditEmail] = useState(userProfile.email);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
 
   // Google account linking (web-only GIS button; phone session JWT is sent
@@ -234,7 +234,7 @@ export default function ProfileScreen({ navigation }) {
     if (switchingOwner) return;
     setSwitchingOwner(true);
     try {
-      await enterOwnerFlow(nav, authForOwnerEntry, "Profile");
+      await enterOwnerFlow(nav, authForOwnerEntry, "Dashboard");
     } finally {
       setSwitchingOwner(false);
     }
@@ -332,12 +332,7 @@ export default function ProfileScreen({ navigation }) {
           <View style={styles.profileInfo}>
             <TouchableOpacity
               style={styles.nameRow}
-              onPress={() => {
-                setEditName(userProfile.name);
-                setEditPhone(userProfile.phone);
-                setEditEmail(userProfile.email);
-                setIsEditing(true);
-              }}
+              onPress={() => setIsEditing(true)}
               activeOpacity={0.7}
             >
               <Text style={styles.ownerName}>{userProfile.name}</Text>
@@ -348,7 +343,7 @@ export default function ProfileScreen({ navigation }) {
             ) : (
               <Text style={styles.phoneText}>Phone not available</Text>
             )}
-            {userProfile.email ? <Text style={styles.emailText}>{userProfile.email}</Text> : null}
+            <Text style={styles.emailText}>{emailHeaderText(emailStatus, "Email not available")}</Text>
 
             {authUser?.role === "OWNER" && (
               <View style={styles.verifiedBadge}>
@@ -360,26 +355,32 @@ export default function ProfileScreen({ navigation }) {
         </View>
 
 
-        {/* VIEW NUMBER BALANCE (buyer plan) */}
-        {authed && isBuyerRole && buyerPlan ? (() => {
-          const unlimited = buyerPlan.lead_limit == null;
-          const remaining = unlimited ? null : buyerPlan.leads_remaining ?? 0;
-          const limit = buyerPlan.lead_limit;
-          const used = buyerPlan.leads_used ?? 0;
-          const pct = unlimited || !limit ? 1 : Math.max(0, Math.min(1, remaining / limit));
-          const until = buyerPlan.valid_until
-            ? new Date(buyerPlan.valid_until).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
-            : null;
+        {/* CONTACT CREDITS BALANCE (non-expiring 3 lifetime free + purchased) */}
+        {authed && isBuyerRole && contactCredits ? (() => {
+          const legacy = contactCredits.legacy_plan;
+          const unlimited = Boolean(legacy && legacy.lead_limit == null);
+          const freeRem = contactCredits.free_unlocks_remaining ?? 0;
+          const paidRem = contactCredits.credit_balance ?? 0;
+          const remaining = contactCredits.total_credits_remaining ?? (freeRem + paidRem);
+          const granted =
+            contactCredits.total_credits_granted ??
+            ((contactCredits.free_unlocks_total ?? 3) + (contactCredits.purchased_credits_total ?? 0));
+          const used =
+            contactCredits.total_credits_used ??
+            ((contactCredits.free_unlocks_used ?? 0) + (contactCredits.purchased_credits_used ?? 0));
+          const pct = unlimited || !granted ? 1 : Math.max(0, Math.min(1, remaining / granted));
           return (
             <View style={styles.menuGroup}>
-              <Text style={styles.groupHeading}>VIEW NUMBER BALANCE</Text>
+              <Text style={styles.groupHeading}>CONTACT CREDITS</Text>
               <View style={styles.balanceRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.balanceBig}>
-                    {unlimited ? "Unlimited" : `${remaining} of ${limit}`}
+                    {unlimited ? "Unlimited" : `${remaining} ${remaining === 1 ? "credit" : "credits"} left`}
                   </Text>
                   <Text style={styles.balanceSub}>
-                    {unlimited ? "owner numbers" : "owner numbers left"} · {buyerPlan.plan_name}
+                    {unlimited
+                      ? `owner numbers · ${legacy.plan_name}`
+                      : `${freeRem} free · ${paidRem} purchased`}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -388,7 +389,7 @@ export default function ProfileScreen({ navigation }) {
                   activeOpacity={0.85}
                 >
                   <Text style={styles.balanceBtnText}>
-                    {buyerPlan.is_free || (!unlimited && remaining === 0) ? "Get more" : "Plans"}
+                    {!unlimited && remaining === 0 ? "Get more" : "Plans"}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -396,7 +397,9 @@ export default function ProfileScreen({ navigation }) {
                 <View style={[styles.balanceFill, { width: `${Math.round(pct * 100)}%` }, !unlimited && remaining === 0 && styles.balanceFillEmpty]} />
               </View>
               <Text style={styles.balanceMeta}>
-                {used} used{until ? ` · ${buyerPlan.is_free ? "resets" : "valid until"} ${until}` : ""}
+                {unlimited
+                  ? `${legacy.leads_used ?? 0} used`
+                  : `${used} used · ${contactCredits.purchased_credits_total ?? 0} purchased total · Credits never expire`}
               </Text>
             </View>
           );
@@ -408,12 +411,7 @@ export default function ProfileScreen({ navigation }) {
 
           <TouchableOpacity
             style={styles.menuRow}
-            onPress={() => {
-              setEditName(userProfile.name);
-              setEditPhone(userProfile.phone);
-              setEditEmail(userProfile.email);
-              setIsEditing(true);
-            }}
+            onPress={() => setIsEditing(true)}
             activeOpacity={0.7}
           >
             <View style={styles.menuLeft}>
@@ -552,13 +550,13 @@ export default function ProfileScreen({ navigation }) {
 
           <TouchableOpacity
             style={styles.menuRow}
-            onPress={() => nav.navigate("Login")}
+            onPress={() => nav.navigate("SwitchAccount")}
             activeOpacity={0.7}
           >
             <View style={styles.menuLeft}>
               <User size={18} color="#334155" style={styles.menuIcon} />
               <Text style={styles.menuLabel}>
-                Phone Login / Switch Account
+                Switch Account
               </Text>
             </View>
             <ChevronRight size={16} color="#94A3B8" />
@@ -572,6 +570,18 @@ export default function ProfileScreen({ navigation }) {
             <View style={styles.menuLeft}>
               <Bell size={18} color="#334155" style={styles.menuIcon} />
               <Text style={styles.menuLabel}>Notifications</Text>
+            </View>
+            <ChevronRight size={16} color="#94A3B8" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={() => navigation.navigate("EmailSettings")}
+            activeOpacity={0.7}
+          >
+            <View style={styles.menuLeft}>
+              <Mail size={18} color="#334155" style={styles.menuIcon} />
+              <Text style={styles.menuLabel}>Email & notifications</Text>
             </View>
             <ChevronRight size={16} color="#94A3B8" />
           </TouchableOpacity>
@@ -669,109 +679,18 @@ export default function ProfileScreen({ navigation }) {
         onCancel={() => setShowLogoutModal(false)}
       />
 
-      {/* Edit Profile Modal */}
-      <Modal
+      {/* Shared Edit Profile Modal */}
+      <EditProfileModal
         visible={isEditing}
-        animationType="fade"
-        transparent={true}
-        onRequestClose={() => setIsEditing(false)}
-      >
-        <KeyboardAvoidingView
-          behavior="padding"
-          style={styles.modalBackdrop}
-        >
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Edit Profile</Text>
-              <TouchableOpacity
-                onPress={() => setIsEditing(false)}
-                style={styles.modalCloseBtn}
-              >
-                <X size={20} color="#64748B" />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Full Name</Text>
-              <TextInput
-                style={styles.textInput}
-                value={editName}
-                onChangeText={setEditName}
-                placeholder="Enter your name"
-                placeholderTextColor="#94A3B8"
-                underlineColorAndroid="transparent"
-              />
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Phone Number</Text>
-              <TextInput
-                style={styles.textInput}
-                value={editPhone}
-                onChangeText={setEditPhone}
-                placeholder="Enter your phone number"
-                placeholderTextColor="#94A3B8"
-                keyboardType="phone-pad"
-                underlineColorAndroid="transparent"
-              />
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Email Address</Text>
-              <TextInput
-                style={styles.textInput}
-                value={editEmail}
-                onChangeText={setEditEmail}
-                placeholder="Enter your email address"
-                placeholderTextColor="#94A3B8"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                underlineColorAndroid="transparent"
-              />
-            </View>
-
-            <View style={styles.modalBtnRow}>
-              <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setIsEditing(false)}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.modalSaveBtn}
-                onPress={async () => {
-                  const updatedName = editName.trim() || userProfile.name;
-                  const updatedPhone = editPhone.trim() || userProfile.phone;
-                  const updatedEmail = editEmail.trim() || userProfile.email;
-                  setUserProfile((prev) => ({
-                    ...prev,
-                    name: updatedName,
-                    phone: updatedPhone,
-                    email: updatedEmail,
-                  }));
-                  if (saveProfileName && updatedName && updatedName !== authUser?.name) {
-                    const parts = updatedName.split(/\s+/);
-                    saveProfileName(parts[0], parts.slice(1).join(" ")).catch(() => {});
-                  }
-                  const typedEmail = editEmail.trim();
-                  if (saveProfileEmail && typedEmail !== (authUser?.email || "")) {
-                    try {
-                      await saveProfileEmail(typedEmail);
-                    } catch (e) {
-                      Alert.alert("Could Not Save Email", "Please enter a valid email address.");
-                      return;
-                    }
-                  }
-                  setIsEditing(false);
-                }}
-              >
-                <Text style={styles.modalSaveText}>Save Changes</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        onClose={() => setIsEditing(false)}
+        emailStatus={emailStatus}
+        currentName={userProfile.name}
+        phone={userProfile.phone}
+        onManageEmail={() => {
+          setIsEditing(false);
+          navigation.navigate("EmailSettings");
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -1043,6 +962,22 @@ const styles = StyleSheet.create({
     outlineStyle: "none",
     outlineWidth: 0,
     outlineColor: "transparent",
+  },
+  emailManageBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  emailManageValue: {
+    flex: 1,
+    fontSize: 14,
+    color: COLORS.textDark,
+    marginRight: 10,
+  },
+  emailManageAction: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.primary,
   },
   modalBtnRow: {
     flexDirection: "row",

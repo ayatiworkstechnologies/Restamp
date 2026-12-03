@@ -1,10 +1,47 @@
-import React, { createContext, useCallback, useContext, useEffect, useState, useMemo } from "react";
-import { fetchMe, updateProfileName, updateProfileEmail } from "../api/auth.js";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState, useMemo } from "react";
+import {
+  completeRegistration,
+  fetchMe,
+  logoutServerSession,
+  refreshAuthToken,
+  updateProfileName,
+  updateProfileEmail,
+} from "../api/auth.js";
 import { setMyRole } from "../../../shared/api/users.js";
-import { getAuthTokenSync, setAuthToken, setUnauthorizedHandler } from "../../../shared/api/client.js";
-import { invalidateBuyerMode, noteServerRole } from "../../buyer/api/buyerMode.js";
+import {
+  apiGetAuth,
+  getAuthTokenSync,
+  setAuthToken,
+  setRefreshSessionHandler,
+  setUnauthorizedHandler,
+} from "../../../shared/api/client.js";
+import {
+  getRoleEpoch,
+  invalidateBuyerMode,
+  noteServerRole,
+  noteServerRoleIfCurrent,
+  subscribeServerRole,
+} from "../../buyer/api/buyerMode.js";
 import { createContinuationStore } from "../continuation.js";
+import { createSessionLifecycle } from "../session.js";
+import {
+  clearAuthSession,
+  isTokenExpiringSoon,
+  loadAuthSession,
+  loadRoleVisits,
+  markRoleVisited as persistRoleVisited,
+  mergeRoleVisits,
+  saveAuthSession,
+  updateAuthSessionMeta,
+  updateAuthTokens,
+} from "../authStorage.js";
 import { resetToLogin } from "../../../shared/navigation/navRef.js";
+import { clearNotificationSession } from "../../../shared/data/notificationsStore.js";
+import {
+  clearPushSession,
+  deactivatePushForLogout,
+  preparePushLogout,
+} from "../../../shared/data/pushStore.js";
 
 const AuthContext = createContext();
 
@@ -28,24 +65,39 @@ function parseName(displayName) {
 }
 
 function toUser(me, local) {
-  const phone = (local && local.phone) || (me.display_name && me.display_name.startsWith("+") ? me.display_name : "");
+  const phone =
+    (me && me.phone) ||
+    (local && local.phone) ||
+    (me.display_name && me.display_name.startsWith("+") ? me.display_name : "");
   const parsed = parseName(me.display_name);
   const firstName = (local && local.firstName) || parsed.firstName;
   const lastName = (local && local.lastName) || parsed.lastName;
-  const isProfileComplete = Boolean(
-    me.display_name &&
-      !me.display_name.startsWith("+") &&
-      me.display_name !== phone &&
-      me.display_name.trim().length > 0
-  );
+  const isProfileComplete =
+    typeof me.profile_completed === "boolean"
+      ? me.profile_completed
+      : Boolean(
+          me.display_name &&
+            !me.display_name.startsWith("+") &&
+            me.display_name !== phone &&
+            me.display_name.trim().length > 0
+        );
   const name = isProfileComplete
     ? me.display_name
     : `${firstName} ${lastName}`.trim() || phone || "User";
+  const availableRoles =
+    Array.isArray(me.available_roles) && me.available_roles.length > 0
+      ? me.available_roles
+      : Array.isArray(me.capabilities?.available_roles) && me.capabilities.available_roles.length > 0
+      ? me.capabilities.available_roles
+      : me.role
+      ? [me.role]
+      : ["BUYER"];
 
   return {
     id: me.id,
     display_name: me.display_name,
     role: me.role,
+    available_roles: availableRoles,
     providers: me.providers || [],
     is_admin: !!me.is_admin,
     phone,
@@ -55,36 +107,141 @@ function toUser(me, local) {
     name,
     isProfileComplete,
     email: me.email || null,
+    email_verified: Boolean(me.email_verified),
     avatar: null,
     verified: (me.providers || []).includes("phone"),
+    capabilities: me.capabilities || null,
   };
 }
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
+  const userRef = useRef(null);
+  userRef.current = user;
   const [isLoading, setIsLoading] = useState(true);
   // Bumped on every login and every logout. Account-scoped stores watch it so
   // a previous account's cached data can never survive into the next session.
   const [sessionVersion, setSessionVersion] = useState(0);
+  const [visitedRoles, setVisitedRoles] = useState({});
+  const visitedRolesRef = useRef({});
+  useEffect(() => {
+    visitedRolesRef.current = visitedRoles;
+  }, [visitedRoles]);
 
-  // In-memory token only (no persisted session): a fresh start is logged out
-  // unless a token was set earlier in this JS runtime (e.g. fast refresh).
+  const hydrateVisitedRolesForUser = useCallback(async (u, { fetchHistory = false } = {}) => {
+    if (!u || u.id == null) {
+      visitedRolesRef.current = {};
+      setVisitedRoles({});
+      return {};
+    }
+    const localVisits = await loadRoleVisits(u.id).catch(() => ({}));
+    const seeded = { ...localVisits };
+    if (u.capabilities?.has_owner_plan) seeded.OWNER = true;
+    if (u.capabilities?.has_dealer_plan) seeded.BROKER = true;
+    if (fetchHistory && getAuthTokenSync()) {
+      try {
+        const history = await apiGetAuth("/users/me/history");
+        if (Array.isArray(history)) {
+          const counts = {};
+          for (const row of history) {
+            const r = String(row?.role || "").trim().toUpperCase();
+            if (r) counts[r] = (counts[r] || 0) + 1;
+          }
+          for (const [r, c] of Object.entries(counts)) {
+            if (c >= 2 && (r === "BUYER" || r === "OWNER" || r === "BROKER")) {
+              seeded[r] = true;
+            }
+          }
+        }
+      } catch {
+        // Non-fatal: keep local + capability-derived visits.
+      }
+    }
+    const merged = await mergeRoleVisits(u.id, seeded).catch(() => seeded);
+    visitedRolesRef.current = merged;
+    setVisitedRoles(merged);
+    return merged;
+  }, []);
+
+  const markRoleVisited = useCallback(async (role) => {
+    const uid = userRef.current?.id;
+    if (uid == null || !role) return;
+    const norm = String(role).trim().toUpperCase();
+    const key = norm === "DEALER" || norm === "AGENT" ? "BROKER" : norm;
+    if (key !== "BUYER" && key !== "OWNER" && key !== "BROKER") return;
+    if (visitedRolesRef.current?.[key] === true) return;
+    const optimistic = { ...visitedRolesRef.current, [key]: true };
+    visitedRolesRef.current = optimistic;
+    setVisitedRoles(optimistic);
+    const saved = await persistRoleVisited(uid, key).catch(() => optimistic);
+    visitedRolesRef.current = saved;
+    setVisitedRoles(saved);
+  }, []);
+
+  const lifecycleRef = useRef(null);
+  if (!lifecycleRef.current) {
+    lifecycleRef.current = createSessionLifecycle({
+      loadSession: loadAuthSession,
+      updateTokens: updateAuthTokens,
+      updateSessionMeta: updateAuthSessionMeta,
+      clearSession: clearAuthSession,
+      fetchMe,
+      refreshWithToken: refreshAuthToken,
+      setAuthToken,
+      getAuthTokenSync,
+      noteServerRole,
+      clearNotificationSession,
+      clearPushSession,
+      invalidateBuyerMode,
+      isTokenExpiringSoon,
+      toUser,
+    });
+  }
+
+  // Register single-flight token refresh & 401 cleanup handlers BEFORE startup
+  // restoration runs so any 401 during `/auth/me` can refresh seamlessly when a
+  // refresh token exists and clear stale state when invalid/revoked.
+  useEffect(() => {
+    setRefreshSessionHandler(() => lifecycleRef.current.refreshOnce());
+    setUnauthorizedHandler(() => {
+      if (!getAuthTokenSync()) return;
+      setAuthToken(null);
+      setUser(null);
+      clearAuthSession().catch(() => {});
+      // The expired session's notification rows must not linger.
+      clearNotificationSession();
+      clearPushSession();
+      invalidateBuyerMode();
+      setSessionVersion((v) => v + 1);
+    });
+    return () => {
+      setRefreshSessionHandler(null);
+      setUnauthorizedHandler(null);
+    };
+  }, []);
+
+  // Restore saved session from SecureStore before rendering Login/Home so
+  // closing, force-stopping, or restarting the phone keeps the user signed in.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        if (getAuthTokenSync()) {
-          const me = await fetchMe();
-          // The server is the source of truth for the current role; keep the
-          // buyer-mode guard in sync so it never acts on a stale role.
-          noteServerRole(me && me.role);
-          if (!cancelled) {
-            setUser(toUser(me, null));
-            setSessionVersion((v) => v + 1);
-          }
+        const res = await lifecycleRef.current.restoreSession();
+        if (cancelled) return;
+        if (res && res.authenticated) {
+          const restoredUser = res.offlineFallback ? res.user : toUser(res.me, res.local);
+          await hydrateVisitedRolesForUser(restoredUser, { fetchHistory: false });
+          if (cancelled) return;
+          setUser(restoredUser);
+          setSessionVersion((v) => v + 1);
+        } else {
+          visitedRolesRef.current = {};
+          setVisitedRoles({});
+          setUser(null);
         }
       } catch {
         setAuthToken(null);
+        clearAuthSession().catch(() => {});
         if (!cancelled) setUser(null);
       } finally {
         if (!cancelled) setIsLoading(false);
@@ -95,7 +252,36 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
+  // Keep persisted role + in-memory user role synced when switching between
+  // Buyer, Owner, and Dealer modes without touching stored tokens.
+  useEffect(() => {
+    return subscribeServerRole((state) => {
+      if (!state || !state.known || !getAuthTokenSync()) return;
+      const nextRole = state.role ?? null;
+      setUser((prev) => {
+        if (!prev) return prev;
+        if (prev.role === nextRole) return prev;
+        return { ...prev, role: nextRole };
+      });
+      updateAuthSessionMeta({ role: nextRole }).catch(() => {});
+    });
+  }, []);
+
   const loginWithToken = useCallback(async (access_token, local) => {
+    // If switching accounts directly without calling logout(), deactivate the
+    // previous user's registered push device using its own token snapshot first.
+    const prevPushSnapshot = preparePushLogout();
+    const prevPushToken = getAuthTokenSync();
+    if (prevPushSnapshot && prevPushToken) {
+      deactivatePushForLogout(prevPushSnapshot, prevPushToken).catch(() => {});
+    }
+    // A previous account's notifications (and any request still in flight
+    // for it) must never surface in this session: drop them before the new
+    // token exists. The session sync re-binds the store to this account.
+    clearNotificationSession();
+    // The new token's role is unknown until /auth/me answers; this also makes
+    // any role answer still in flight for the previous session stale.
+    invalidateBuyerMode();
     setAuthToken(access_token);
     try {
       let me = await fetchMe();
@@ -112,15 +298,28 @@ export function AuthProvider({ children }) {
         }
       }
       const u = toUser(me, local);
+      const localMeta = {
+        phone: u.phone || "",
+        countryCode: u.countryCode || "",
+      };
+      await saveAuthSession({
+        accessToken: access_token,
+        refreshToken: (local && local.refreshToken) || null,
+        expiresIn: local && local.expiresIn,
+        user: u,
+        local: localMeta,
+      });
       // Seed the confirmed server role (it may be OWNER if this account was
       // last used in owner mode — the buyer-mode guard must not assume BUYER).
       noteServerRole(me && me.role);
+      await hydrateVisitedRolesForUser(u, { fetchHistory: true });
       setUser(u);
       // New session: account-scoped stores drop the previous account's data.
       setSessionVersion((v) => v + 1);
       return u;
     } catch (e) {
       setAuthToken(null);
+      clearAuthSession().catch(() => {});
       setUser(null);
       throw e;
     }
@@ -130,25 +329,59 @@ export function AuthProvider({ children }) {
     const combined = `${(firstName || "").trim()} ${(lastName || "").trim()}`.trim();
     if (!combined) throw new Error("Name cannot be empty");
     const updatedMe = await updateProfileName(combined);
-    let updatedUser = null;
-    setUser((prev) => {
-      updatedUser = toUser(updatedMe, {
-        phone: prev?.phone,
-        countryCode: prev?.countryCode,
-        firstName,
-        lastName,
-      });
-      return updatedUser;
+    const prev = userRef.current;
+    const nextUser = toUser(updatedMe, {
+      phone: prev?.phone,
+      countryCode: prev?.countryCode,
+      firstName,
+      lastName,
     });
-    return updatedUser || toUser(updatedMe, null);
+    setUser(nextUser);
+    updateAuthSessionMeta({
+      user: nextUser,
+      role: nextUser.role,
+      capabilities: nextUser.capabilities,
+    }).catch(() => {});
+    return nextUser;
   }, []);
 
   // Saves the contact email (PATCH /users/me) and keeps the rest of the
   // user (phone, local name parts) as-is.
   const saveProfileEmail = useCallback(async (email) => {
     const updatedMe = await updateProfileEmail((email || "").trim());
-    setUser((prev) => (prev ? { ...prev, email: updatedMe.email || null } : prev));
+    const prev = userRef.current;
+    if (prev) {
+      const nextUser = { ...prev, email: updatedMe.email || null };
+      setUser(nextUser);
+      updateAuthSessionMeta({ user: nextUser }).catch(() => {});
+    }
     return updatedMe.email || null;
+  }, []);
+
+  // Saves initial onboarding profile + single starting role atomically.
+  const completeOnboarding = useCallback(async ({ firstName, lastName, email, role }) => {
+    const combined = `${(firstName || "").trim()} ${(lastName || "").trim()}`.trim();
+    if (!combined) throw new Error("Name cannot be empty");
+    const updatedMe = await completeRegistration({
+      displayName: combined,
+      email: email && String(email).trim() ? String(email).trim() : null,
+      role,
+    });
+    const prev = userRef.current;
+    noteServerRole(updatedMe && updatedMe.role);
+    const nextUser = toUser(updatedMe, {
+      phone: prev?.phone,
+      countryCode: prev?.countryCode,
+      firstName,
+      lastName,
+    });
+    setUser(nextUser);
+    updateAuthSessionMeta({
+      user: nextUser,
+      role: nextUser.role,
+      capabilities: nextUser.capabilities,
+    }).catch(() => {});
+    return nextUser;
   }, []);
 
   const setLocalProfileName = useCallback((firstName, lastName) => {
@@ -160,49 +393,58 @@ export function AuthProvider({ children }) {
   }, []);
 
   const refreshMe = useCallback(async () => {
+    // Epoch-checked: a profile answer that started before a logout, new login
+    // or uncertain role switch must not be recorded as the current role.
+    const startEpoch = getRoleEpoch();
     const me = await fetchMe();
-    noteServerRole(me && me.role);
-    let updated = null;
-    setUser((prev) => {
-      updated = {
-        ...toUser(me, null),
-        phone: prev?.phone || "",
-        countryCode: prev?.countryCode || "",
-        firstName: prev?.firstName || "",
-        lastName: prev?.lastName || "",
-      };
-      updated.name = `${updated.firstName} ${updated.lastName}`.trim() || updated.name;
-      return updated;
-    });
+    noteServerRoleIfCurrent(me && me.role, startEpoch);
+    const prev = userRef.current;
+    const serverUser = toUser(me, null);
+    const prevCombined = `${prev?.firstName || ""} ${prev?.lastName || ""}`.trim();
+    const keepSplitParts = Boolean(prevCombined && prevCombined === serverUser.name);
+    const mergedUser = {
+      ...serverUser,
+      phone: serverUser.phone || prev?.phone || "",
+      countryCode: prev?.countryCode || "",
+      firstName: keepSplitParts ? (prev?.firstName || "") : serverUser.firstName,
+      lastName: keepSplitParts ? (prev?.lastName || "") : serverUser.lastName,
+    };
+    mergedUser.name =
+      `${mergedUser.firstName} ${mergedUser.lastName}`.trim() || serverUser.name;
+    setUser(mergedUser);
+    updateAuthSessionMeta({
+      user: mergedUser,
+      role: me?.role ?? mergedUser.role,
+      capabilities: me?.capabilities ?? mergedUser.capabilities,
+    }).catch(() => {});
     return me;
   }, []);
 
   /**
    * Sign out.
    *
-   * The backend session is a stateless JWT with no server-side logout
-   * endpoint (see backend app/security.py), so signing out is exactly:
-   * dropping the bearer token. Everything else is client-side hygiene that
-   * MUST happen so the next account never sees the previous one's data:
+   * Explicitly clears both in-memory credentials and persistent SecureStore
+   * session entries, revokes refresh tokens on the server best-effort via
+   * POST /auth/logout, deactivates the push device registration, clears
+   * notification/role/continuation caches, bumps sessionVersion so all
+   * account-scoped stores drop cached data, and resets navigation to Login.
    *
-   * 1. clear the bearer token (the app's established credential mechanism);
-   * 2. clear the current-user profile;
-   * 3. drop the single-shot post-login continuation (it belongs to the
-   *    account that is signing out, never to the next one);
-   * 4. bump the session version so every account-scoped store (owner
-   *    listings/leads, wishlist, ...) drops the previous account's cached
-   *    rows and re-fetches for the next account;
-   * 5. reset the navigation stack to the logged-out auth entry route, so no
-   *    protected screen stays on the stack and Back cannot return to one.
-   *
-   * It never throws and never leaves a falsely authenticated session: the
-   * token is cleared first, so a failure in step 5 cannot keep the user
-   * signed in.
+   * It never throws and never leaves a falsely authenticated session: local
+   * tokens are cleared first so network or navigation errors cannot keep the
+   * user signed in.
    */
   const logout = useCallback(async () => {
+    // Capture the signing-out user's registered push device + token snapshot
+    // before clearing credentials so DELETE /users/me/push/devices/{id} and
+    // POST /auth/logout run cleanly for the leaving user only.
+    const pushSnapshot = preparePushLogout();
+    const logoutAuthToken = getAuthTokenSync();
     // Credentials first: from here on the session is genuinely unauthenticated.
     setAuthToken(null);
     setUser(null);
+    // Notification rows and unread counts belong to the account that just
+    // left; clearing synchronously also invalidates its in-flight requests.
+    clearNotificationSession();
     // The cached server role belonged to the account that just left.
     invalidateBuyerMode();
     // The queued continuation belongs to the account that just left.
@@ -213,6 +455,16 @@ export function AuthProvider({ children }) {
     }
     // Announce the new (logged-out) session to every account-scoped store.
     setSessionVersion((v) => v + 1);
+    // Clear persisted SecureStore tokens and cached user metadata.
+    try {
+      await clearAuthSession();
+    } catch {
+      // ignore: never block logout if secure storage cleanup rejects
+    }
+    if (logoutAuthToken) {
+      logoutServerSession(logoutAuthToken).catch(() => {});
+    }
+    deactivatePushForLogout(pushSnapshot, logoutAuthToken).catch(() => {});
     // Land on the logged-out auth entry route (no protected screen on the
     // stack, so Back cannot return to one).
     try {
@@ -221,20 +473,6 @@ export function AuthProvider({ children }) {
       // Navigation may not be mounted yet; the AppNavigator session effect
       // performs the same reset as soon as the auth state settles.
     }
-  }, []);
-
-  // Expired / revoked token (401 on an authenticated request): end the stale
-  // session WITHOUT navigating away or dropping a queued post-login action,
-  // so the screen can send the user to Login and resume what they were doing.
-  useEffect(() => {
-    setUnauthorizedHandler(() => {
-      if (!getAuthTokenSync()) return;
-      setAuthToken(null);
-      setUser(null);
-      invalidateBuyerMode();
-      setSessionVersion((v) => v + 1);
-    });
-    return () => setUnauthorizedHandler(null);
   }, []);
 
   const setPendingAction = useCallback((fn) => {
@@ -255,9 +493,12 @@ export function AuthProvider({ children }) {
       isAuthenticated: !!user,
       isLoading,
       sessionVersion,
+      visitedRoles,
+      markRoleVisited,
       loginWithToken,
       saveProfileName,
       saveProfileEmail,
+      completeOnboarding,
       setLocalProfileName,
       refreshMe,
       logout,
@@ -265,7 +506,7 @@ export function AuthProvider({ children }) {
       consumePendingAction,
       clearPendingAction,
     }),
-    [user, isLoading, sessionVersion, loginWithToken, saveProfileName, saveProfileEmail, setLocalProfileName, refreshMe, logout, setPendingAction, consumePendingAction, clearPendingAction]
+    [user, isLoading, sessionVersion, visitedRoles, markRoleVisited, loginWithToken, saveProfileName, saveProfileEmail, completeOnboarding, setLocalProfileName, refreshMe, logout, setPendingAction, consumePendingAction, clearPendingAction]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

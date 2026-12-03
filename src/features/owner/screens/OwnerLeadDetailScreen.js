@@ -51,17 +51,24 @@ import {
   propertyTypeLabel,
   leadDateLabel,
   LEAD_DATE_UNAVAILABLE,
+  editListingParams,
 } from "../api/owner.js";
-import { fetchOwnerVisits, toUiVisit, toVisitPayload, updateOwnerVisit } from "../../../shared/api/visits.js";
-import { getVisitDisplay } from "../../../shared/utils/visitStatus.js";
+import {
+  VISIT_ACTION_STATUS,
+  fetchAllOwnerVisits,
+  fetchOwnerVisit,
+  hasAnyVisitAction,
+  toUiVisit,
+  updateOwnerVisit,
+} from "../../../shared/api/visits.js";
+import { getVisitDisplay, isOpenVisitStatus } from "../../../shared/utils/visitStatus.js";
 import {
   isClosedLeadError,
   isLeadClosed,
   leadVisitBlockedReason,
-  ownerRescheduleLabel,
-  ownerRescheduleSuccess,
   ownerVisitActions,
   ownerVisitErrorMessage,
+  ownerVisitSuccess,
   proposeVisitForLead,
 } from "../utils/ownerVisits.js";
 import { formatBuyerPhone } from "../utils/leadContact.js";
@@ -70,6 +77,7 @@ import StatusBadge from "../components/StatusBadge.js";
 import PrimaryButton from "../components/PrimaryButton.js";
 import SecondaryButton from "../components/SecondaryButton.js";
 import OwnerSiteVisitModal from "./OwnerSiteVisitModal.js";
+import { isContactDetailsRefusal, KEEP_SHEET_OPEN } from "../utils/contactPrivacy.js";
 import OwnerCloseLeadModal from "./OwnerCloseLeadModal.js";
 import OwnerPropertyDetailModal from "./OwnerPropertyDetailModal.js";
 
@@ -100,6 +108,7 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
   const [visitsLoading, setVisitsLoading] = useState(false);
   const [visitsError, setVisitsError] = useState(false);
   const [visitBusy, setVisitBusy] = useState(false);
+  const visitInFlight = useRef(false);
   // Buyer's number from the audited reveal, kept in memory for this screen
   // only (never in lead state or the owner context).
   const [buyerPhone, setBuyerPhone] = useState(null);
@@ -153,14 +162,13 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
     }
     setVisitsLoading(true);
     setVisitsError(false);
-    return fetchOwnerVisits({ propertyListingId: listingId, page: 1, pageSize: 50 }).then(
+    // Every page for the listing, so this buyer's open visit is never missed.
+    return fetchAllOwnerVisits({ propertyListingId: listingId }).then(
       (response) => {
         const matches = (response?.items || [])
           .filter((row) => Number(row?.buyer_user_id) === buyerUserId)
           .map(toUiVisit);
-        const active = matches.find((row) =>
-          ["REQUESTED", "PROPOSED", "CONFIRMED"].includes(row.serverStatus)
-        );
+        const active = matches.find((row) => isOpenVisitStatus(row.serverStatus));
         const latest = active || matches.sort((a, b) => Number(b.id) - Number(a.id))[0] || null;
         setOwnerVisit(latest);
         setVisitsLoading(false);
@@ -208,8 +216,11 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
     }, [loadLead, loadLeadNotes, loadOwnerVisit])
   );
 
-  const ownerVisitIsOpen =
-    !!ownerVisit && ["REQUESTED", "PROPOSED", "CONFIRMED"].includes(ownerVisit.serverStatus);
+  // Open = PENDING / legacy REQUESTED / PROPOSED / CONFIRMED (D3: no second
+  // proposal while one is open).
+  const ownerVisitIsOpen = !!ownerVisit && isOpenVisitStatus(ownerVisit.serverStatus);
+  // D1: the visit's buttons are exactly the server's per-viewer flags.
+  const ownerVisitButtons = ownerVisitIsOpen ? ownerVisitActions(ownerVisit) : null;
 
   const matchedProperty = useMemo(() => {
     if (!lead) return null;
@@ -229,6 +240,12 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
   useEffect(() => {
     if (leadClosed) setShowVisitModal(false);
   }, [leadClosed]);
+
+  // A NEW proposal needs a live listing (VERIFIED + AVAILABLE, not removed), the
+  // same rule the backend enforces (POST /owner/visits answers 422 otherwise) and
+  // the Leads list applies. With an open visit there is no proposal at all.
+  const proposeBlockedReason =
+    lead && !leadClosed && !ownerVisitIsOpen ? leadVisitBlockedReason(matchedProperty, lead) : null;
 
   if (!lead) {
     return (
@@ -327,35 +344,57 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
     await Promise.all([loadLead(), loadOwnerVisit()]);
   };
 
-  const applyVisitStatus = async (status, action) => {
-    if (!ownerVisit || typeof ownerVisit.id !== "number" || visitBusy || leadClosed) return;
-    setVisitBusy(true);
+  // Re-read the visit after a refused write so its status and buttons show
+  // the server's current truth (it may have changed elsewhere).
+  const refreshOwnerVisit = async (visitId) => {
     try {
-      await updateOwnerVisit(ownerVisit.id, { status });
+      const row = await fetchOwnerVisit(visitId);
+      setOwnerVisit(toUiVisit(row));
+    } catch {
       await loadOwnerVisit();
+    }
+  };
+
+  const applyVisitAction = async (action) => {
+    const status = VISIT_ACTION_STATUS[action];
+    if (!ownerVisit || typeof ownerVisit.id !== "number" || !status || leadClosed) return;
+    // Only a server-offered action is ever sent; synchronous double-tap guard.
+    if (!ownerVisitActions(ownerVisit)[action] || visitInFlight.current) return;
+    visitInFlight.current = true;
+    setVisitBusy(true);
+    const visitId = ownerVisit.id;
+    try {
+      const row = await updateOwnerVisit(visitId, { status });
+      if (row && row.id === visitId) setOwnerVisit(toUiVisit(row));
+      else await loadOwnerVisit();
+      const done = ownerVisitSuccess(status);
+      Alert.alert(done.title, done.message);
     } catch (error) {
       const copy = ownerVisitErrorMessage(error, action);
       Alert.alert(copy.title, copy.message);
       if (isClosedLeadError(error)) reconcileClosedLead();
+      else if (error?.status !== 401 && error?.kind !== "login") await refreshOwnerVisit(visitId);
     } finally {
+      visitInFlight.current = false;
       setVisitBusy(false);
     }
   };
 
-  const confirmVisitStatus = (status, action) => {
+  const confirmVisitAction = (action) => {
     const copy = {
-      CONFIRMED: ["Confirm Site Visit", `Confirm the visit on ${ownerVisit?.date} at ${ownerVisit?.time}?`, "Confirm"],
-      DECLINED: ["Decline Visit Request", "Decline this buyer-requested visit?", "Decline"],
-      COMPLETED: ["Complete Site Visit", "Mark this confirmed visit as completed?", "Complete"],
-      CANCELLED: ["Cancel Site Visit", "Cancel this site visit?", "Cancel Visit"],
-    }[status];
-    if (!copy) return;
+      confirm: ["Confirm Site Visit", `Confirm the visit on ${ownerVisit?.date} at ${ownerVisit?.time}?`, "Confirm"],
+      reject: ["Reject Visit Request", "Reject this visit request? The buyer will be notified.", "Reject"],
+      decline: ["Decline Visit Request", "Decline this visit request? The buyer will be notified.", "Decline"],
+      complete: ["Complete Site Visit", "Mark this confirmed visit as completed?", "Complete"],
+      cancel: ["Cancel Site Visit", "Cancel this site visit? The buyer will be notified.", "Cancel Visit"],
+    }[action];
+    if (!copy || visitInFlight.current) return;
     Alert.alert(copy[0], copy[1], [
       { text: "Not Now", style: "cancel" },
       {
         text: copy[2],
-        style: status === "DECLINED" || status === "CANCELLED" ? "destructive" : "default",
-        onPress: () => applyVisitStatus(status, action),
+        style: action === "confirm" || action === "complete" ? "default" : "destructive",
+        onPress: () => applyVisitAction(action),
       },
     ]);
   };
@@ -365,34 +404,21 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
       setShowVisitModal(false);
       return;
     }
+    // D3: never a second proposal while this buyer's visit is open.
+    if (ownerVisitIsOpen) {
+      setShowVisitModal(false);
+      Alert.alert("Visit Already Open", "This buyer already has an open site visit for this property.");
+      return;
+    }
+    if (proposeBlockedReason) {
+      setShowVisitModal(false);
+      Alert.alert("Couldn't propose visit", proposeBlockedReason);
+      return;
+    }
     setVisitBusy(true);
     try {
-      if (ownerVisitIsOpen && typeof ownerVisit.id === "number") {
-        let scheduledAtISO;
-        try {
-          scheduledAtISO = toVisitPayload({
-            date: visitData?.date || visitData?.fullDate,
-            time: visitData?.time,
-          }).scheduled_at;
-        } catch (error) {
-          Alert.alert("Invalid Date/Time", error?.message || "Please choose a future date and time.");
-          return;
-        }
-        // §E: the note is sent only when the owner edited it in the modal
-        // (an emptied note is PATCHed as "" — the server clears it). A pure
-        // time reschedule never touches the checker's previous note.
-        const noteChanged =
-          String(visitData?.note ?? "") !== String(ownerVisit.note ?? "");
-        await updateOwnerVisit(ownerVisit.id, {
-          scheduledAtISO,
-          ...(noteChanged ? { note: visitData?.note ?? "" } : {}),
-        });
-        const done = ownerRescheduleSuccess(ownerVisit.serverStatus);
-        Alert.alert(done.title, done.message);
-      } else {
-        await proposeVisitForLead(lead, visitData);
-        Alert.alert("Visit Proposed", "The buyer can now confirm or decline the proposed time.");
-      }
+      await proposeVisitForLead(lead, visitData);
+      Alert.alert("Visit Proposed", "The buyer can now confirm or decline the proposed time.");
       setShowVisitModal(false);
       await loadOwnerVisit();
     } catch (error) {
@@ -404,11 +430,18 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
         Alert.alert("Invalid Date/Time", error.message);
         return;
       }
-      const copy = ownerVisitErrorMessage(error, ownerVisitIsOpen ? "reschedule" : "propose");
+      const copy = ownerVisitErrorMessage(error, "propose");
       Alert.alert(copy.title, copy.message);
+      // M9: contact details in the note before the buyer unlocked this
+      // listing: nothing was saved; keep the sheet open with the note.
+      if (isContactDetailsRefusal(error)) return KEEP_SHEET_OPEN;
       if (isClosedLeadError(error)) {
         setShowVisitModal(false);
         reconcileClosedLead();
+      } else if (error?.status === 422 || error?.status === 409) {
+        // e.g. a visit was opened meanwhile: show the real state.
+        setShowVisitModal(false);
+        loadOwnerVisit();
       }
     } finally {
       setVisitBusy(false);
@@ -611,8 +644,10 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
               <View style={styles.rFact}>
                 <Calendar size={15} color="#2563EB" />
                 <Text style={styles.rFactLabel}>Visit</Text>
-                <Text style={styles.rFactValue} numberOfLines={1}>
-                  {ownerVisitIsOpen ? `${ownerVisit.date || "—"}` : "Not set"}
+                <Text style={styles.rFactValue} numberOfLines={2}>
+                  {ownerVisitIsOpen
+                    ? `${getVisitDisplay(ownerVisit, "owner").label} · ${ownerVisit.date || "Date unavailable"}`
+                    : "Not set"}
                 </Text>
               </View>
             </View>
@@ -690,6 +725,72 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
           )}
         </View>
 
+        {/* ================= INTERNAL NOTES (server-backed, §F) =================
+            Private to the owner: only server-confirmed notes are listed
+            (GET /owner/leads/{id}/notes); saving disables the button + input so
+            no duplicate note is sent, and the draft survives a failure. */}
+        <Text style={styles.rSectionLabel}>Internal notes</Text>
+        <View style={styles.rCard}>
+          <Text style={styles.rEmptySub}>Private notes visible only to you.</Text>
+          <View style={styles.noteInputBox}>
+            <TextInput
+              style={styles.noteInput}
+              placeholder="Add an internal note about this buyer…"
+              placeholderTextColor="#94A3B8"
+              value={newNoteText}
+              onChangeText={setNewNoteText}
+              underlineColorAndroid="transparent"
+              editable={!noteSaving}
+              multiline
+              maxLength={2000}
+            />
+            <TouchableOpacity
+              style={[
+                styles.saveNoteBtn,
+                (!newNoteText.trim() || noteSaving) && styles.saveNoteBtnDisabled,
+              ]}
+              onPress={handleAddNote}
+              disabled={!newNoteText.trim() || noteSaving}
+              activeOpacity={0.8}
+            >
+              <Plus size={14} color="#FFFFFF" style={{ marginRight: 4 }} />
+              <Text style={styles.saveNoteBtnText}>
+                {noteSaving ? "Saving…" : "Save Note"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {notesLoading && (leadNotes || []).length === 0 ? (
+            <View style={styles.notesLoadingRow}>
+              <ActivityIndicator size="small" color={COLORS.primary} />
+              <Text style={styles.leadFetchingText}>Loading notes…</Text>
+            </View>
+          ) : notesError && (leadNotes || []).length === 0 ? (
+            <View style={styles.notesErrorRow}>
+              <Text style={styles.leadErrorText}>Couldn't load internal notes.</Text>
+              <TouchableOpacity style={styles.leadRetryBtn} onPress={loadLeadNotes} activeOpacity={0.8}>
+                <Text style={styles.leadRetryText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          ) : leadNotes && leadNotes.length > 0 ? (
+            <View style={styles.savedNotesList}>
+              {leadNotes.map((noteItem, idx) => (
+                <View key={noteItem.id ?? `note-${idx}`} style={styles.savedNoteItem}>
+                  <View style={styles.savedNoteHeader}>
+                    <FileText size={13} color="#2563EB" style={{ marginRight: 6 }} />
+                    <Text style={styles.savedNoteTime}>{noteItem.timestamp || LEAD_DATE_UNAVAILABLE}</Text>
+                  </View>
+                  <Text style={styles.savedNoteContent}>{noteItem.text}</Text>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.noNotesPlaceholder}>
+              No internal notes added yet. Use the box above to keep private records.
+            </Text>
+          )}
+        </View>
+
         <View style={{ height: 24 }} />
       </ScrollView>
 
@@ -703,6 +804,52 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
             <Text style={styles.closedLeadText}>This lead is read-only.</Text>
           </View>
         ) : (
+          <View>
+          {proposeBlockedReason ? (
+            <Text style={[styles.closedLeadText, { marginBottom: 8 }]}>{proposeBlockedReason}</Text>
+          ) : null}
+          {visitsError && !ownerVisitIsOpen ? (
+            <Text style={[styles.closedLeadText, { marginBottom: 8 }]}>
+              Couldn't load this lead's site visit, so a new visit can't be proposed yet. Reopen this screen to retry.
+            </Text>
+          ) : null}
+          {ownerVisitIsOpen ? (
+            // D1: one button per server flag; no flag -> no button. There is
+            // no reschedule and no second proposal while this visit is open.
+            hasAnyVisitAction(ownerVisitButtons) ? (
+              <View style={[styles.rActionRow, { marginBottom: 8, flexWrap: "wrap" }]}>
+                {[
+                  ["confirm", "Confirm Visit", false],
+                  ["complete", "Complete Visit", false],
+                  ["reject", "Reject Visit", true],
+                  ["decline", "Decline Visit", true],
+                  ["cancel", "Cancel Visit", true],
+                ]
+                  .filter(([action]) => ownerVisitButtons[action])
+                  .map(([action, title, outline]) =>
+                    outline ? (
+                      <SecondaryButton
+                        key={action}
+                        title={title}
+                        onPress={() => confirmVisitAction(action)}
+                        variant="outline"
+                        disabled={visitBusy}
+                        style={styles.rActionBtn}
+                      />
+                    ) : (
+                      <PrimaryButton
+                        key={action}
+                        title={title}
+                        onPress={() => confirmVisitAction(action)}
+                        disabled={visitBusy}
+                        icon={Calendar}
+                        style={styles.rActionBtn}
+                      />
+                    )
+                  )}
+              </View>
+            ) : null
+          ) : null}
           <View style={styles.rActionRow}>
             <SecondaryButton
               title="Close Lead"
@@ -710,23 +857,25 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
               variant="outline"
               style={styles.rActionBtn}
             />
-            <PrimaryButton
-              title={ownerVisitIsOpen ? "Update Visit" : "Propose Visit"}
-              onPress={() => setShowVisitModal(true)}
-              icon={Calendar}
-              style={styles.rActionBtn}
-            />
+            {ownerVisitIsOpen ? null : (
+              <PrimaryButton
+                title="Propose Visit"
+                onPress={() => setShowVisitModal(true)}
+                // Unknown visit state (loading/failed) offers no proposal (D3).
+                disabled={!!proposeBlockedReason || visitBusy || visitsLoading || visitsError}
+                icon={Calendar}
+                style={styles.rActionBtn}
+              />
+            )}
+          </View>
           </View>
         )}
       </SafeAreaView>
 
-      {/* Site Visit Modal (reschedule opens pre-filled with the visit's own
-          date/time/note via toScheduleModalInitial; propose starts empty). */}
+      {/* Site Visit Modal: a new proposal only (never a reschedule). */}
       <OwnerSiteVisitModal
-        key={ownerVisit && ownerVisitIsOpen ? `visit-${ownerVisit.id}-${ownerVisit.scheduledAt}` : "new"}
-        visible={showVisitModal}
+        visible={showVisitModal && !ownerVisitIsOpen}
         lead={lead}
-        visit={ownerVisitIsOpen ? ownerVisit : null}
         onClose={() => setShowVisitModal(false)}
         onVisitScheduled={(leadId, visitData) => handleScheduleVisit(visitData)}
       />
@@ -751,7 +900,7 @@ export default function OwnerLeadDetailScreen({ route, navigation }) {
           onClose={() => setShowPropertyModal(false)}
           onEdit={() => {
             setShowPropertyModal(false);
-            navigation.navigate("Add", { editingProperty: matchedProperty });
+            navigation.navigate("Add", editListingParams(matchedProperty, 1));
           }}
         />
       )}
