@@ -31,6 +31,8 @@ import OwnerPlanConfirmScreen from "../../features/owner/screens/OwnerPlanConfir
 import OwnerPaymentScreen from "../../features/owner/screens/OwnerPaymentScreen.js";
 import OwnerPaymentSuccessScreen from "../../features/owner/screens/OwnerPaymentSuccessScreen.js";
 import OwnerPaymentFailedScreen from "../../features/owner/screens/OwnerPaymentFailedScreen.js";
+import CCAvenueCheckoutScreen from "../../features/owner/screens/CCAvenueCheckoutScreen.js";
+import CCAvenueResultScreen from "../../features/owner/screens/CCAvenueResultScreen.js";
 import OwnerPublishSuccessScreen from "../../features/owner/screens/OwnerPublishSuccessScreen.js";
 import OwnerLeadDetailScreen from "../../features/owner/screens/OwnerLeadDetailScreen.js";
 import OwnerPropertyLeadsScreen from "../../features/owner/screens/OwnerPropertyLeadsScreen.js";
@@ -242,6 +244,17 @@ const GuardedOwnerPlanConfirm = guarded(OwnerPlanConfirmScreen);
 const GuardedOwnerPayment = guarded(OwnerPaymentScreen);
 const GuardedOwnerPaymentSuccess = guarded(OwnerPaymentSuccessScreen);
 const GuardedOwnerPaymentFailed = guarded(OwnerPaymentFailedScreen);
+const GuardedCCAvenueCheckout = guarded(CCAvenueCheckoutScreen);
+const GuardedCCAvenueResult = guarded(CCAvenueResultScreen);
+
+const CCAVENUE_LINKING = {
+  prefixes: ["restamp://"],
+  config: {
+    screens: {
+      CCAvenueResult: "payments/cca-avenue/result",
+    },
+  },
+};
 const GuardedOwnerPublishSuccess = guarded(OwnerPublishSuccessScreen);
 const GuardedOwnerLeadDetail = guarded(OwnerLeadDetailScreen);
 const GuardedOwnerPropertyLeads = guarded(OwnerPropertyLeadsScreen);
@@ -313,6 +326,7 @@ export default function AppNavigator() {
     <NavigationContainer
       theme={navTheme}
       ref={navigationRef}
+      linking={CCAVENUE_LINKING}
       initialState={restoredInitialState}
       onStateChange={handleNavStateChange}
     >
@@ -364,6 +378,8 @@ export default function AppNavigator() {
         <Stack.Screen name="OwnerPayment" component={GuardedOwnerPayment} />
         <Stack.Screen name="OwnerPaymentSuccess" component={GuardedOwnerPaymentSuccess} />
         <Stack.Screen name="OwnerPaymentFailed" component={GuardedOwnerPaymentFailed} />
+        <Stack.Screen name="CCAvenueCheckout" component={GuardedCCAvenueCheckout} />
+        <Stack.Screen name="CCAvenueResult" component={GuardedCCAvenueResult} />
         <Stack.Screen name="OwnerNavigator" component={GuardedOwnerNavigator} />
         <Stack.Screen name="DealerNavigator" component={GuardedDealerNavigator} />
         <Stack.Screen name="DealerPurchasedLocations" component={GuardedDealerPurchasedLocations} />

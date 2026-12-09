@@ -313,6 +313,7 @@ function loadAppModule(absPath) {
     }
     if (
       spec === "react-native-maps" ||
+      spec === "react-native-webview" ||
       spec === "react-native-keyboard-controller" ||
       spec === "react-native-screens" ||
       spec === "react-native-reanimated" ||

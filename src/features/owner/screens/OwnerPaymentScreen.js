@@ -46,6 +46,11 @@ import {
 } from "../../../shared/api/ownerPlans.js";
 import { subscribeBuyerPlan } from "../../../shared/api/buyerPlans.js";
 import { openRazorpayCheckout } from "../../../shared/api/razorpay.js";
+import {
+  createCCAvenueCheckout,
+  getCCAvenueReturnUrl,
+  savePendingCCAvenueCheckout,
+} from "../../../shared/api/ccaAvenue.js";
 
 export default function OwnerPaymentScreen({ route, navigation }) {
   const auth = useAuth();
@@ -121,6 +126,80 @@ export default function OwnerPaymentScreen({ route, navigation }) {
       { text: "Cancel", style: "cancel" },
       { text: "Log in", onPress: () => requireAuth(() => handlePay(true)) },
     ]);
+
+  const handleCCAvenuePay = async () => {
+    if (isProcessing || payInFlightRef.current) return;
+    const isDealer = plan?.kind === "dealer";
+    const isBuyer = plan?.kind === "buyer";
+    const kind = isDealer ? "dealer" : isBuyer ? "buyer" : "owner";
+
+    const groupIds = isDealer && Array.isArray(plan?.groupIds) ? plan.groupIds : [];
+    const durationDays = isDealer
+      ? Number(plan?.durationDays || (String(plan?.validity || "").includes("60") ? 60 : 30))
+      : undefined;
+
+    if (isDealer && (!groupIds.length || (durationDays !== 30 && durationDays !== 60))) {
+      Alert.alert("Selection required", "Please go back and select at least one PIN code.");
+      return;
+    }
+
+    payInFlightRef.current = true;
+    setIsProcessing(true);
+    try {
+      const checkout = await createCCAvenueCheckout({
+        kind,
+        code: plan?.code || plan?.id,
+        plan: plan?.code || plan?.id,
+        groupIds,
+        durationDays,
+        returnUrl: getCCAvenueReturnUrl(),
+        idempotencyKey: idempotencyKeyRef.current,
+      });
+
+      const pendingMeta = {
+        kind,
+        planName: plan?.name || checkout?.plan || "Plan",
+        planValidity: plan?.validity || (durationDays ? `${durationDays} Days` : "30 Days"),
+        listingLimit:
+          plan?.listingLimit ||
+          plan?.leadsLabel ||
+          (isDealer ? `${groupIds.length} PIN Group(s)` : "Active Subscription"),
+        groupIds,
+        durationDays,
+        formattedAmount: formattedAmount || plan?.price || null,
+      };
+
+      await savePendingCCAvenueCheckout({
+        order_id: checkout.order_id,
+        payment_id: checkout.payment_id,
+        role: kind,
+        kind,
+        plan: checkout.plan,
+        groupIds,
+        durationDays,
+      });
+
+      navigation.navigate("CCAvenueCheckout", {
+        checkout,
+        pendingMeta,
+      });
+    } catch (err) {
+      if (err?.status === 401) {
+        Alert.alert("Session expired", "Your login has expired. Log in again to complete your purchase.", [
+          { text: "Cancel", style: "cancel" },
+          { text: "Log in", onPress: () => requireAuth(() => handleCCAvenuePay()) },
+        ]);
+      } else {
+        Alert.alert(
+          "CCAvenue Checkout Failed",
+          err?.message || "Unable to initiate CCAvenue checkout right now. Please try again."
+        );
+      }
+    } finally {
+      payInFlightRef.current = false;
+      setIsProcessing(false);
+    }
+  };
 
   const handlePay = async (shouldSucceed = true) => {
     if (isProcessing || payInFlightRef.current) return;
@@ -764,7 +843,13 @@ export default function OwnerPaymentScreen({ route, navigation }) {
         <View style={{ height: 24 }} />
       </ScrollView>
 
-      <PaymentFooter primaryLabel="Pay Now" onPrimary={() => handlePay(true)} loading={isProcessing} />
+      <PaymentFooter
+        primaryLabel="Pay Now"
+        onPrimary={() => handlePay(true)}
+        secondaryLabel="Pay via CCAvenue"
+        onSecondary={handleCCAvenuePay}
+        loading={isProcessing}
+      />
 
       <StatusSheet
         visible={sheetStatus !== null}
