@@ -230,8 +230,8 @@ check("T9 the property sheet passes the scope and offers the agent upgrade on ev
 const ctx2 = src("features/dealerArea/context/DealerAreaContext.js");
 check("T10 the free trial has no invented day count; the plan's load state is known",
   ctx2.includes(": null;") && ctx2.includes("setPlanLoaded(true)") && ctx2.includes("planLoaded,"));
-check("T11 startAgentTrial posts the one area to /broker/trial",
-  src("shared/api/dealerAreaPlans.js").includes('apiPost("/broker/trial", group_ids.length ? { group_id: group_ids[0] } : { locality: label })'));
+check("T11 startAgentTrial posts the one PIN group to /broker/trial",
+  src("shared/api/dealerAreaPlans.js").includes('apiPost("/broker/trial", { group_id: Number(localityOrGroup.group_id) })'));
 const pick = src("features/dealerArea/screens/DealerAreaLocationSelectScreen.js");
 check("T12 trial setup: exactly one area (a new pick replaces it), Start Free Trial, no payment route",
   pick.includes('route?.params?.trial === true && !allowance.active') && pick.includes("setSelectedLocalities([locName]);") &&

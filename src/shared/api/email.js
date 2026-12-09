@@ -40,6 +40,19 @@ export async function verifyEmailCode(code) {
   return apiPost("/users/me/email/verify", { code: String(code || "") });
 }
 
+export async function requestEmailChange(newEmail) {
+  return apiPost("/users/me/email/change/request", {
+    new_email: String(newEmail || ""),
+  });
+}
+
+export async function verifyEmailChange(newEmail, code) {
+  return apiPost("/users/me/email/change/verify", {
+    new_email: String(newEmail || ""),
+    code: String(code || ""),
+  });
+}
+
 export async function saveEmailPreferences({ enquiries, visits, listings }) {
   return apiPutAuth("/users/me/email/preferences", {
     enquiries: !!enquiries,

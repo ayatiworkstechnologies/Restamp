@@ -44,8 +44,8 @@ function SubscriptionRowCard({ item, isActive, onRepurchase }) {
         <View style={{ flex: 1, marginRight: 10 }}>
           <Text style={styles.cardTitle}>{item.display_name}</Text>
           <Text style={styles.cardSub}>
-            PIN {item.pincode}
-            {item.zone ? ` · ${item.zone}` : ""}
+            {item.kind === "PIN" ? "Earlier PIN subscription · " : ""}PIN {item.pincode}
+            {item.district ? ` · ${item.district}` : item.zone ? ` · ${item.zone}` : ""}
           </Text>
         </View>
         <View style={[styles.statusPill, pillStyle]}>
@@ -78,7 +78,7 @@ function SubscriptionRowCard({ item, isActive, onRepurchase }) {
 
       {!isActive && (
         <TouchableOpacity style={styles.repurchaseBtn} onPress={onRepurchase} activeOpacity={0.85}>
-          <Text style={styles.repurchaseBtnText}>Repurchase Location</Text>
+          <Text style={styles.repurchaseBtnText}>Renew PIN</Text>
         </TouchableOpacity>
       )}
     </View>
@@ -99,7 +99,7 @@ export default function DealerPurchasedLocationsScreen({ navigation }) {
       const resp = await fetchDealerPurchasedLocations();
       setData(resp);
     } catch {
-      setLoadError("Could not load your purchased locations. Please try again.");
+      setLoadError("Could not load your purchased PIN locations. Please try again.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -137,7 +137,7 @@ export default function DealerPurchasedLocationsScreen({ navigation }) {
         </TouchableOpacity>
         <Text style={styles.headerTitle}>My Purchased Locations</Text>
         <TouchableOpacity style={styles.addBtn} onPress={openDealerPlans} activeOpacity={0.8}>
-          <Text style={styles.addBtnText}>Add Areas</Text>
+          <Text style={styles.addBtnText}>Add PINs</Text>
         </TouchableOpacity>
       </View>
 
@@ -185,7 +185,7 @@ export default function DealerPurchasedLocationsScreen({ navigation }) {
             </View>
             <Text style={styles.emptyTitle}>No active locations yet</Text>
             <Text style={styles.emptySub}>
-              Subscribe to Chennai PIN-code areas to unlock owner properties and contacts in Sales Hub.
+              Subscribe to Chennai PIN-code groups to unlock owner properties and contacts in Sales Hub.
             </Text>
             <TouchableOpacity style={styles.primaryBtn} onPress={openDealerPlans} activeOpacity={0.85}>
               <Text style={styles.primaryBtnText}>Explore Locations</Text>

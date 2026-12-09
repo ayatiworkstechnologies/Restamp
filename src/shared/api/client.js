@@ -311,7 +311,9 @@ function runSharedRefresh() {
 }
 
 function isCredentialAuthEndpoint(url) {
-  return /\/auth\/(otp\/|google($|\?)|refresh($|\?)|logout($|\?))/.test(String(url || ""));
+  return /\/auth\/((?:email\/)?otp\/|google($|\?)|refresh($|\?)|logout($|\?))/.test(
+    String(url || "")
+  );
 }
 
 async function authedFetch(url, options = {}) {

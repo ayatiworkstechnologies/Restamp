@@ -43,6 +43,10 @@ yarn-error.*
 .env.development
 .env.test
 .env.production
+*service*account*.json
+*firebase-adminsdk*.json
+*.sql
+*.dump
 
 # IDE & editors
 .idea/

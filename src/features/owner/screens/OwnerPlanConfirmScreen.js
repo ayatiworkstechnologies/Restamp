@@ -101,7 +101,7 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
                   ? `${plan.name} unlocks unlimited owner contact numbers for ${plan.validity}.`
                   : `${plan.name} grants ${plan.credits} owner contact credits that never expire.`
                 : isDealer
-                ? `${plan.name} gives you Sales Hub access across ${plan.groupIds?.length || plan.pincodes?.length || 0} selected PIN code area(s) for ${plan.validity}.`
+                ? `${plan.name} gives you Sales Hub access across ${plan.groupIds?.length || 0} selected PIN group(s) for ${plan.validity}.`
                 : `${plan.name} gives you up to ${formatListingLimit(plan.listingLimit)} active listings with 0% brokerage assurance.`
             )
           }
@@ -140,12 +140,14 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
                     ? `${plan.validity} • Unlimited Contacts`
                     : `${plan.credits} Contact Credits • ${plan.validity || "No expiry"}`
                   : isDealer
-                  ? `${plan.validity} • ${plan.pincodes?.length || 0} pincode${(plan.pincodes?.length || 0) === 1 ? "" : "s"}`
+                  ? `${plan.validity} • ${plan.groupIds?.length || 0} PIN group${(plan.groupIds?.length || 0) === 1 ? "" : "s"}`
                   : `${plan.validity} • Up to ${formatListingLimit(plan.listingLimit)} Listings`}
               </Text>
-              {isDealer && !!plan.pincodes?.length && (
+              {isDealer && !!plan.selectedGroups?.length && (
                 <Text style={styles.planSubtitle} numberOfLines={3}>
-                  {plan.pincodes.join(", ")}
+                  {plan.selectedGroups
+                    .map((g) => (g.pincode ? `${g.pincode} (${(g.localities || []).slice(0, 2).join(", ") || g.display_name})` : g.display_name))
+                    .join(" · ")}
                 </Text>
               )}
             </View>
@@ -234,7 +236,7 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
             <View style={styles.summaryRow}>
               <Text style={styles.summaryKey}>Rate</Text>
               <Text style={styles.summaryVal}>
-                ₹{plan.ratePerPincode} × {plan.pincodes?.length || 0} pincode{(plan.pincodes?.length || 0) === 1 ? "" : "s"}
+                ₹{plan.ratePerPincode} × {plan.groupIds?.length || 0} PIN group{(plan.groupIds?.length || 0) === 1 ? "" : "s"}
               </Text>
             </View>
           )}

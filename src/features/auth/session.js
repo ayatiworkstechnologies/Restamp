@@ -59,6 +59,27 @@ export function planSessionNavigation({
 }
 
 /**
+ * After OTP verification succeeds (`step >= 3` onboarding or completed
+ * session), users must NOT be allowed to navigate back to Login / OTP.
+ */
+export function shouldBlockPostOtpBack({ isAuthenticated, isProfileComplete, step }) {
+  if (isAuthenticated && isProfileComplete) return true;
+  if (typeof step === "number" && step >= 3) return true;
+  return false;
+}
+
+export function clearAuthEntryFromBrowserHistory(win) {
+  try {
+    if (win && win.history && typeof win.history.replaceState === "function" && win.location) {
+      const targetUrl = `${win.location.pathname || "/"}${win.location.search || ""}`;
+      win.history.replaceState({ restampAuthCleared: true }, "", targetUrl);
+    }
+  } catch {
+    // Non-fatal: history manipulation may be unavailable in restricted contexts.
+  }
+}
+
+/**
  * Account-scoped in-memory stores must be dropped when the signed-in account
  * changes. True when the account scope differs from the one the store was
  * populated for (including "no account" / "a different account").

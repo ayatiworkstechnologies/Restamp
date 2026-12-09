@@ -31,11 +31,11 @@ import {
 } from "../../../shared/api/dealerAreaPlans.js";
 import { promptAgentUpgrade } from "../utils/dealerAreaUpgrade.js";
 import {
-  AGENT_ZONES,
   fetchAgentLocationGroups,
   filterAgentGroups,
   groupLabel,
 } from "../../../shared/api/dealerLocations.js";
+import { stateOptions } from "../../dealer/utils/dealerCoverageCore.js";
 import {
   localityKey,
   locationSelectMode,
@@ -86,13 +86,16 @@ export default function AgentLocationSelectScreen({ route, navigation, onTrialSt
     initialSelected.slice(0, locationLimit)
   );
   const [searchQuery, setSearchQuery] = useState("");
-  const [zoneFilter, setZoneFilter] = useState(null);
+  // State filter (organisation only). Options come from the backend, which
+  // returns only PINs of Admin-live districts.
+  const [stateFilter, setStateFilter] = useState(null);
   const [expanded, setExpanded] = useState(() => new Set());
 
   // Agent Location Master groups (refreshed on every visit, so admin
   // additions show up without an app release).
   const [groups, setGroups] = useState([]);
   const [groupsState, setGroupsState] = useState("loading"); // loading | ok | error
+  const stateChoices = useMemo(() => stateOptions(groups), [groups]);
   const loadGroups = useCallback(() => {
     setGroupsState("loading");
     fetchAgentLocationGroups({ force: true })
@@ -211,13 +214,13 @@ export default function AgentLocationSelectScreen({ route, navigation, onTrialSt
   // One option per PIN code. Covered areas from before the location master
   // (older locality names) stay listed so they never disappear.
   const filteredLocalities = useMemo(() => {
-    const labels = filterAgentGroups(groups, searchQuery, zoneFilter).map(groupLabel);
+    const labels = filterAgentGroups(groups, searchQuery, stateFilter).map(groupLabel);
     const listed = new Set(groups.map((g) => localityKey(groupLabel(g))));
-    const extra = searchQuery.trim() || zoneFilter
+    const extra = searchQuery.trim() || stateFilter
       ? []
       : selectedLocalities.filter((loc) => !listed.has(localityKey(loc)));
     return [...extra, ...labels];
-  }, [groups, searchQuery, zoneFilter, selectedLocalities]);
+  }, [groups, searchQuery, stateFilter, selectedLocalities]);
 
   const toggleExpanded = (label) =>
     setExpanded((prev) => {
@@ -499,20 +502,20 @@ export default function AgentLocationSelectScreen({ route, navigation, onTrialSt
           </View>
         </View>
 
-        {/* Zone filters: North / Central / South Chennai */}
+        {/* State filters (from the backend catalogue) */}
         <View style={styles.zoneChips}>
-          {[null, ...AGENT_ZONES].map((z) => {
-            const on = zoneFilter === z;
+          {[null, ...stateChoices].map((z) => {
+            const on = stateFilter === z;
             return (
               <TouchableOpacity
                 key={z || "all"}
                 style={[styles.zoneChip, on && styles.zoneChipOn]}
-                onPress={() => setZoneFilter(z)}
+                onPress={() => setStateFilter(z)}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityState={{ selected: on }}
               >
-                <Text style={[styles.zoneChipText, on && styles.zoneChipTextOn]}>{z ? z.replace(" Chennai", "") : "All"}</Text>
+                <Text style={[styles.zoneChipText, on && styles.zoneChipTextOn]}>{z || "All"}</Text>
               </TouchableOpacity>
             );
           })}
@@ -568,9 +571,7 @@ export default function AgentLocationSelectScreen({ route, navigation, onTrialSt
                     <Text style={styles.localityRegion}>
                       {!group
                         ? "Covered area"
-                        : group.legacy
-                        ? `PIN ${group.pincode}`
-                        : `${group.zone} · ${names.length} ${names.length === 1 ? "locality" : "localities"}`}
+                        : `${group.district || group.state || ""} · ${names.length} ${names.length === 1 ? "locality" : "localities"}`}
                     </Text>
                     {names.length > 1 && (
                       <Text style={styles.localityAssoc}>

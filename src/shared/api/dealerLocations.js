@@ -3,9 +3,12 @@
  * per PIN code. The website uses the same endpoint, so both show the same
  * options; admin additions appear on the next load (no app release).
  *
- *   GET /locations/agent-groups?q=&zone=
- *     -> { items: [{ id, pincode, primary_name, zone, localities[],
- *                    locality_count, display_name }], version, zones }
+ *   GET /locations/agent-groups?q=&state=&district=
+ *     -> { items: [{ id, pincode, primary_name, state, district, localities[],
+ *                    locality_count, display_name }], version, districts, states }
+ *
+ * The backend returns ONLY PIN codes of districts Admin has made live
+ * (state -> district coverage). There is no local location catalogue.
  *
  * Selection values are labels "<primary> - <pincode>" — the same text the
  * backend reports for covered groups in GET /broker/plan `localities`, so
@@ -15,57 +18,33 @@
  */
 import { apiGet, apiGetAuth, getAuthTokenSync } from "./client.js";
 
-export const AGENT_ZONES = ["North Chennai", "Central Chennai", "South Chennai"];
-
 const CACHE_MS = 60 * 1000;
 let cache = { at: 0, items: null };
 
-// Legacy catalogue items (no location master on the server) select by name.
-export const groupLabel = (g) => (g.legacy ? g.primary_name : `${g.primary_name} - ${g.pincode}`);
-
-// Servers without the Agent Location Master (not yet deployed) still serve
-// the older locality catalogue: one option per locality, chosen by name.
-async function fetchLegacyCatalogue() {
-  const data = await apiGet("/broker/locality-catalog");
-  const items = Array.isArray(data?.items) ? data.items : [];
-  return items.map((i) => ({
-    id: null,
-    legacy: true,
-    pincode: (i.pincodes || []).join(", "),
-    primary_name: i.name,
-    zone: null,
-    localities: [i.name],
-    locality_count: 1,
-    display_name: i.name,
-  }));
-}
+export const groupLabel = (g) => `${g.primary_name} - ${g.pincode}`;
 
 /** All published agent location groups (cached briefly). Rejects on failure. */
 export async function fetchAgentLocationGroups({ force = false, includeStatus = false } = {}) {
   const canUseAuthStatus = includeStatus && !!getAuthTokenSync();
   if (!force && !canUseAuthStatus && cache.items && Date.now() - cache.at < CACHE_MS) return cache.items;
-  let items;
-  try {
-    const data = canUseAuthStatus
-      ? await apiGetAuth("/locations/agent-groups", { include_status: "true" })
-      : await apiGet("/locations/agent-groups");
-    items = Array.isArray(data?.items) ? data.items : [];
-  } catch (e) {
-    if (e?.status !== 404) throw e;
-    items = await fetchLegacyCatalogue();
-  }
+  const data = canUseAuthStatus
+    ? await apiGetAuth("/locations/agent-groups", { include_status: "true" })
+    : await apiGet("/locations/agent-groups");
+  const items = Array.isArray(data?.items) ? data.items : [];
   if (!canUseAuthStatus) {
     cache = { at: Date.now(), items };
   }
   return items;
 }
 
-/** Search across PIN code, primary name and every associated locality. */
-export function filterAgentGroups(items, query, zone) {
+/** Search across PIN code, primary name and every associated locality,
+ *  optionally limited to one state (organisation filter only). */
+export function filterAgentGroups(items, query, state) {
   const q = String(query || "").trim().toLowerCase();
   const key = q.replace(/[^a-z0-9]/g, "");
+  const s = state ? String(state).trim().toLowerCase() : null;
   return items.filter((g) => {
-    if (zone && g.zone !== zone) return false;
+    if (s && String(g.state || "").trim().toLowerCase() !== s) return false;
     if (!q) return true;
     if (g.pincode.includes(q) || g.primary_name.toLowerCase().includes(q)) return true;
     return (g.localities || []).some((n) => {

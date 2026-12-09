@@ -9,7 +9,8 @@
  *
  * Security / authority rules:
  * - Client NEVER sends a payment amount or PIN price.
- * - Agent/Dealer PIN plans send backend `group_ids` + `duration_days` (`RESTAMP_AGENT_PIN_30` | `RESTAMP_AGENT_PIN_60`).
+ * - Dealer plans send backend `group_ids` (PIN groups from /locations/agent-groups) + `duration_days`
+ *   (`RESTAMP_AGENT_PIN_30` | `RESTAMP_AGENT_PIN_60`); area-based purchases are deprecated.
  * - Subscriptions activate ONLY after backend verification (`/payments/verify` or signed webhook),
  *   never from a Razorpay modal callback alone. The only exception is the TEMPORARY
  *   payment bypass, used ONLY when the backend reports `bypass_enabled` (never in
@@ -43,7 +44,6 @@ export async function subscribeDealerPinTestPlan({ groupIds, durationDays, code 
   return apiPost(`/broker/plans/${encodeURIComponent(payload.code)}/subscribe`, {
     group_ids: payload.group_ids,
     duration_days: payload.duration_days,
-    localities: [],
   });
 }
 
@@ -113,11 +113,7 @@ export function buildDealerPinBypassPayload({ groupIds, durationDays, idempotenc
 }
 
 /**
- * Dealer PIN purchase through the TEMPORARY payment bypass (no Razorpay).
- * The backend prices it from admin PIN pricing, requires the BROKER role,
- * refuses already-active PINs (409) and is idempotent per key. Resolves to
- * the dealer plan status plus `purchase` {pin_count, duration_days,
- * total_price_paise, expires_at, group_ids, pincodes}.
+ * Dealer PIN-group purchase through the TEMPORARY payment bypass (no Razorpay).
  */
 export async function purchaseDealerPinsBypass({ groupIds, durationDays, idempotencyKey } = {}) {
   return apiPost(
@@ -127,9 +123,7 @@ export async function purchaseDealerPinsBypass({ groupIds, durationDays, idempot
 }
 
 /**
- * Build the exact backend CheckoutIn payload for a Dealer PIN plan.
- * Strictly validates integer backend group IDs and duration_days (30 | 60),
- * and NEVER includes any client-supplied price or amount.
+ * Build the exact backend CheckoutIn payload for a Dealer PIN-group plan.
  */
 export function buildDealerPinCheckoutPayload({ groupIds, durationDays, code } = {}) {
   const days = Number(durationDays);
@@ -144,7 +138,7 @@ export function buildDealerPinCheckoutPayload({ groupIds, durationDays, code } =
     )
   );
   if (cleanIds.length === 0) {
-    throw new Error("Select at least one PIN code area.");
+    throw new Error("Select at least one PIN-code group.");
   }
   return {
     kind: "agent",
@@ -172,7 +166,7 @@ export async function createBuyerPlanCheckout(code) {
   return apiPost("/payments/checkout", buildBuyerPlanCheckoutPayload(code));
 }
 
-/** Create a server-authoritative Razorpay checkout order for Dealer PIN plans. */
+/** Create a server-authoritative Razorpay checkout order for Dealer PIN groups. */
 export async function createDealerPinCheckout({ groupIds, durationDays, code } = {}) {
   const payload = buildDealerPinCheckoutPayload({ groupIds, durationDays, code });
   return apiPost("/payments/checkout", payload);

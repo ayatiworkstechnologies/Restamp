@@ -1,7 +1,7 @@
 // Dealer plan purchase: pick an option tab (30 days or 60 days, priced by
-// backend GET /broker/pricing), pick backend PIN groups (GET /locations/agent-groups),
-// see the calculated total in a sticky viewport-level payment bar, and continue
-// to checkout. One PIN group = one chargeable area.
+// backend GET /broker/pricing), pick PIN-code groups (GET /locations/agent-groups),
+// see the calculated total in a sticky payment bar, and continue to checkout.
+// One PIN-code group = one chargeable unit covering all localities under that PIN.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   View,
@@ -18,7 +18,6 @@ import COLORS from "../../../shared/constants/colors.js";
 import { fetchAgentPinPricing, fetchDealerPincodes } from "../../../shared/api/ownerPlans.js";
 import {
   DEALER_PLAN_DURATIONS,
-  DEFAULT_TOP_DEALER_PINS,
   MAX_DEALER_PINCODES,
   formatDealerSubscriptionDate,
   getDealerPaymentSummary,
@@ -115,7 +114,7 @@ export default function DealerPincodePlanPicker({
       .then((items) => setCatalogue(sortDealerPinGroups(items)))
       .catch(() => {
         setCatalogue([]);
-        setLocationsError("Could not load pincodes. Please try again.");
+        setLocationsError("Could not load PIN codes. Please try again.");
       })
       .finally(() => setLocationsLoading(false));
   }, []);
@@ -133,7 +132,7 @@ export default function DealerPincodePlanPicker({
       })
       .catch(() => {
         setPricingByDuration({});
-        setPricingError("Could not load PIN pricing. Checkout is disabled until pricing loads.");
+        setPricingError("Could not load Dealer pricing. Checkout is disabled until pricing loads.");
       })
       .finally(() => setPricingLoading(false));
   }, []);
@@ -163,10 +162,9 @@ export default function DealerPincodePlanPicker({
     });
   }, [catalogue]);
 
-  const visible = useMemo(
-    () => rankAndFilterDealerPinGroups(catalogue, query, { topLimit: DEFAULT_TOP_DEALER_PINS }),
-    [catalogue, query]
-  );
+  const visible = useMemo(() => {
+    return rankAndFilterDealerPinGroups(catalogue, query, { topLimit: 0 });
+  }, [catalogue, query]);
 
   const activeTier = pricingByDuration[durationDays] || null;
   const pricePerPinPaise =
@@ -214,7 +212,7 @@ export default function DealerPincodePlanPicker({
       totalPricePaise: totalPaise,
       groupIds: selectedGroups.map((g) => g.id),
       selectedGroups,
-      localities: selectedGroups.map((g) => g.display_name),
+      localities: selectedGroups.flatMap((g) => (Array.isArray(g.localities) && g.localities.length ? g.localities : [g.display_name])),
       pincodes: selectedGroups.map((g) => g.pincode).filter(Boolean),
       price: inrFromPaise(totalPaise),
       priceNumeric: totalRupees,
@@ -248,7 +246,7 @@ export default function DealerPincodePlanPicker({
   const tabSubLabel = (days) => {
     if (pricingLoading) return "Loading…";
     if (pricingError || !pricingByDuration[days]) return "Unavailable";
-    return `${inrFromPaise(pricingByDuration[days].price_per_pin_paise)} / pincode`;
+    return `${inrFromPaise(pricingByDuration[days].price_per_pin_paise)} / PIN`;
   };
 
   // Reserve bottom padding while the floating card is visible so the last PIN
@@ -288,7 +286,7 @@ export default function DealerPincodePlanPicker({
         </View>
 
         <Text style={styles.note}>
-          Pick the pincodes you work in. Sales Hub shows owner properties and owner numbers in these areas for{" "}
+          Pick the PIN codes you work in. Each PIN group covers all listed localities for{" "}
           {planSpec.days} days. A paid dealer plan also lets you post your own properties.
         </Text>
 
@@ -300,7 +298,7 @@ export default function DealerPincodePlanPicker({
 
         <TextInput
           style={styles.search}
-          placeholder="Search area or pincode"
+          placeholder="Search PIN code or locality"
           placeholderTextColor="#94A3B8"
           value={query}
           onChangeText={setQuery}
@@ -316,11 +314,11 @@ export default function DealerPincodePlanPicker({
         )}
         {!locationsLoading && !locationsError && catalogue.length === 0 && (
           <TouchableOpacity onPress={loadAll} activeOpacity={0.75}>
-            <Text style={styles.empty}>No pincodes available right now. Tap to retry.</Text>
+            <Text style={styles.empty}>No PIN codes available right now. Tap to retry.</Text>
           </TouchableOpacity>
         )}
         {!locationsLoading && !locationsError && catalogue.length > 0 && visible.length === 0 && (
-          <Text style={styles.empty}>No matching pincodes.</Text>
+          <Text style={styles.empty}>No matching PIN codes.</Text>
         )}
 
         <View style={styles.list}>
@@ -357,15 +355,14 @@ export default function DealerPincodePlanPicker({
                 </View>
                 <View style={{ flex: 1, marginRight: 8 }}>
                   <View style={styles.pinTitleRow}>
-                    <Text style={[styles.pin, isAlreadyActive && styles.pinDisabled]}>{row.display_name}</Text>
+                    <Text style={[styles.pin, isAlreadyActive && styles.pinDisabled]}>
+                      {row.pincode ? `PIN ${row.pincode}` : row.display_name}
+                    </Text>
                   </View>
                   <Text style={styles.area} numberOfLines={2}>
-                    {[
-                      row.zone,
-                      `${row.locality_count} ${row.locality_count === 1 ? "locality" : "localities"}`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {Array.isArray(row.localities) && row.localities.length > 0
+                      ? row.localities.join(", ")
+                      : row.display_name}
                   </Text>
                   {isAlreadyActive && (
                     <View style={styles.subStatusRow}>
@@ -380,7 +377,7 @@ export default function DealerPincodePlanPicker({
                   {isExpiredPrev && (
                     <View style={styles.subStatusRow}>
                       <View style={styles.expiredBadge}>
-                        <Text style={styles.expiredBadgeText}>Expired</Text>
+                        <Text style={styles.expiredBadgeText}>Expired · Renew</Text>
                       </View>
                       {expiryText && expiryText !== "—" && (
                         <Text style={styles.expiredHint}>Ended {expiryText}</Text>

@@ -130,7 +130,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
       const groupIds = Array.isArray(plan?.groupIds) ? plan.groupIds : [];
       const durationDays = Number(plan?.durationDays || (String(plan?.validity || "").includes("60") ? 60 : 30));
       if (!groupIds.length || (durationDays !== 30 && durationDays !== 60)) {
-        Alert.alert("Selection required", "Please go back and select at least one PIN code area.");
+        Alert.alert("Selection required", "Please go back and select at least one PIN code.");
         return;
       }
 
@@ -139,7 +139,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
       setSheetStatus("processing");
       try {
         // TEMPORARY payment bypass (backend decides via /payments/config;
-        // never in production): activate the PIN plan WITHOUT Razorpay and
+        // never in production): activate the PIN groups WITHOUT Razorpay and
         // never call /payments/checkout. Price, PIN validity, duplicates and
         // role are all enforced server-side; the per-screen idempotency key
         // makes a repeated tap/retry return the same purchase.
@@ -157,7 +157,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
               : Number(activated?.amount_paise || 0);
           const paidFormatted = `₹${Math.round(paidPaise / 100).toLocaleString("en-IN")}`;
           const resolvedDays = Number(purchase.duration_days || durationDays);
-          const areaCount =
+          const pinCount =
             typeof purchase.pin_count === "number" ? purchase.pin_count : groupIds.length;
           const txnId = activated?.transaction_id || `BYPASS-${Date.now().toString().slice(-8)}`;
 
@@ -188,7 +188,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
               returnTo: plan.returnTo,
               planName: activated?.plan_name || plan.name,
               planValidity: `${resolvedDays} Days`,
-              listingLimit: `Dealer Coverage · ${areaCount} PIN${areaCount === 1 ? "" : "s"}`,
+              listingLimit: `Dealer Coverage · ${pinCount} PIN group${pinCount === 1 ? "" : "s"}`,
               amountPaid: paidFormatted,
               txnId,
             },
@@ -231,7 +231,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
             ...(serverPlan || {}),
             durationDays: resolvedDays,
             validity: `${resolvedDays} Days`,
-            groupIds: Array.isArray(activated?.group_ids) ? activated.group_ids : groupIds,
+            groupIds,
             localities: Array.isArray(activated?.localities) ? activated.localities : plan.localities,
             amountPaid: verifiedFormatted,
             txnId,
@@ -241,12 +241,8 @@ export default function OwnerPaymentScreen({ route, navigation }) {
           auth?.refreshMe?.().catch?.(() => {});
           refreshPlans?.();
 
-          const areaCount =
-            typeof activated?.pin_count === "number"
-              ? activated.pin_count
-              : Array.isArray(activated?.group_ids)
-                ? activated.group_ids.length
-                : groupIds.length;
+          const pinCount =
+            typeof activated?.pin_count === "number" ? activated.pin_count : groupIds.length;
 
           pendingSuccess.current = [
             "OwnerPaymentSuccess",
@@ -256,7 +252,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
               returnTo: plan.returnTo,
               planName: activated?.plan_name || plan.name,
               planValidity: `${resolvedDays} Days`,
-              listingLimit: `Dealer Coverage · ${areaCount} PIN${areaCount === 1 ? "" : "s"}`,
+              listingLimit: `Dealer Coverage · ${pinCount} PIN group${pinCount === 1 ? "" : "s"}`,
               amountPaid: verifiedFormatted,
               txnId,
             },
@@ -276,7 +272,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
 
         const rzpResult = await openRazorpayCheckout(order, {
           name: "Restamp",
-          description: `${order?.plan?.name || plan.name} · ${groupIds.length} PIN${groupIds.length === 1 ? "" : "s"}`,
+          description: `${order?.plan?.name || plan.name} · ${groupIds.length} PIN group${groupIds.length === 1 ? "" : "s"}`,
           prefill: {
             name: auth?.user?.name || undefined,
             email: auth?.user?.email || undefined,
@@ -293,7 +289,9 @@ export default function OwnerPaymentScreen({ route, navigation }) {
             "Payment under review",
             verified?.review_reason === "POSTER_TYPE_CONFLICT"
               ? posterTypeConflictMessage(null)
-              : "Your payment succeeded, but plan activation needs admin review. No duplicate charge will be made."
+              : verified?.review_reason === "AREA_UNAVAILABLE" || verified?.review_reason === "PIN_UNAVAILABLE"
+                ? "Your payment succeeded, but a selected PIN group stopped being available before it completed. No PIN group was activated; support will resolve it."
+                : "Your payment succeeded, but plan activation needs admin review. No duplicate charge will be made."
           );
           return;
         }
@@ -325,7 +323,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
         auth?.refreshMe?.().catch?.(() => {});
         refreshPlans?.();
 
-        const areaCount =
+        const pinCount =
           typeof verified?.pin_count === "number"
             ? verified.pin_count
             : typeof order?.plan?.pin_count === "number"
@@ -340,7 +338,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
             returnTo: plan.returnTo,
             planName: order?.plan?.name || plan.name,
             planValidity: `${durationDays} Days`,
-            listingLimit: `Dealer Coverage · ${areaCount} PIN${areaCount === 1 ? "" : "s"}`,
+            listingLimit: `Dealer Coverage · ${pinCount} PIN group${pinCount === 1 ? "" : "s"}`,
             amountPaid: verifiedFormatted,
             txnId,
           },
@@ -691,9 +689,9 @@ export default function OwnerPaymentScreen({ route, navigation }) {
           {isDealerPlan ? (
             <>
               <View style={styles.summaryRow}>
-                <Text style={styles.summaryKey}>Selected Areas</Text>
+                <Text style={styles.summaryKey}>Selected PINs</Text>
                 <Text style={styles.summaryVal}>
-                  {plan.groupIds?.length || plan.pincodes?.length || 0} PIN code(s) · {plan.validity || "30 Days"}
+                  {plan.groupIds?.length || 0} PIN group(s) · {plan.validity || "30 Days"}
                 </Text>
               </View>
               <View style={styles.summaryRow}>

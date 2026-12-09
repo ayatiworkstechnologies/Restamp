@@ -110,10 +110,12 @@ export function agentAreaMessage(e) {
  * numbers; properties in that area only. Rejects (409) if a plan is active
  * or the trial was already used, (422) if the area is not served.
  */
-export async function startAgentTrial(locality) {
-  const label = String(locality || "").trim();
-  const { group_ids } = await toPlanChoice([label]);
-  return apiPost("/broker/trial", group_ids.length ? { group_id: group_ids[0] } : { locality: label });
+export async function startAgentTrial(localityOrGroup) {
+  if (localityOrGroup && typeof localityOrGroup === "object" && localityOrGroup.group_id) {
+    return apiPost("/broker/trial", { group_id: Number(localityOrGroup.group_id) });
+  }
+  const label = String(localityOrGroup || "").trim();
+  return apiPost("/broker/trial", { locality: label });
 }
 
 /** Server plan -> the agentPlan shape the agent screens already read. */

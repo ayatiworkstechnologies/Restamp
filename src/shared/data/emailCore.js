@@ -82,22 +82,63 @@ export const RESEND_COOLDOWN_SECONDS = 60;
 export function emailErrorMessage(error, action) {
   const kind = error && error.kind;
   const status = error && error.status;
+  const code = error && error.data && error.data.code;
   if (kind === "offline" || kind === "timeout") {
     return "Couldn't reach the server. Check your connection and try again.";
   }
   if (kind === "login" || status === 401) return "Your session has expired. Please log in again.";
   if (kind === "denied" || status === 403) return "Your account can't change email settings right now.";
   if (status === 429) return "Too many requests. Please wait a minute and try again.";
-  if (action === "verify" && (status === 422 || kind === "validation")) {
-    return "That code is invalid or has expired. Check the latest email or request a new code.";
+  if (status === 503) {
+    return "Email verification service is unavailable right now. Please try again shortly.";
   }
-  if (action === "save" && (status === 422 || kind === "validation")) return "Please enter a valid email address.";
   if (status === 409) {
+    if (code === "EMAIL_ALREADY_REGISTERED") {
+      return "This email address is already registered with another account.";
+    }
     if (action === "resend" || action === "prefs") return "Add an email address first.";
-    return "Please try again.";
+    return (error && error.data && error.data.message) || "Please try again.";
+  }
+  if (status === 422 || kind === "validation") {
+    if (code === "SAME_AS_CURRENT_EMAIL") {
+      return "New email address must be different from your current email address.";
+    }
+    if (code === "INVALID_OR_EXPIRED_CODE" || action === "verify" || action === "change_verify") {
+      return "That code is invalid or has expired. Check the latest email or request a new code.";
+    }
+    if (action === "save" || action === "change_request") {
+      return "Please enter a valid email address.";
+    }
   }
   if (action === "load") return "Couldn't load your email settings.";
+  if (status >= 500) {
+    return "Couldn't complete your request right now. Please try again.";
+  }
   return "Something went wrong. Please try again.";
+}
+
+export function validateNewEmailChange({ currentEmail, newEmail, isCurrentVerified = false }) {
+  const normalizedNew = normalizeEmailInput(newEmail);
+  if (!isPlausibleEmail(normalizedNew)) {
+    return {
+      valid: false,
+      normalizedEmail: "",
+      message: "Please enter a valid email address.",
+    };
+  }
+  const normalizedCurrent = normalizeEmailInput(currentEmail);
+  if (isCurrentVerified && normalizedCurrent && normalizedNew === normalizedCurrent) {
+    return {
+      valid: false,
+      normalizedEmail: normalizedNew,
+      message: "New email address must be different from your current email address.",
+    };
+  }
+  return {
+    valid: true,
+    normalizedEmail: normalizedNew,
+    message: "",
+  };
 }
 
 /**

@@ -76,6 +76,43 @@ nextResponse = () => ({ status: 429, body: { detail: "Too many requests" } });
 err = null;
 try { await api.resendEmailCode(); } catch (e) { err = e; }
 check("A9 rate limit surfaces as status 429", err && err.status === 429);
+nextResponse = () => ({
+  status: 200,
+  body: {
+    message: "We've sent a verification code to your new email address.",
+    new_email: "new.addr@example.com",
+    expires_in_seconds: 600,
+    resend_cooldown_seconds: 60,
+  },
+});
+const chReq = await api.requestEmailChange("new.addr@example.com");
+check(
+  "A10 requestEmailChange -> POST /users/me/email/change/request {new_email} without debug_code",
+  calls.at(-1).method === "POST" &&
+    calls.at(-1).url === `${base}/users/me/email/change/request` &&
+    JSON.parse(calls.at(-1).body).new_email === "new.addr@example.com" &&
+    chReq.debug_code === undefined
+);
+nextResponse = () => ({
+  status: 200,
+  body: {
+    message: "Your email address has been updated successfully.",
+    email: "new.addr@example.com",
+    verified: true,
+    verified_at: "2026-12-04T10:30:00Z",
+    delivery_available: true,
+    preferences: { enquiries: true, visits: true, listings: true },
+  },
+});
+const chVer = await api.verifyEmailChange("new.addr@example.com", "654321");
+check(
+  "A11 verifyEmailChange -> POST /users/me/email/change/verify {new_email, code}",
+  calls.at(-1).method === "POST" &&
+    calls.at(-1).url === `${base}/users/me/email/change/verify` &&
+    calls.at(-1).body === JSON.stringify({ new_email: "new.addr@example.com", code: "654321" }) &&
+    chVer.verified === true &&
+    chVer.email === "new.addr@example.com"
+);
 
 // ---------------------------------------------------------------------------
 // B. Validation mirrors the backend (server stays authoritative)
@@ -146,11 +183,29 @@ check(
 const screen = src("features/buyer/screens/EmailSettingsScreen.js");
 check("D5 screen applies only server-confirmed state (switches follow status, not local toggles)",
   screen.includes("value={!!(status && status.preferences[item.key])}") && screen.includes("saveEmailPreferences(next)") && !/setPreferences\(/.test(screen));
-check("D6 development code shown only when the backend returned one", screen.includes("{status.debugCode ? (") && !/349086/.test(screen));
+check(
+  "D6 email-change UI never displays development OTP codes and refreshes profile on verify",
+  !screen.includes("debugCode") &&
+    !screen.includes("Development code") &&
+    !/349086/.test(screen) &&
+    screen.includes("requestEmailChange(") &&
+    screen.includes("verifyEmailChange(") &&
+    screen.includes("refreshMe()") &&
+    screen.includes("Your email address has been updated successfully.")
+);
 check("D7 account isolation: results from another account are dropped", screen.includes("accountEpoch.current !== epoch") && screen.includes("[userId]"));
 check("D8 honest states: loading, load error with retry, delivery-off notice, mandatory note",
   screen.includes("Loading email settings") && screen.includes("Couldn't load email settings") && screen.includes("Try again") &&
-  screen.includes("Email delivery isn't switched on yet") && screen.includes("MANDATORY_EMAIL_NOTE"));
+  screen.includes("Email verification service is unavailable right now") && screen.includes("MANDATORY_EMAIL_NOTE"));
+check(
+  "C10 email-change error messages & same-email/valid validation",
+  core.emailErrorMessage({ status: 409, data: { code: "EMAIL_ALREADY_REGISTERED" } }, "change_request").includes("already registered") &&
+    core.emailErrorMessage({ status: 422, data: { code: "SAME_AS_CURRENT_EMAIL" } }, "change_request").includes("different") &&
+    core.emailErrorMessage({ status: 422, data: { code: "INVALID_OR_EXPIRED_CODE" } }, "change_verify").includes("invalid or has expired") &&
+    core.emailErrorMessage({ status: 503 }, "change_request").includes("unavailable") &&
+    !core.validateNewEmailChange({ currentEmail: "a@b.co", newEmail: "A@B.CO", isCurrentVerified: true }).valid &&
+    core.validateNewEmailChange({ currentEmail: "a@b.co", newEmail: "  New@B.CO ", isCurrentVerified: true }).normalizedEmail === "new@b.co"
+);
 const hook = src("shared/data/useEmailStatus.js");
 check("D9 profile-header hook drops a previous account's status", hook.includes("setStatus(null);") && hook.includes("[userId]") && hook.includes("seq.current !== mine"));
 function walk(dir) {

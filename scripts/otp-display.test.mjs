@@ -87,10 +87,14 @@ try {
 check("A10 wrong code rejects as kind 'login' (401)", client.isApiError(err, "login") && err.status === 401);
 
 // --- 2. LoginScreen wiring (source text) ---------------------------------------
-check("L1 LoginScreen imports requestOtp from api/auth", /import\s*{[^}]*requestOtp[^}]*}\s*from\s*"\.\.\/api\/auth(\.js)?"/.test(loginSrc));
 check(
-  "L2 phone submit stores the backend debug_code",
-  /const resp = await requestOtp\(fullPhone\(\)\);[\s\S]{0,700}resp && resp\.debug_code \? String\(resp\.debug_code\) : null;[\s\S]{0,40}setDevCode\(serverCode\);/.test(loginSrc)
+  "L1 LoginScreen imports requestEmailOtp from api/auth (email-only login active)",
+  /import\s*{[^}]*requestEmailOtp[^}]*}\s*from\s*"\.\.\/api\/auth(\.js)?"/.test(loginSrc)
+);
+check(
+  "L2 dev code chip never activates during email-only submit",
+  loginSrc.includes("await requestEmailOtp(targetEmail);") &&
+    loginSrc.includes("setDevCode(null);")
 );
 check("L3 code chip renders only when devCode is set", /\{(SHOW_OTP_CODE_CHIP && )?devCode \? \(/.test(loginSrc));
 check("L4 chip tap auto-fills the backend code", /onPress=\{\(\) => handleAutoFill\(devCode\)\}/.test(loginSrc));
@@ -99,11 +103,11 @@ check(
   /String\(targetCode\)\s*\.replace\(\/\[\^0-9\]\/g, ""\)\s*\.slice\(0, 6\)/.test(loginSrc)
 );
 const failBranch = loginSrc.slice(
-  loginSrc.indexOf("const handlePhoneSubmit"),
+  loginSrc.indexOf("const handleEmailSubmit"),
   loginSrc.indexOf("// Direct OTP verify call")
 );
 const catchBlock = failBranch.slice(failBranch.indexOf("} catch (e) {"), failBranch.indexOf("} finally {"));
-check("L6 failed request stays on the phone step", catchBlock.length > 0 && !catchBlock.includes("setStep(2)"), catchBlock);
+check("L6 failed request stays on the login step", catchBlock.length > 0 && !catchBlock.includes("setStep(2)"), catchBlock);
 check("L7 no locally fabricated codes", !/debug_code\s*[:=]\s*["'`]\d/.test(loginSrc));
 
 if (failures) {

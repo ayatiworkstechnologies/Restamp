@@ -15,6 +15,7 @@ import {
   Image,
   ImageBackground,
   Keyboard,
+  BackHandler,
 } from "react-native";
 import { ScrollView, KeyboardAvoidingView } from "../../../shared/components/KeyboardSafe.js";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -31,8 +32,8 @@ import COLORS from "../../../shared/constants/colors.js";
 import TYPOGRAPHY from "../../../shared/constants/typography.js";
 import { useAuth } from "../context/AuthContext.js";
 import {
-  requestOtp,
-  verifyOtp,
+  requestEmailOtp,
+  verifyEmailOtp,
 } from "../api/auth.js";
 import {
   sanitizePhoneInput,
@@ -40,6 +41,15 @@ import {
   phoneValidationMessage,
   maxPhoneDigits,
 } from "../phone.js";
+import {
+  classifyCompleteRegistrationError,
+  evaluateEmailLogin,
+  validateOnboardingDetails,
+} from "../loginIdentifier.js";
+import {
+  clearAuthEntryFromBrowserHistory,
+  shouldBlockPostOtpBack,
+} from "../session.js";
 import { planLoginResume } from "../requireAuth.js";
 import { setMyRole } from "../../../shared/api/users.js";
 import {
@@ -103,11 +113,17 @@ const OTP_BOX_HEIGHT = Math.round(OTP_BOX_WIDTH * 1.18);
 
 // react-native-web's Alert.alert is a no-op, so OTP-flow errors would be
 // invisible in the browser; fall back to window.alert there.
-function showAlert(title, message) {
+function showAlert(title, message, onOk) {
   if (Platform.OS === "web" && typeof window !== "undefined" && window.alert) {
     window.alert(`${title}\n\n${message}`);
+    if (typeof onOk === "function") onOk();
   } else {
-    Alert.alert(title, message);
+    Alert.alert(
+      title,
+      message,
+      [{ text: "OK", onPress: onOk }],
+      typeof onOk === "function" ? { cancelable: true, onDismiss: onOk } : undefined
+    );
   }
 }
 
@@ -152,6 +168,8 @@ export default function LoginScreen({ navigation }) {
   const keyboardVerticalOffset =
     insets.bottom > 0 ? insets.bottom + 16 : 20;
   const {
+    user,
+    isAuthenticated,
     visitedRoles,
     loginWithToken,
     completeOnboarding,
@@ -178,19 +196,24 @@ export default function LoginScreen({ navigation }) {
   // Form states
   const [selectedCountry, setSelectedCountry] = useState(COUNTRY_CODES[0]);
   const [showCountryModal, setShowCountryModal] = useState(false);
-  const [phoneNumber, setPhoneNumber] = useState("");
+  const [loginInput, setLoginInput] = useState("");
+  const [loginEmailTouched, setLoginEmailTouched] = useState(false);
+  // Temporary email-only login restriction while SMS provider is unconfigured.
+  const activeLoginMethod = "email";
+  const [loginEmail, setLoginEmail] = useState("");
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [focusedOtpIndex, setFocusedOtpIndex] = useState(0);
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [isPhoneFocused, setIsPhoneFocused] = useState(false);
+  const [isEmailLoginFocused, setIsEmailLoginFocused] = useState(false);
   const [firstNameFocused, setFirstNameFocused] = useState(false);
-  const [lastNameFocused, setLastNameFocused] = useState(false);
   // Single "Full name" field (split into first / last for the profile API).
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [emailFocused, setEmailFocused] = useState(false);
   const [emailTouched, setEmailTouched] = useState(false);
+  // Email login onboarding: mandatory phone collected on Details step.
+  const [detailsPhone, setDetailsPhone] = useState("");
+  const [detailsPhoneFocused, setDetailsPhoneFocused] = useState(false);
+  const [detailsPhoneTouched, setDetailsPhoneTouched] = useState(false);
   // Intended journey for a brand-new user (one initial role selected in Step 3).
   const [intendedRole, setIntendedRole] = useState("buyer");
   // Returning users with multiple unlocked roles pick one in Step 4.
@@ -201,18 +224,17 @@ export default function LoginScreen({ navigation }) {
   const [timer, setTimer] = useState(30);
   const [canResend, setCanResend] = useState(false);
   const [busy, setBusy] = useState(false);
+  const duplicatePhonePopupOpenRef = useRef(false);
 
-  // Backend code from the backend's fixed testing OTP.
-  // Non-null ONLY when the backend actually returned debug_code (production
-  // responses never contain it). The app never fabricates a code locally.
+  // Backend code from the backend's fixed testing OTP (never used by email OTP).
   const [devCode, setDevCode] = useState(null);
 
   // Input refs
-  const phoneInputRef = useRef(null);
+  const emailLoginInputRef = useRef(null);
   const phoneScrollRef = useRef(null);
   const [keyboardUp, setKeyboardUp] = useState(false);
 
-  // Keep "Get OTP" visible above the keyboard on the mobile number step:
+  // Keep CTA visible above the keyboard on the login step:
   // tighten the top spacing and scroll the form to the bottom when it opens.
   useEffect(() => {
     const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -228,18 +250,24 @@ export default function LoginScreen({ navigation }) {
   }, []);
   const otpInputRefs = useRef([]);
   const firstNameInputRef = useRef(null);
-  const lastNameInputRef = useRef(null);
 
-  const fullPhone = () =>
-    `${selectedCountry.code}${phoneNumber.replace(/[^0-9]/g, "")}`;
-
-  const [phoneTouched, setPhoneTouched] = useState(false);
-  const handlePhoneChange = (text) => {
-    if (phoneTouched) setPhoneTouched(false);
-    setPhoneNumber(sanitizePhoneInput(text, selectedCountry.code));
+  const handleLoginInputChange = (text) => {
+    if (loginEmailTouched) setLoginEmailTouched(false);
+    setLoginInput(text);
   };
-  const isPhoneValid = isPhoneValidForCountry(phoneNumber, selectedCountry.code);
-  const showPhoneError = phoneTouched && !isPhoneValid;
+  const handleDetailsPhoneChange = (text) => {
+    if (detailsPhoneTouched) setDetailsPhoneTouched(false);
+    setDetailsPhone(sanitizePhoneInput(text, selectedCountry.code));
+  };
+
+  const emailLoginEval = evaluateEmailLogin(loginInput);
+  const normalizedInputEmail = emailLoginEval.email;
+  const isEmailLoginValid = emailLoginEval.valid;
+  const showEmailLoginError = loginEmailTouched && !isEmailLoginValid;
+  const loginErrorMessage = emailLoginEval.errorMessage;
+
+  const isDetailsPhoneValid = isPhoneValidForCountry(detailsPhone, selectedCountry.code);
+  const showDetailsPhoneError = detailsPhoneTouched && !isDetailsPhoneValid;
 
   const loginSucceededRef = useRef(false);
   useEffect(() => {
@@ -254,11 +282,43 @@ export default function LoginScreen({ navigation }) {
     };
   }, [clearPendingAction]);
 
+  // Prevent returning to Login / OTP once OTP verification succeeds:
+  // 1. Android hardware Back navigates step 2 -> step 0 cleanly BEFORE OTP,
+  //    but blocks returning from post-OTP onboarding steps (step >= 3).
+  // 2. If an already-onboarded authenticated user arrives back on Login
+  //    (e.g. Web browser Back), immediately reset into their role root.
+  useEffect(() => {
+    if (step < 3 && isAuthenticated && user?.isProfileComplete) {
+      navigateToRoleApp(user.role || "BUYER");
+    }
+  }, [step, isAuthenticated, user?.isProfileComplete, user?.role]);
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return undefined;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (step === 2) {
+        setStep(0);
+        return true;
+      }
+      if (
+        shouldBlockPostOtpBack({
+          isAuthenticated,
+          isProfileComplete: user?.isProfileComplete,
+          step,
+        })
+      ) {
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [step, isAuthenticated, user?.isProfileComplete]);
+
   // Auto-focus inputs on step transition
   useEffect(() => {
     if (step === 0) {
       setTimeout(() => {
-        phoneInputRef.current?.focus();
+        emailLoginInputRef.current?.focus();
       }, 120);
     } else if (step === 2) {
       setTimeout(() => {
@@ -275,10 +335,13 @@ export default function LoginScreen({ navigation }) {
     const dest = buildRoleResetState(role, { visitedRoles });
     if (navigation?.reset) {
       navigation.reset(dest);
-      return;
+    } else {
+      const topRoute = dest.routes[dest.index];
+      navigation?.navigate(topRoute.name, topRoute.params);
     }
-    const topRoute = dest.routes[dest.index];
-    navigation?.navigate(topRoute.name, topRoute.params);
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      clearAuthEntryFromBrowserHistory(window);
+    }
   };
 
   const enterAfterLogin = async (userObj) => {
@@ -296,6 +359,9 @@ export default function LoginScreen({ navigation }) {
     });
     if (plan.mode === "resume-back") {
       navigation.goBack();
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        clearAuthEntryFromBrowserHistory(window);
+      }
       plan.action();
       return;
     }
@@ -304,6 +370,9 @@ export default function LoginScreen({ navigation }) {
         navigation.reset({ index: 0, routes: [{ name: "MainTabs" }] });
       } else {
         navigation?.navigate("MainTabs");
+      }
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        clearAuthEntryFromBrowserHistory(window);
       }
       plan.action();
       return;
@@ -334,18 +403,23 @@ export default function LoginScreen({ navigation }) {
 
   const otpErrorMessage = (e) => {
     if (!e) return "Something went wrong. Please try again.";
-    if (e.kind === "validation")
-      return "Enter a valid phone number with country code.";
+    if (e.kind === "validation" || e.status === 422) {
+      const detail = typeof e?.detail === "string"
+        ? e.detail
+        : typeof e?.data?.detail === "string"
+        ? e.data.detail
+        : "";
+      if (detail) return detail;
+      return "Enter a valid email address.";
+    }
     if (e.status === 429 || e.kind === "retry_later")
       return "Too many attempts. Please wait a while and try again.";
     if (e.kind === "timeout")
       return "The request timed out. Please check your connection and try again.";
     if (e.kind === "offline")
       return "No connection. Check your internet and try again.";
-    // Disabled SMS / provider outage: the request DID reach the server, so
-    // do not say "could not reach" — make the real state actionable.
     if (e.status === 503)
-      return "The code service is temporarily unavailable. Please try again in a moment.";
+      return "The verification code service is temporarily unavailable. Please try again in a moment.";
     if (e.status && e.status >= 500)
       return `The server had a problem (HTTP ${e.status}). Please try again.`;
     return "Could not reach the server. Please try again.";
@@ -364,40 +438,25 @@ export default function LoginScreen({ navigation }) {
     return () => clearInterval(interval);
   }, [step, timer]);
 
-  // Handle phone submit -> calls API and moves to OTP step
-  const handlePhoneSubmit = async () => {
+  // Handle email-only login submit -> requests SMTP OTP and advances to Step 2
+  const handleEmailSubmit = async () => {
     if (busy) return;
-    if (!isPhoneValid) {
-      setPhoneTouched(true);
+    if (!isEmailLoginValid) {
+      setLoginEmailTouched(true);
       return;
     }
+    const targetEmail = normalizedInputEmail;
     setBusy(true);
     try {
-      const resp = await requestOtp(fullPhone());
-      // The backend includes the code in the response ONLY in local/staging
-      // (its fixed testing OTP "349086"); in production the request fails
-      // closed with a 503 and the response never carries a code. What is
-      // shown is always the code the backend itself returned.
-      const serverCode =
-        resp && resp.debug_code ? String(resp.debug_code) : null;
-      setDevCode(serverCode);
+      await requestEmailOtp(targetEmail);
+      setDevCode(null);
+      setLoginEmail(targetEmail);
       setOtp(["", "", "", "", "", ""]);
-      if (serverCode && AUTO_VERIFY_TEST_CODE) {
-        // Local/staging only: verify the backend's own test code right away
-        // so Get OTP goes straight to the details step. This is a real
-        // verify call (no bypass); if it fails, fall back to the code screen.
-        setBusy(false);
-        const ok = await verifyCode(serverCode);
-        if (ok) return;
-      }
       setStep(2);
-      setTimer(30);
+      setTimer(60);
       setCanResend(false);
       setFocusedOtpIndex(0);
     } catch (e) {
-      // OTP request failed — normally the production fail-closed 503
-      // (no OTP is issued there), or offline/throttles/outages.
-      // Stay on the phone step: the OTP screen claims a code was sent.
       setDevCode(null);
       showAlert("Sign-in Failed", otpErrorMessage(e));
     } finally {
@@ -419,9 +478,9 @@ export default function LoginScreen({ navigation }) {
     }
     setBusy(true);
     try {
-      const tokenResp = await verifyOtp(fullPhone(), code);
+      const tokenResp = await verifyEmailOtp(loginEmail, code);
       const userObj = await loginWithToken(tokenResp.access_token, {
-        phone: fullPhone(),
+        phone: "",
         countryCode: selectedCountry.code,
         refreshToken: tokenResp.refresh_token ?? null,
         expiresIn: tokenResp.expires_in ?? null,
@@ -431,8 +490,13 @@ export default function LoginScreen({ navigation }) {
         await enterAfterLogin(userObj);
       } else {
         setFullName([userObj?.firstName, userObj?.lastName].filter(Boolean).join(" "));
-        if (userObj?.email) setEmail(userObj.email);
+        setEmail(loginEmail || userObj?.email || "");
+        setDetailsPhone("");
+        setDetailsPhoneTouched(false);
         setStep(3);
+        if (Platform.OS === "web" && typeof window !== "undefined") {
+          clearAuthEntryFromBrowserHistory(window);
+        }
       }
       return true;
     } catch (e) {
@@ -525,19 +589,14 @@ export default function LoginScreen({ navigation }) {
     if (!canResend || busy) return;
     setBusy(true);
     try {
-      const resp = await requestOtp(fullPhone());
-      setTimer(30);
+      await requestEmailOtp(loginEmail);
+      setTimer(60);
       setCanResend(false);
-      // Same backend-driven rule as the initial request: whatever is shown
-      // is the code the backend just returned; a code-less response clears
-      // the chip (production never returns a code).
-      const newCode =
-        resp && resp.debug_code ? String(resp.debug_code) : null;
-      setDevCode(newCode);
+      setDevCode(null);
       setOtp(["", "", "", "", "", ""]);
       setFocusedOtpIndex(0);
       otpInputRefs.current[0]?.focus();
-      showAlert("Code Sent", "A new verification code has been sent.");
+      showAlert("Code Sent", "A new verification code has been emailed to you.");
     } catch (e) {
       setDevCode(null);
       showAlert("Resend Failed", otpErrorMessage(e));
@@ -547,25 +606,38 @@ export default function LoginScreen({ navigation }) {
   };
 
   const handleNameSubmit = async () => {
-    const parts = fullName.trim().split(/\s+/).filter(Boolean);
-    if (parts.length === 0) {
-      Alert.alert("Name Required", "Please enter your name.");
+    if (busy) return;
+    const isEmailFlow = activeLoginMethod === "email";
+    const check = validateOnboardingDetails({
+      loginMethod: isEmailFlow ? "email" : "phone",
+      fullName,
+      email: isEmailFlow ? loginEmail || email : email,
+      phoneDigitsValue: detailsPhone,
+      countryCode: selectedCountry.code,
+    });
+    if (!check.valid) {
+      if (check.field === "fullName") {
+        showAlert("Name Required", check.message);
+      } else if (check.field === "phone") {
+        setDetailsPhoneTouched(true);
+        showAlert("Mobile Number Required", check.message);
+      } else if (check.field === "email") {
+        setEmailTouched(true);
+      }
       return;
     }
+
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
     const trimmedFirst = parts[0];
     const trimmedLast = parts.slice(1).join(" ");
-    const trimmedEmail = email.trim();
-    if (trimmedEmail && !EMAIL_RE.test(trimmedEmail)) {
-      setEmailTouched(true);
-      return;
-    }
     const selectedRole = normalizeRoleCode(intendedRole) || "BUYER";
     setBusy(true);
     try {
       await completeOnboarding({
         firstName: trimmedFirst,
         lastName: trimmedLast,
-        email: trimmedEmail || null,
+        email: check.normalizedEmail || null,
+        phone: check.formattedPhone || null,
         role: selectedRole,
       });
       try {
@@ -575,12 +647,17 @@ export default function LoginScreen({ navigation }) {
       }
       navigateToRoleApp(selectedRole);
     } catch (e) {
-      Alert.alert(
-        "Could Not Complete Registration",
-        e && e.status === 409 && String(e?.data?.detail || "").toLowerCase().includes("email")
-          ? "That email is already used by another account. Please enter another email or leave it blank."
-          : "Failed to save your details. Please try again."
-      );
+      const outcome = classifyCompleteRegistrationError(e);
+      if (outcome.kind === "duplicate_phone") {
+        if (!duplicatePhonePopupOpenRef.current) {
+          duplicatePhonePopupOpenRef.current = true;
+          showAlert(outcome.title, outcome.message, () => {
+            duplicatePhonePopupOpenRef.current = false;
+          });
+        }
+      } else {
+        showAlert(outcome.title, outcome.message);
+      }
     } finally {
       setBusy(false);
     }
@@ -716,7 +793,7 @@ export default function LoginScreen({ navigation }) {
         )}
 
         {/* ======================================================== */}
-        {/* STEP 0: MOBILE NUMBER                                    */}
+        {/* STEP 0: EMAIL LOGIN                                      */}
         {/* ======================================================== */}
         {step === 0 && (
           <KeyboardAvoidingView
@@ -747,59 +824,63 @@ export default function LoginScreen({ navigation }) {
               </View>
 
               <View style={styles.gsBody}>
-              <Text style={styles.gsTitle}>Get started</Text>
+              <Text style={[styles.gsTitle, { marginBottom: 8 }]}>Welcome to Restamp</Text>
+              <Text style={[styles.lgSub, { marginTop: 0, marginBottom: 22 }]}>
+                Enter your email address to continue.
+              </Text>
 
-              <Text style={styles.lgLabel}>Mobile number</Text>
-              <Pressable
+              <Text style={styles.lgLabel}>Email address</Text>
+              <TextInput
+                ref={emailLoginInputRef}
                 style={[
-                  styles.lgPhoneField,
-                  (isPhoneFocused || phoneNumber.length > 0) && styles.lgFieldFocused,
-                  showPhoneError && styles.lgFieldError,
+                  styles.lgTextField,
+                  (isEmailLoginFocused || loginInput.length > 0) && styles.lgFieldFocused,
+                  showEmailLoginError && styles.lgFieldError,
                 ]}
-                onPress={() => phoneInputRef.current?.focus()}
-              >
-                <TouchableOpacity
-                  style={styles.lgCountry}
-                  onPress={() => setShowCountryModal(true)}
-                  activeOpacity={0.7}
-                  accessibilityLabel={`Country code ${selectedCountry.code}`}
-                >
-                  <Text style={styles.lgCountryText}>{selectedCountry.code}</Text>
-                </TouchableOpacity>
-                <View style={styles.lgDivider} />
-                <TextInput
-                  ref={phoneInputRef}
-                  style={styles.lgPhoneInput}
-                  placeholder="Enter 10-digit number"
-                  placeholderTextColor="#94A3B8"
-                  value={phoneNumber}
-                  onChangeText={handlePhoneChange}
-                  onFocus={() => setIsPhoneFocused(true)}
-                  onBlur={() => setIsPhoneFocused(false)}
-                  onSubmitEditing={handlePhoneSubmit}
-                  keyboardType="phone-pad"
-                  textContentType="telephoneNumber"
-                  autoComplete="tel"
-                  maxLength={maxPhoneDigits(selectedCountry.code)}
-                  underlineColorAndroid="transparent"
-                />
-              </Pressable>
-              {showPhoneError ? (
-                <Text style={styles.lgErrorText}>
-                  {phoneValidationMessage(phoneNumber, selectedCountry.code)}
-                </Text>
+                placeholder="you@example.com"
+                placeholderTextColor="#94A3B8"
+                value={loginInput}
+                onChangeText={handleLoginInputChange}
+                onFocus={() => setIsEmailLoginFocused(true)}
+                onBlur={() => {
+                  setIsEmailLoginFocused(false);
+                  const trimmed = loginInput.trim();
+                  if (trimmed !== loginInput) setLoginInput(trimmed);
+                  if (trimmed.length > 0) setLoginEmailTouched(true);
+                }}
+                onSubmitEditing={handleEmailSubmit}
+                keyboardType="email-address"
+                inputMode="email"
+                autoCapitalize="none"
+                autoCorrect={false}
+                textContentType="emailAddress"
+                autoComplete="email"
+                returnKeyType="done"
+                maxLength={254}
+                underlineColorAndroid="transparent"
+                accessibilityLabel="Email address"
+              />
+              {showEmailLoginError ? (
+                <Text style={styles.lgErrorText}>{loginErrorMessage}</Text>
               ) : (
-                <Text style={styles.lgHelper}>We'll send a one-time code by SMS.</Text>
+                <Text style={styles.lgHelper}>
+                  We'll send a 6-digit verification code to your email.
+                </Text>
               )}
 
               <TouchableOpacity
-                style={[styles.lgPrimaryBtn, styles.wcCta, { marginTop: 28 }, busy && styles.lgPrimaryBtnDisabled]}
-                onPress={handlePhoneSubmit}
-                disabled={busy}
+                style={[
+                  styles.lgPrimaryBtn,
+                  styles.wcCta,
+                  { marginTop: 28 },
+                  (!isEmailLoginValid || busy) && styles.lgPrimaryBtnDisabled,
+                ]}
+                onPress={handleEmailSubmit}
+                disabled={!isEmailLoginValid || busy}
                 activeOpacity={0.88}
               >
                 <Text style={styles.lgPrimaryBtnText}>
-                  {busy ? "Sending OTP..." : "Get OTP"}
+                  {busy ? "Sending code..." : "Continue with email"}
                 </Text>
               </TouchableOpacity>
 
@@ -851,13 +932,17 @@ export default function LoginScreen({ navigation }) {
             >
               <Text style={styles.lgTitle}>Enter the code</Text>
               <Text style={styles.lgSub}>
-                Enter the 6-digit code sent to you at{" "}
-                <Text style={styles.lgSubBold}>
-                  {selectedCountry.code} {phoneNumber}
-                </Text>
+                Enter the 6-digit code sent to your email{" "}
+                <Text style={styles.lgSubBold}>{loginEmail}</Text>
                 .{" "}
-                <Text style={styles.lgInlineLink} onPress={() => setStep(0)}>
-                  Did you enter the correct number?
+                <Text
+                  style={styles.lgInlineLink}
+                  onPress={() => {
+                    setLoginEmailTouched(false);
+                    setStep(0);
+                  }}
+                >
+                  Wrong email address?
                 </Text>
               </Text>
 
@@ -880,7 +965,7 @@ export default function LoginScreen({ navigation }) {
                         onFocus={() => setFocusedOtpIndex(idx)}
                         keyboardType="number-pad"
                         textContentType={idx === 0 ? "oneTimeCode" : "none"}
-                        autoComplete={idx === 0 ? "sms-otp" : "off"}
+                        autoComplete={idx === 0 ? "one-time-code" : "off"}
                         maxLength={idx === 0 ? 6 : 1}
                         selectTextOnFocus
                         caretHidden
@@ -956,14 +1041,7 @@ export default function LoginScreen({ navigation }) {
             keyboardVerticalOffset={keyboardVerticalOffset}
           >
             <View style={styles.flowTopBar}>
-              <TouchableOpacity
-                onPress={() => setStep(2)}
-                style={styles.backButton}
-                activeOpacity={0.7}
-                accessibilityLabel="Go back"
-              >
-                <ChevronLeft size={26} color="#0F172A" />
-              </TouchableOpacity>
+              <View style={styles.backButton} />
               <View style={{ flex: 1 }} />
             </View>
 
@@ -976,10 +1054,38 @@ export default function LoginScreen({ navigation }) {
             >
               <Text style={styles.lgTitle}>What's your Details</Text>
               <Text style={styles.lgSub}>
-                This is how owners, buyers and agents will see you.
+                This is how owners, buyers and dealers will see you.
               </Text>
 
-              <Text style={[styles.lgLabel, { marginTop: 28 }]}>Full name</Text>
+              {activeLoginMethod === "email" ? (
+                <>
+                  <Text style={[styles.lgLabel, { marginTop: 28 }]}>Email</Text>
+                  <View style={styles.lgReadOnlyField}>
+                    <Text style={styles.lgReadOnlyText} numberOfLines={1}>
+                      {loginEmail || user?.email || email}
+                    </Text>
+                    <View style={styles.lgVerifiedBadge}>
+                      <Check size={12} color="#15803D" strokeWidth={2.5} />
+                      <Text style={styles.lgVerifiedBadgeText}>Verified</Text>
+                    </View>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Text style={[styles.lgLabel, { marginTop: 28 }]}>Mobile number</Text>
+                  <View style={styles.lgReadOnlyField}>
+                    <Text style={styles.lgReadOnlyText} numberOfLines={1}>
+                      {user?.phone || ""}
+                    </Text>
+                    <View style={styles.lgVerifiedBadge}>
+                      <Lock size={12} color="#475569" strokeWidth={2.2} />
+                      <Text style={[styles.lgVerifiedBadgeText, { color: "#475569" }]}>Login ID</Text>
+                    </View>
+                  </View>
+                </>
+              )}
+
+              <Text style={[styles.lgLabel, { marginTop: 22 }]}>Full name</Text>
               <TextInput
                 ref={firstNameInputRef}
                 style={[styles.lgTextField, firstNameFocused && styles.lgFieldFocused]}
@@ -996,36 +1102,90 @@ export default function LoginScreen({ navigation }) {
                 autoFocus
               />
 
-              <Text style={[styles.lgLabel, { marginTop: 22 }]}>
-                Email <Text style={styles.lgOptional}>(optional)</Text>
-              </Text>
-              <TextInput
-                style={[
-                  styles.lgTextField,
-                  emailFocused && styles.lgFieldFocused,
-                  emailTouched && email.trim() && !EMAIL_RE.test(email.trim()) && styles.lgFieldError,
-                ]}
-                value={email}
-                onChangeText={(t) => {
-                  setEmail(t);
-                  if (emailTouched) setEmailTouched(false);
-                }}
-                onFocus={() => setEmailFocused(true)}
-                onBlur={() => {
-                  setEmailFocused(false);
-                  if (email.trim()) setEmailTouched(true);
-                }}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                textContentType="emailAddress"
-                autoComplete="email"
-                returnKeyType="done"
-                accessibilityLabel="Email, optional"
-              />
-              {emailTouched && email.trim() && !EMAIL_RE.test(email.trim()) ? (
-                <Text style={styles.lgErrorText}>Enter a valid email address.</Text>
-              ) : null}
+              {activeLoginMethod === "email" ? (
+                <>
+                  <Text style={[styles.lgLabel, { marginTop: 22 }]}>Mobile number</Text>
+                  <View
+                    style={[
+                      styles.lgPhoneField,
+                      (detailsPhoneFocused || detailsPhone.length > 0) && styles.lgFieldFocused,
+                      showDetailsPhoneError && styles.lgFieldError,
+                    ]}
+                  >
+                    <TouchableOpacity
+                      style={styles.lgCountry}
+                      onPress={() => setShowCountryModal(true)}
+                      activeOpacity={0.7}
+                      accessibilityLabel={`Country code ${selectedCountry.code}`}
+                    >
+                      <Text style={styles.lgCountryText}>{selectedCountry.code}</Text>
+                    </TouchableOpacity>
+                    <View style={styles.lgDivider} />
+                    <TextInput
+                      style={styles.lgPhoneInput}
+                      placeholder="Enter 10-digit mobile number"
+                      placeholderTextColor="#94A3B8"
+                      value={detailsPhone}
+                      onChangeText={handleDetailsPhoneChange}
+                      onFocus={() => setDetailsPhoneFocused(true)}
+                      onBlur={() => {
+                        setDetailsPhoneFocused(false);
+                        setDetailsPhoneTouched(true);
+                      }}
+                      keyboardType="phone-pad"
+                      textContentType="telephoneNumber"
+                      autoComplete="tel"
+                      maxLength={maxPhoneDigits(selectedCountry.code)}
+                      underlineColorAndroid="transparent"
+                      accessibilityLabel="Mobile number, required"
+                    />
+                  </View>
+                  {showDetailsPhoneError ? (
+                    <Text style={[styles.lgErrorText, styles.phoneErrorText]}>
+                      {phoneValidationMessage(detailsPhone, selectedCountry.code)}
+                    </Text>
+                  ) : (
+                    <Text style={styles.lgHelper}>
+                      Required so buyers, owners and dealers can contact you.
+                    </Text>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Text style={[styles.lgLabel, { marginTop: 22 }]}>
+                    Email <Text style={styles.lgOptional}>(optional)</Text>
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.lgTextField,
+                      emailFocused && styles.lgFieldFocused,
+                      emailTouched && email.trim() && !EMAIL_RE.test(email.trim()) && styles.lgFieldError,
+                    ]}
+                    placeholder="you@example.com"
+                    placeholderTextColor="#94A3B8"
+                    value={email}
+                    onChangeText={(t) => {
+                      setEmail(t);
+                      if (emailTouched) setEmailTouched(false);
+                    }}
+                    onFocus={() => setEmailFocused(true)}
+                    onBlur={() => {
+                      setEmailFocused(false);
+                      if (email.trim()) setEmailTouched(true);
+                    }}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    textContentType="emailAddress"
+                    autoComplete="email"
+                    returnKeyType="done"
+                    accessibilityLabel="Email, optional"
+                  />
+                  {emailTouched && email.trim() && !EMAIL_RE.test(email.trim()) ? (
+                    <Text style={styles.lgErrorText}>Enter a valid email address.</Text>
+                  ) : null}
+                </>
+              )}
 
               <Text style={[styles.lgLabel, { marginTop: 26 }]}>What brings you to RESTAMP?</Text>
               {[
@@ -1064,9 +1224,13 @@ export default function LoginScreen({ navigation }) {
 
             <View style={styles.lgFooter}>
               <TouchableOpacity
-                style={[styles.lgPrimaryBtn, (!isNameValid || busy) && styles.lgPrimaryBtnDisabled]}
+                style={[
+                  styles.lgPrimaryBtn,
+                  (!isNameValid || (activeLoginMethod === "email" && !isDetailsPhoneValid) || busy) &&
+                    styles.lgPrimaryBtnDisabled,
+                ]}
                 onPress={handleNameSubmit}
-                disabled={!isNameValid || busy}
+                disabled={!isNameValid || (activeLoginMethod === "email" && !isDetailsPhoneValid) || busy}
                 activeOpacity={0.88}
               >
                 <Text style={styles.lgPrimaryBtnText}>{busy ? "Saving..." : "Continue"}</Text>
@@ -1085,7 +1249,7 @@ export default function LoginScreen({ navigation }) {
             roles={availableLoginRoles}
             selectedRole={selectedLoginRole}
             onSelectRole={setSelectedLoginRole}
-            onBack={() => setStep(2)}
+            onBack={null}
             onContinue={handleRoleSelectSubmit}
             busy={busy}
             busyLabel="Opening..."
@@ -1128,14 +1292,9 @@ export default function LoginScreen({ navigation }) {
                     ]}
                     onPress={() => {
                       setSelectedCountry(item);
-                      setPhoneTouched(false);
-                      setPhoneNumber((prev) =>
-                        sanitizePhoneInput(prev, item.code)
-                      );
+                      setDetailsPhoneTouched(false);
+                      setDetailsPhone((prev) => sanitizePhoneInput(prev, item.code));
                       setShowCountryModal(false);
-                      setTimeout(() => {
-                        phoneInputRef.current?.focus();
-                      }, 100);
                     }}
                   >
                     <Text style={styles.countryListFlag}>{item.flag}</Text>
@@ -1205,6 +1364,22 @@ const styles = StyleSheet.create({
     height: 54, borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 12, paddingHorizontal: 16,
     fontSize: 16.5, color: "#0F172A", backgroundColor: "#FFFFFF",
     ...Platform.select({ web: { outlineStyle: "none" } }),
+  },
+  lgReadOnlyField: {
+    height: 54, flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    borderWidth: 1, borderColor: "#E2E8F0", borderRadius: 12, paddingHorizontal: 16,
+    backgroundColor: "#F8FAFC", gap: 10,
+  },
+  lgReadOnlyText: {
+    flex: 1, fontSize: 16, fontWeight: "500", color: "#334155",
+  },
+  lgVerifiedBadge: {
+    flexDirection: "row", alignItems: "center", gap: 4,
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999,
+    backgroundColor: "#DCFCE7",
+  },
+  lgVerifiedBadgeText: {
+    fontSize: 11.5, fontWeight: "600", color: "#15803D",
   },
   lgHelper: { fontSize: 13.5, color: "#475569", marginTop: 10, lineHeight: 19 },
   lgErrorText: { fontSize: 13.5, color: "#DC2626", marginTop: 10 },

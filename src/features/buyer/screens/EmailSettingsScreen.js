@@ -19,49 +19,42 @@ import { useAuth } from "../../auth/context/AuthContext.js";
 import {
   fetchEmailStatus,
   removeEmailAddress,
-  resendEmailCode,
-  saveEmailAddress,
+  requestEmailChange,
   saveEmailPreferences,
-  verifyEmailCode,
+  verifyEmailChange,
 } from "../../../shared/api/email.js";
 import {
   EMAIL_PREFERENCE_ITEMS,
   MANDATORY_EMAIL_NOTE,
   RESEND_COOLDOWN_SECONDS,
-  codeSentMessage,
   emailErrorMessage,
   emailStatusLabel,
   isCodeShape,
-  isPlausibleEmail,
   normalizeEmailInput,
   toEmailStatus,
+  validateNewEmailChange,
 } from "../../../shared/data/emailCore.js";
 
 /**
- * Email & notifications (notification system Phase 3) — ONE screen shared by
- * the buyer, owner and agent profiles (each only links here).
+ * Email & notifications — ONE screen shared by Buyer, Owner and Dealer profiles.
  *
- * - Add or change the contact email; a 6-digit code is emailed to it and
- *   typed here to verify it. Only a verified address receives email.
- * - Optional notification email per category (enquiries, visits, listings).
- *   Verification and account-security email cannot be switched off.
- * - Everything shown is the server's confirmed state: a switch or status only
- *   changes after the backend answered, and failures say so honestly.
- * - Account isolation: state is dropped when the signed-in account changes,
- *   and a response that started under another account is ignored.
- * - A development backend may return `debug_code` (never production); only
- *   then a "development code" hint is shown, like the login screen's.
+ * - Email updates use a real 2-step SMTP OTP verification flow:
+ *   1. Enter new email -> POST /users/me/email/change/request (queues SMTP OTP to new email)
+ *   2. Enter 6-digit OTP -> POST /users/me/email/change/verify (updates email only after verification)
+ * - Existing email remains unchanged until verification succeeds.
+ * - Development OTP codes are never requested, accepted, or displayed here.
  */
 export default function EmailSettingsScreen({ navigation }) {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, refreshMe } = useAuth();
   const userId = isAuthenticated && user ? user.id : null;
 
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [emailInput, setEmailInput] = useState("");
+  const [pendingNewEmail, setPendingNewEmail] = useState(null);
   const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(null); // "save" | "resend" | "verify" | "prefs" | "remove"
+  const [busy, setBusy] = useState(null); // "change_request" | "change_resend" | "change_verify" | "prefs" | "remove"
   const [notice, setNotice] = useState(null); // { type: "success" | "error", text }
   const [cooldownUntil, setCooldownUntil] = useState(0);
   const [clock, setClock] = useState(() => Date.now());
@@ -74,6 +67,7 @@ export default function EmailSettingsScreen({ navigation }) {
     accountEpoch.current += 1;
     setStatus(null);
     setEmailInput("");
+    setPendingNewEmail(null);
     setCode("");
     setNotice(null);
     setBusy(null);
@@ -84,7 +78,6 @@ export default function EmailSettingsScreen({ navigation }) {
   const apply = useCallback((raw) => {
     const next = toEmailStatus(raw);
     setStatus(next);
-    setEmailInput(next.email || "");
     return next;
   }, []);
 
@@ -134,52 +127,83 @@ export default function EmailSettingsScreen({ navigation }) {
     try {
       const raw = await request();
       if (accountEpoch.current !== epoch) return;
-      onSuccess(raw);
+      await onSuccess(raw);
     } catch (e) {
       if (accountEpoch.current !== epoch) return;
       setNotice({ type: "error", text: emailErrorMessage(e, action) });
-      if (e && e.status === 429 && (action === "save" || action === "resend")) startCooldown();
+      if (
+        e &&
+        e.status === 429 &&
+        (action === "change_request" || action === "change_resend")
+      ) {
+        startCooldown();
+      }
     } finally {
       if (accountEpoch.current === epoch) setBusy(null);
     }
   };
 
-  const onSave = () => {
-    const value = normalizeEmailInput(emailInput);
-    if (!isPlausibleEmail(value)) {
-      setNotice({ type: "error", text: "Please enter a valid email address." });
+  const currentEmail = (status && status.email) || (user && user.email) || null;
+  const currentVerified = Boolean(status && status.verified);
+  const validation = validateNewEmailChange({
+    currentEmail,
+    newEmail: emailInput,
+    isCurrentVerified: currentVerified,
+  });
+
+  const onRequestChange = () => {
+    if (!validation.valid) {
+      setNotice({ type: "error", text: validation.message });
       return;
     }
-    if (status && status.email === value && status.verified) {
-      setNotice({ type: "success", text: "This address is already verified." });
-      return;
-    }
-    run("save", () => saveEmailAddress(value), (raw) => {
-      const next = apply(raw);
+    const targetEmail = validation.normalizedEmail;
+    run("change_request", () => requestEmailChange(targetEmail), (raw) => {
+      const confirmedNewEmail =
+        (raw && typeof raw.new_email === "string" && raw.new_email) || targetEmail;
+      setPendingNewEmail(confirmedNewEmail);
       setCode("");
-      if (!next.verified) startCooldown();
-      setNotice({ type: "success", text: codeSentMessage(next) || "Your email address is saved." });
-    });
-  };
-
-  const onResend = () => {
-    run("resend", resendEmailCode, (raw) => {
-      const next = apply(raw);
       startCooldown();
-      setNotice({ type: "success", text: codeSentMessage(next) || "Your email address is already verified." });
+      setNotice({
+        type: "success",
+        text: "We've sent a verification code to your new email address.",
+      });
     });
   };
 
-  const onVerify = () => {
+  const onResendChangeOtp = () => {
+    if (!pendingNewEmail) return;
+    run("change_resend", () => requestEmailChange(pendingNewEmail), () => {
+      startCooldown();
+      setCode("");
+      setNotice({
+        type: "success",
+        text: "We've sent a verification code to your new email address.",
+      });
+    });
+  };
+
+  const onVerifyChange = () => {
+    if (!pendingNewEmail) return;
     const value = String(code || "").trim();
     if (!isCodeShape(value)) {
       setNotice({ type: "error", text: "Enter the 6-digit code from the email." });
       return;
     }
-    run("verify", () => verifyEmailCode(value), (raw) => {
+    run("change_verify", () => verifyEmailChange(pendingNewEmail, value), async (raw) => {
       apply(raw);
+      setPendingNewEmail(null);
+      setEmailInput("");
       setCode("");
-      setNotice({ type: "success", text: "Your email address is verified." });
+      setCooldownUntil(0);
+      try {
+        await refreshMe();
+      } catch {
+        // Updated email already confirmed cleanly on server
+      }
+      setNotice({
+        type: "success",
+        text: "Your email address has been updated successfully.",
+      });
     });
   };
 
@@ -201,10 +225,16 @@ export default function EmailSettingsScreen({ navigation }) {
           text: "Remove",
           style: "destructive",
           onPress: () =>
-            run("remove", removeEmailAddress, () => {
+            run("remove", removeEmailAddress, async () => {
               setStatus(toEmailStatus({ delivery_available: status ? status.deliveryAvailable : false }));
+              setPendingNewEmail(null);
               setEmailInput("");
               setCode("");
+              try {
+                await refreshMe();
+              } catch {
+                // ignore
+              }
               setNotice({ type: "success", text: "Your email address was removed." });
             }),
         },
@@ -212,9 +242,7 @@ export default function EmailSettingsScreen({ navigation }) {
     );
   };
 
-  const pending = !!(status && status.email && !status.verified);
   const label = emailStatusLabel(status);
-  const inputChanged = normalizeEmailInput(emailInput) !== (status && status.email ? status.email : "");
 
   const renderBody = () => {
     if (loading && !status) {
@@ -277,54 +305,72 @@ export default function EmailSettingsScreen({ navigation }) {
             </View>
           </View>
 
-          <TextInput
-            style={styles.input}
-            value={emailInput}
-            onChangeText={(t) => {
-              setEmailInput(t);
-              setNotice(null);
-            }}
-            placeholder="you@example.com"
-            placeholderTextColor="#94A3B8"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="email"
-            maxLength={254}
-            editable={busy !== "save"}
-            accessibilityLabel="Email address"
-          />
-          <TouchableOpacity
-            style={[styles.primaryBtn, (!inputChanged || busy) && styles.btnDisabled]}
-            onPress={onSave}
-            disabled={!inputChanged || !!busy}
-            activeOpacity={0.85}
-          >
-            {busy === "save" ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Text style={styles.primaryBtnText}>{status && status.email ? "Change email" : "Save email"}</Text>
-            )}
-          </TouchableOpacity>
+          {!pendingNewEmail ? (
+            <>
+              <Text style={styles.fieldLabel}>Current email</Text>
+              <View style={styles.currentEmailBox}>
+                <Text style={styles.currentEmailText} numberOfLines={1}>
+                  {currentEmail || "No email address added"}
+                </Text>
+              </View>
 
-          {pending ? (
-            <View style={styles.verifyBox}>
-              <Text style={styles.verifyTitle}>Verify {status.email}</Text>
-              <Text style={styles.verifyText}>
-                Enter the 6-digit code we emailed you. The code expires after 15 minutes.
-              </Text>
-              {!status.deliveryAvailable && !status.debugCode ? (
+              <Text style={[styles.fieldLabel, { marginTop: 14 }]}>New email address</Text>
+              <TextInput
+                style={styles.input}
+                value={emailInput}
+                onChangeText={(t) => {
+                  setEmailInput(t);
+                  setNotice(null);
+                }}
+                placeholder="Enter new email address"
+                placeholderTextColor="#94A3B8"
+                keyboardType="email-address"
+                inputMode="email"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="email"
+                textContentType="emailAddress"
+                maxLength={254}
+                editable={busy !== "change_request"}
+                accessibilityLabel="New email address"
+              />
+              {status && !status.deliveryAvailable ? (
                 <Text style={styles.warnText}>
-                  Email delivery isn't switched on yet, so codes can't be sent right now. Your address is saved.
+                  Email verification service is unavailable right now, so codes cannot be sent yet.
                 </Text>
               ) : null}
-              {status.debugCode ? (
-                <TouchableOpacity onPress={() => setCode(status.debugCode)} activeOpacity={0.7}>
-                  <Text style={styles.devCodeText}>
-                    Development code: {status.debugCode} • Tap to fill
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
+              <TouchableOpacity
+                style={[styles.primaryBtn, (!validation.valid || !!busy) && styles.btnDisabled]}
+                onPress={onRequestChange}
+                disabled={!validation.valid || !!busy}
+                activeOpacity={0.85}
+              >
+                {busy === "change_request" ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Send verification code</Text>
+                )}
+              </TouchableOpacity>
+            </>
+          ) : (
+            <View style={styles.verifyBox}>
+              <Text style={styles.verifyTitle}>Verify new email</Text>
+              <Text style={styles.verifyText}>
+                We've sent a verification code to your new email address.
+              </Text>
+              <Text style={styles.pendingEmailText}>{pendingNewEmail}</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  if (busy) return;
+                  setPendingNewEmail(null);
+                  setCode("");
+                  setNotice(null);
+                }}
+                activeOpacity={0.7}
+                style={styles.changeTargetLink}
+              >
+                <Text style={styles.changeTargetText}>Use a different email</Text>
+              </TouchableOpacity>
               <TextInput
                 style={[styles.input, styles.codeInput]}
                 value={code}
@@ -337,24 +383,24 @@ export default function EmailSettingsScreen({ navigation }) {
               />
               <View style={styles.row}>
                 <TouchableOpacity
-                  style={[styles.primaryBtn, styles.flexBtn, (!isCodeShape(code) || busy) && styles.btnDisabled]}
-                  onPress={onVerify}
+                  style={[styles.primaryBtn, styles.flexBtn, (!isCodeShape(code) || !!busy) && styles.btnDisabled]}
+                  onPress={onVerifyChange}
                   disabled={!isCodeShape(code) || !!busy}
                   activeOpacity={0.85}
                 >
-                  {busy === "verify" ? (
+                  {busy === "change_verify" ? (
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
                     <Text style={styles.primaryBtnText}>Verify</Text>
                   )}
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[styles.secondaryBtn, styles.flexBtn, (cooldownLeft > 0 || busy) && styles.btnDisabled]}
-                  onPress={onResend}
+                  style={[styles.secondaryBtn, styles.flexBtn, (cooldownLeft > 0 || !!busy) && styles.btnDisabled]}
+                  onPress={onResendChangeOtp}
                   disabled={cooldownLeft > 0 || !!busy}
                   activeOpacity={0.85}
                 >
-                  {busy === "resend" ? (
+                  {busy === "change_resend" ? (
                     <ActivityIndicator size="small" color={COLORS.primary} />
                   ) : (
                     <Text style={styles.secondaryBtnText}>
@@ -364,9 +410,9 @@ export default function EmailSettingsScreen({ navigation }) {
                 </TouchableOpacity>
               </View>
             </View>
-          ) : null}
+          )}
 
-          {status && status.email ? (
+          {status && status.email && !pendingNewEmail ? (
             <TouchableOpacity onPress={onRemove} disabled={!!busy} activeOpacity={0.7} style={styles.removeBtn}>
               <Text style={styles.removeText}>Remove email address</Text>
             </TouchableOpacity>
@@ -534,11 +580,24 @@ const styles = StyleSheet.create({
   btnDisabled: { opacity: 0.5 },
   row: { flexDirection: "row", gap: 10 },
   flexBtn: { flex: 1 },
-  verifyBox: { marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: "#F1F5F9" },
+  verifyBox: { marginTop: 6, paddingTop: 14, borderTopWidth: 1, borderTopColor: "#F1F5F9" },
   verifyTitle: { fontSize: 14, fontWeight: "700", color: "#0F172A" },
   verifyText: { fontSize: 13, color: "#64748B", marginTop: 4, lineHeight: 18 },
+  pendingEmailText: { fontSize: 14, fontWeight: "700", color: "#0F172A", marginTop: 8 },
+  changeTargetLink: { alignSelf: "flex-start", marginTop: 6 },
+  changeTargetText: { fontSize: 12.5, fontWeight: "600", color: COLORS.primary },
+  fieldLabel: { fontSize: 12.5, fontWeight: "600", color: "#475569", marginBottom: 6 },
+  currentEmailBox: {
+    height: 46,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    backgroundColor: "#F8FAFC",
+    justifyContent: "center",
+  },
+  currentEmailText: { fontSize: 14.5, color: "#334155", fontWeight: "500" },
   warnText: { fontSize: 12.5, color: COLORS.warning, marginTop: 8, lineHeight: 17 },
-  devCodeText: { fontSize: 12.5, color: COLORS.primary, marginTop: 8, fontWeight: "600" },
   removeBtn: { marginTop: 14, alignSelf: "flex-start" },
   removeText: { fontSize: 13, fontWeight: "600", color: COLORS.danger },
   prefRow: {

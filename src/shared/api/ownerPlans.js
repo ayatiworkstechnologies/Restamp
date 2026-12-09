@@ -200,8 +200,9 @@ export async function fetchDealerPlan() {
 
 /**
  * Areas a dealer can choose — the Agent Location Master, one per PIN code:
- * [{ id, pincode, primary, primary_name, zone, localities, locality_count,
- *    display_name, name, pincodes }]. Rejects on failure.
+ * [{ id, pincode, primary, primary_name, state, district, localities,
+ *    locality_count, display_name, name, pincodes }]. Only PINs of districts
+ * Admin has made live are returned by the backend. Rejects on failure.
  */
 export async function fetchDealerPincodes() {
   const items = await fetchAgentLocationGroups({ force: true, includeStatus: true });
@@ -221,7 +222,8 @@ export async function fetchDealerPincodes() {
         pincode,
         primary,
         primary_name: primary,
-        zone: g.zone || "",
+        state: g.state || "",
+        district: g.district || "",
         localities,
         locality_count: typeof g.locality_count === "number" ? g.locality_count : localities.length,
         display_name: displayName,
@@ -243,15 +245,7 @@ export async function fetchDealerPincodes() {
  * Authenticated dealer's active and expired per-PIN location subscriptions.
  */
 export async function fetchDealerPurchasedLocations() {
-  const data = await apiGetAuth("/broker/purchased-locations");
-  const active = Array.isArray(data?.active) ? data.active : [];
-  const expired = Array.isArray(data?.expired) ? data.expired : [];
-  return {
-    active_count: typeof data?.active_count === "number" ? data.active_count : active.length,
-    expired_count: typeof data?.expired_count === "number" ? data.expired_count : expired.length,
-    active,
-    expired,
-  };
+  return apiGetAuth("/broker/purchased-locations");
 }
 
 /**

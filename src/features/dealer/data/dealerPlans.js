@@ -1,5 +1,6 @@
 /**
- * RESTAMP Dealer PIN plans — sold PER PIN CODE (30-day & 60-day options).
+ * RESTAMP Dealer plans — sold PER PIN-CODE GROUP (30-day & 60-day options; PIN
+ * groups from GET /locations/agent-groups, all localities grouped under each PIN).
  *
  * Live pricing is ALWAYS fetched from the backend (`GET /broker/pricing`).
  * This module deliberately holds NO hardcoded ₹200 / ₹300 live pricing constants.
@@ -25,7 +26,7 @@ export const DEALER_PLAN_DURATIONS = [
     validity: "30 Days",
     tabLabel: "30 Days",
     listingLimit: 0,
-    features: ["Sales Hub access in chosen pincodes", "Owner numbers in your areas", "Unlimited Leads"],
+    features: ["Sales Hub access in chosen PIN codes", "Owner numbers in your PINs", "Unlimited Leads"],
   },
   {
     id: "RESTAMP_AGENT_PIN_60",
@@ -36,7 +37,7 @@ export const DEALER_PLAN_DURATIONS = [
     validity: "60 Days",
     tabLabel: "60 Days",
     listingLimit: 0,
-    features: ["Sales Hub access in chosen pincodes", "Owner numbers in your areas", "Unlimited Leads"],
+    features: ["Sales Hub access in chosen PIN codes", "Owner numbers in your PINs", "Unlimited Leads"],
   },
 ];
 

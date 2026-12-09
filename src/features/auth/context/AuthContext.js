@@ -83,7 +83,7 @@ function toUser(me, local) {
         );
   const name = isProfileComplete
     ? me.display_name
-    : `${firstName} ${lastName}`.trim() || phone || "User";
+    : `${firstName} ${lastName}`.trim() || phone || me.email || "User";
   const availableRoles =
     Array.isArray(me.available_roles) && me.available_roles.length > 0
       ? me.available_roles
@@ -109,7 +109,8 @@ function toUser(me, local) {
     email: me.email || null,
     email_verified: Boolean(me.email_verified),
     avatar: null,
-    verified: (me.providers || []).includes("phone"),
+    verified:
+      (me.providers || []).includes("phone") || (me.providers || []).includes("email"),
     capabilities: me.capabilities || null,
   };
 }
@@ -359,18 +360,19 @@ export function AuthProvider({ children }) {
   }, []);
 
   // Saves initial onboarding profile + single starting role atomically.
-  const completeOnboarding = useCallback(async ({ firstName, lastName, email, role }) => {
+  const completeOnboarding = useCallback(async ({ firstName, lastName, email, phone, role }) => {
     const combined = `${(firstName || "").trim()} ${(lastName || "").trim()}`.trim();
     if (!combined) throw new Error("Name cannot be empty");
     const updatedMe = await completeRegistration({
       displayName: combined,
       email: email && String(email).trim() ? String(email).trim() : null,
+      phone: phone && String(phone).trim() ? String(phone).trim() : null,
       role,
     });
     const prev = userRef.current;
     noteServerRole(updatedMe && updatedMe.role);
     const nextUser = toUser(updatedMe, {
-      phone: prev?.phone,
+      phone: (updatedMe && updatedMe.phone) || phone || prev?.phone,
       countryCode: prev?.countryCode,
       firstName,
       lastName,
@@ -380,6 +382,10 @@ export function AuthProvider({ children }) {
       user: nextUser,
       role: nextUser.role,
       capabilities: nextUser.capabilities,
+      local: {
+        phone: nextUser.phone || "",
+        countryCode: nextUser.countryCode || "",
+      },
     }).catch(() => {});
     return nextUser;
   }, []);

@@ -115,9 +115,9 @@ check(
 
 // ---------- Wiring: source assertions ----------
 const loginSrc = src("src/features/auth/screens/LoginScreen.js");
-check("W1 login sanitizes input + caps length", loginSrc.includes("sanitizePhoneInput") && loginSrc.includes("handlePhoneChange"));
-check("W2 login gates submit on exact validity", loginSrc.includes("isPhoneValidForCountry(phoneNumber"));
-check("W3 login shows inline message", loginSrc.includes("phoneValidationMessage") && loginSrc.includes("phoneErrorText"));
+check("W1 login validates email + details phone sanitizes input", loginSrc.includes("evaluateEmailLogin") && loginSrc.includes("sanitizePhoneInput") && loginSrc.includes("handleDetailsPhoneChange"));
+check("W2 login gates submit on exact email validity", loginSrc.includes("isEmailLoginValid") && loginSrc.includes("disabled={!isEmailLoginValid || busy}"));
+check("W3 login shows inline error message", loginSrc.includes("loginErrorMessage") && loginSrc.includes("lgErrorText"));
 // Phone OTP is the only sign-in: OTP verify + the name step are the success paths.
 check(
   "W4 login resumes or enters on every success path",

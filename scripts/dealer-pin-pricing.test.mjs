@@ -306,7 +306,7 @@ const checkoutPayload30 = payments.buildDealerPinCheckoutPayload({
 check("20. Checkout sends unique backend group_ids and NEVER sends client amount/price",
   checkoutPayload30.kind === "agent" &&
   JSON.stringify(checkoutPayload30.group_ids) === JSON.stringify([pin600053.id, pin600009.id]) &&
-  JSON.stringify(checkoutPayload30.localities) === "[]" &&
+  !("area_ids" in checkoutPayload30) &&
   !("amount_paise" in checkoutPayload30) &&
   !("price_paise" in checkoutPayload30));
 
@@ -563,10 +563,9 @@ check("41. Detail screen & navigator registered cleanly with separated Active & 
   detailSrc.includes("formatDealerSubscriptionDate(item.expires_at)") &&
   detailSrc.includes("formatRemainingValidityLabel(item.remaining_days, item.remaining_hours)"));
 
-check("42. API integration fetches availability & authenticated purchased locations",
-  locApiSrc.includes('include_status: "true"') &&
-  ownerPlansApiSrc.includes('fetchAgentLocationGroups({ force: true, includeStatus: true })') &&
-  ownerPlansApiSrc.includes('/broker/purchased-locations'));
+check("42. API integration fetches PIN-group availability & authenticated purchased locations",
+  ownerPlansApiSrc.includes("fetchAgentLocationGroups") &&
+  ownerPlansApiSrc.includes('"/broker/purchased-locations"'));
 
 // 43-48: Dealer UI improvements (Dashboard PIN pills, top-10 Plans ranking + full search, Dealer Home banner, Nav icon)
 const rankedTop10 = dealerPlans.rankAndFilterDealerPinGroups(groups, "", { topLimit: 10 });
@@ -587,10 +586,11 @@ check("44. Search still finds locations outside top 10 across complete dataset",
   searchWashermanOutside.length === 1 &&
   searchWashermanOutside[0].pincode === "600021");
 
-check("45. DealerPincodePlanPicker restores original row design (display_name, zone · localities) while keeping top-10 ranking",
+check("45. DealerPincodePlanPicker renders PIN-primary row with localities and direct 112-PIN list",
   pickerSrc.includes("rankAndFilterDealerPinGroups") &&
-  pickerSrc.includes("DEFAULT_TOP_DEALER_PINS") &&
-  pickerSrc.includes("{row.display_name}") &&
+  pickerSrc.includes("topLimit: 0") &&
+  pickerSrc.includes("row.pincode") &&
+  pickerSrc.includes("row.localities") &&
   !pickerSrc.includes("pinPill"));
 
 check("46. Dealer Dashboard displays PIN-only rounded pills (max 5 + more...)",

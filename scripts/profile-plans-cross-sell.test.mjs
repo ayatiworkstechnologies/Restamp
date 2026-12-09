@@ -277,8 +277,9 @@ check("20. Cross-sell copy & loading/error guards are wired into OwnerProfileScr
   ownerCtxSrc.includes("ownerPlanStatus") &&
   ownerCtxSrc.includes("dealerPurchasedStatus"));
 
-check("21. Original DealerPincodePlanPicker row UI restored while keeping top-10 by locality count",
-  pickerSrc.includes("{row.display_name}") &&
+check("21. DealerPincodePlanPicker renders PIN-primary row UI with localities while keeping top-10 by locality count",
+  pickerSrc.includes("row.pincode") &&
+  pickerSrc.includes("row.localities") &&
   pickerSrc.includes("rankAndFilterDealerPinGroups") &&
   pickerSrc.includes("DealerStickyPaymentBar") &&
   !pickerSrc.includes("pinPill"));

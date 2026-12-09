@@ -21,6 +21,14 @@ export async function verifyOtp(phone, code) {
   return apiPost("/auth/otp/verify", { phone, code });
 }
 
+export async function requestEmailOtp(email) {
+  return apiPost("/auth/email/otp/request", { email });
+}
+
+export async function verifyEmailOtp(email, code) {
+  return apiPost("/auth/email/otp/verify", { email, code });
+}
+
 export async function googleSignIn(idToken) {
   return apiPost("/auth/google", { id_token: idToken });
 }
@@ -53,10 +61,13 @@ export async function updateProfileName(displayName) {
   return apiPatchAuth("/users/me", { display_name: displayName });
 }
 
-export async function completeRegistration({ displayName, email, role }) {
+export async function completeRegistration({ displayName, email, phone, role }) {
   const payload = { display_name: displayName, role };
   if (email && String(email).trim()) {
     payload.email = String(email).trim();
+  }
+  if (phone && String(phone).trim()) {
+    payload.phone = String(phone).trim();
   }
   return apiPost("/auth/complete-registration", payload);
 }

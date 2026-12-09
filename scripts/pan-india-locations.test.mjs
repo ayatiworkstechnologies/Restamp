@@ -237,8 +237,9 @@ check("P10 OwnerAddProperty has no hardcoded Chennai initial city/district",
   !/useState\("Chennai"\)/.test(addSrc) && addSrc.includes("useState(\"\")") && addSrc.includes("fetchIndianStates"));
 check("P11 Buyer SearchScreen & Modal use Pan-India discovery options without Chennai fallback",
   !/:\s*"Chennai"/.test(searchSrc) && !/Enter Locality in Chennai/.test(modalSrc) && searchSrc.includes("fetchDiscoveryOptions"));
-check("P12 Dealer AGENT_ZONES left completely intact",
-  dealerLocSrc.includes('"North Chennai"') && dealerLocSrc.includes('"Central Chennai"') && dealerLocSrc.includes('"South Chennai"'));
+// District-based Dealer coverage retired the Chennai zone catalogue.
+check("P12 Dealer location API has no hardcoded Chennai zones or legacy catalogue",
+  !dealerLocSrc.includes('"North Chennai"') && !dealerLocSrc.includes("AGENT_ZONES") && !dealerLocSrc.includes("/broker/locality-catalog"));
 
 console.log(failures === 0 ? "\nall pan-india location tests passed" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

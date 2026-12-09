@@ -26,14 +26,18 @@ export default function RoleSelectionView({
   return (
     <View style={styles.flowContainer}>
       <View style={styles.flowTopBar}>
-        <TouchableOpacity
-          onPress={onBack}
-          style={styles.backButton}
-          activeOpacity={0.7}
-          accessibilityLabel="Go back"
-        >
-          <ChevronLeft size={26} color="#0F172A" />
-        </TouchableOpacity>
+        {typeof onBack === "function" ? (
+          <TouchableOpacity
+            onPress={onBack}
+            style={styles.backButton}
+            activeOpacity={0.7}
+            accessibilityLabel="Go back"
+          >
+            <ChevronLeft size={26} color="#0F172A" />
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.backButton} />
+        )}
         <View style={{ flex: 1 }} />
       </View>
 

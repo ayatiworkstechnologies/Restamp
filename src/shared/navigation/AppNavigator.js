@@ -36,9 +36,8 @@ import OwnerLeadDetailScreen from "../../features/owner/screens/OwnerLeadDetailS
 import OwnerPropertyLeadsScreen from "../../features/owner/screens/OwnerPropertyLeadsScreen.js";
 import OwnerVisitsScreen from "../../features/owner/screens/OwnerVisitsScreen.js";
 
-import AgentLocationSelectScreen from "../../features/dealerArea/screens/DealerAreaLocationSelectScreen.js";
-import AgentPlanConfirmScreen from "../../features/dealerArea/screens/DealerAreaPlanConfirmScreen.js";
-import AgentPaymentScreen from "../../features/dealerArea/screens/DealerAreaPaymentScreen.js";
+// Retired Agent routes forward cleanly to the canonical Dealer PIN-group picker.
+import AgentLocationSelectScreen from "../../features/dealer/screens/DealerAreaPlansRedirectScreen.js";
 import AgentPaymentSuccessScreen from "../../features/dealerArea/screens/DealerAreaPaymentSuccessScreen.js";
 import AgentLeadDetailScreen from "../../features/dealerArea/screens/DealerAreaLeadDetailScreen.js";
 import AgentEarningsScreen from "../../features/dealerArea/screens/DealerAreaEarningsScreen.js";
@@ -50,10 +49,15 @@ import { useNotificationSessionSync } from "../data/useNotifications.js";
 import { usePushNotificationSync } from "../data/usePushNotifications.js";
 import RequireAuth from "./RequireAuth.js";
 import { useAuth } from "../../features/auth/context/AuthContext.js";
-import { normalizeRoleCode } from "../../features/auth/loginRouting.js";
+import { buildRoleResetState, normalizeRoleCode } from "../../features/auth/loginRouting.js";
 import { ensureRole } from "../api/users.js";
 import { getAuthTokenSync } from "../api/client.js";
-import { AUTH_ENTRY_ROUTE, planSessionNavigation, resolveRestoredHomePlan } from "../../features/auth/session.js";
+import {
+  AUTH_ENTRY_ROUTE,
+  clearAuthEntryFromBrowserHistory,
+  planSessionNavigation,
+  resolveRestoredHomePlan,
+} from "../../features/auth/session.js";
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -283,6 +287,22 @@ export default function AppNavigator() {
     }
   }, [isLoading, isAuthenticated]);
 
+  // Web history guard: if an authenticated user presses browser Back/Forward
+  // and lands back on "Login" after completing onboarding, immediately replace
+  // back to their active role home so Login stays unreachable while signed in.
+  const handleNavStateChange = useCallback(() => {
+    if (isLoading || !isAuthenticated || !user?.isProfileComplete) return;
+    if (!navigationRef.isReady()) return;
+    const current = navigationRef.getCurrentRoute();
+    if (current && current.name === AUTH_ENTRY_ROUTE) {
+      const dest = buildRoleResetState(user?.role || "BUYER", { visitedRoles });
+      navigationRef.reset(dest);
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        clearAuthEntryFromBrowserHistory(window);
+      }
+    }
+  }, [isLoading, isAuthenticated, user?.isProfileComplete, user?.role, visitedRoles]);
+
   // Session still resolving: render neither shell. The animated splash in
   // App.js stays on top during this window.
   if (isLoading) {
@@ -290,7 +310,12 @@ export default function AppNavigator() {
   }
 
   return (
-    <NavigationContainer theme={navTheme} ref={navigationRef} initialState={restoredInitialState}>
+    <NavigationContainer
+      theme={navTheme}
+      ref={navigationRef}
+      initialState={restoredInitialState}
+      onStateChange={handleNavStateChange}
+    >
       <Stack.Navigator
         initialRouteName={isAuthenticated ? "MainTabs" : AUTH_ENTRY_ROUTE}
         screenOptions={{
@@ -301,7 +326,11 @@ export default function AppNavigator() {
           detachInactiveScreens: true,
         }}
       >
-        <Stack.Screen name="Login" component={LoginScreen} />
+        <Stack.Screen
+          name="Login"
+          component={LoginScreen}
+          options={{ gestureEnabled: !isAuthenticated }}
+        />
         <Stack.Screen name="SwitchAccount" component={GuardedSwitchAccount} />
         <Stack.Screen name="MainTabs" component={MainTabs} />
         <Stack.Screen name="Profile" component={GuardedProfile} />
@@ -347,8 +376,8 @@ export default function AppNavigator() {
         {AGENT_MODULE_ENABLED ? (
           <>
             <Stack.Screen name="AgentLocationSelect" component={AgentLocationSelectScreen} />
-            <Stack.Screen name="AgentPlanConfirm" component={AgentPlanConfirmScreen} />
-            <Stack.Screen name="AgentPayment" component={AgentPaymentScreen} />
+            <Stack.Screen name="AgentPlanConfirm" component={AgentLocationSelectScreen} />
+            <Stack.Screen name="AgentPayment" component={AgentLocationSelectScreen} />
             <Stack.Screen name="AgentPaymentSuccess" component={AgentPaymentSuccessScreen} />
             <Stack.Screen name="AgentNavigator" component={GuardedDealerNavigator} />
             <Stack.Screen name="AgentLeadDetail" component={AgentLeadDetailScreen} />
