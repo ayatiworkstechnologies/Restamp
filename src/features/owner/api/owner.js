@@ -341,11 +341,20 @@ export function buildPayload(property) {
   if (!locality) {
     throw new Error("Locality is required.");
   }
+  if (locality.length > 255) {
+    throw new Error("Locality must be 255 characters or fewer.");
+  }
   const city = (property.city || property.district || "").trim();
   if (!city) {
     throw new Error("City is required.");
   }
+  if (city.length > 255) {
+    throw new Error("City must be 255 characters or fewer.");
+  }
   const address_line = (property.address || property.landmark || "").trim() || null;
+  if (address_line && address_line.length > 500) {
+    throw new Error("Address must be 500 characters or fewer.");
+  }
 
   const isLandPayload =
     property_type === "PLOT" ||
@@ -418,18 +427,22 @@ export function buildPayload(property) {
     if (!s) return null;
     return max ? s.slice(0, max) : s;
   };
-  const toIntOrNull = (value, { max = Number.MAX_SAFE_INTEGER } = {}) => {
+  const toIntOrNull = (value, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) => {
     if (value === undefined || value === null) return null;
     if (typeof value === "number") {
-      if (!Number.isFinite(value) || value < 0 || value > max) return null;
-      return Math.round(value);
+      if (!Number.isFinite(value)) return null;
+      const rounded = Math.round(value);
+      if (rounded < min || rounded > max) return null;
+      return rounded;
     }
     let s = String(value).trim();
     if (!s) return null;
     if (/^\d+\+$/.test(s)) s = s.slice(0, -1);
     const n = parseOwnerNumeric(s);
-    if (n === null || isNaN(n) || n < 0 || n > max) return null;
-    return Math.round(n);
+    if (n === null || isNaN(n)) return null;
+    const rounded = Math.round(n);
+    if (rounded < min || rounded > max) return null;
+    return rounded;
   };
   const toBoolOrNull = (value) => {
     if (typeof value === "boolean") return value;
@@ -477,8 +490,8 @@ export function buildPayload(property) {
 
   // --- Physical extras ---
   const balconies = isLandPayload ? null : toIntOrNull(property.balconies, { max: 99 });
-  const built_up_area = toIntOrNull(property.builtUpArea ?? property.built_up_area, { max: MAX_AREA_SQFT });
-  const super_built_up_area = toIntOrNull(property.superBuiltUpArea ?? property.super_built_up_area, { max: MAX_AREA_SQFT });
+  const built_up_area = toIntOrNull(property.builtUpArea ?? property.built_up_area, { min: 1, max: MAX_AREA_SQFT });
+  const super_built_up_area = toIntOrNull(property.superBuiltUpArea ?? property.super_built_up_area, { min: 1, max: MAX_AREA_SQFT });
   const total_floors = isLandPayload ? null : toIntOrNull(property.totalFloors ?? property.total_floors, { max: MAX_TOTAL_FLOORS });
   const floor_on = isLandPayload ? null : cleanStr(property.floor ?? property.floorOn ?? property.floor_on, 10);
   const is_duplex = isLandPayload ? null : toBoolOrNull(property.isDuplex ?? property.duplex);
@@ -1820,14 +1833,14 @@ export function toEditForm(detail) {
       ? "" : String(detail.super_built_up_area),
     totalFloors: detail.total_floors === undefined || detail.total_floors === null ? "" : String(detail.total_floors),
     floorOn: detail.floor_on || "",
-    duplex: detail.is_duplex ? "Yes" : "No",
+    duplex: detail.is_duplex === true ? "Yes" : detail.is_duplex === false ? "No" : "",
     availabilityStatus: availMap[detail.construction_status] || "",
     propertyAge: detail.property_age_band || "",
     monthlyRent: _paiseToStr(detail.price_paise),
     securityDeposit: _paiseToStr(terms.security_deposit_paise),
     maintenanceCharges: _paiseToStr(terms.maintenance_paise),
     maintenanceFrequency: maintMap[terms.maintenance_period] || "",
-    rentNegotiable: terms.is_negotiable ? "Yes" : "No",
+    rentNegotiable: terms.is_negotiable === true ? "Yes" : terms.is_negotiable === false ? "No" : "",
     availableFrom: _isoToFormDate(terms.available_from),
     tenantPreference: tenantMap[terms.tenant_preference] || "",
     lockInPeriod: _monthsToLockLabel(terms.lock_in_months),

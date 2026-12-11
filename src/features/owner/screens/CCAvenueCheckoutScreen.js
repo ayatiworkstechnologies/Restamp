@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
+  BackHandler,
+  Linking,
   Platform,
   StatusBar,
   StyleSheet,
@@ -14,16 +17,28 @@ import PaymentHeader from "../../../shared/components/PaymentHeader.js";
 import PaymentFooter from "../../../shared/components/PaymentFooter.js";
 import {
   buildCCAvenueAutoPostHtml,
-  isCCAvenueReturnUrl,
-  parseCCAvenueDeepLink,
+  classifyCheckoutNavigation,
+  createCCAvenueCheckout,
+  savePendingCCAvenueCheckout,
   submitWebCCAvenueForm,
 } from "../../../shared/api/ccaAvenue.js";
 
+// The auto-post page is served as if from our registered website domain.
+// CCAvenue validates the referring domain against the one registered in
+// M.A.R.S. (http://www.restamp.in). TODO: confirm with CCAvenue that
+// "https://www.restamp.in" is accepted as the origin for in-app WebView
+// checkout before going live.
+const CHECKOUT_BASE_URL = "https://www.restamp.in";
+
 export default function CCAvenueCheckoutScreen({ route, navigation }) {
-  const checkout = route?.params?.checkout || null;
+  const [checkout, setCheckout] = useState(route?.params?.checkout || null);
   const pendingMeta = route?.params?.pendingMeta || null;
+  const checkoutRequest = route?.params?.checkoutRequest || null;
   const submittedRef = useRef(false);
   const redirectedRef = useRef(false);
+  // Set right before we navigate away on purpose, so the back-guard lets it through.
+  const leavingRef = useRef(false);
+  const [recreating, setRecreating] = useState(false);
   const [submitError, setSubmitError] = useState(null);
   const [webViewLoading, setWebViewLoading] = useState(true);
   const [webViewError, setWebViewError] = useState(null);
@@ -52,49 +67,112 @@ export default function CCAvenueCheckoutScreen({ route, navigation }) {
     }
   }, [checkout]);
 
-  const handleReturnRedirect = useCallback(
-    (url) => {
-      if (redirectedRef.current || !isCCAvenueReturnUrl(url)) {
-        return false;
-      }
+  const goToResult = useCallback(
+    (params = {}) => {
+      if (redirectedRef.current) return;
       redirectedRef.current = true;
-      const { ref, orderId } = parseCCAvenueDeepLink(url);
+      leavingRef.current = true;
       navigation.replace("CCAvenueResult", {
-        ...(ref ? { ref } : {}),
-        orderId: orderId || checkout?.order_id || null,
+        ...(params.ref ? { ref: params.ref } : {}),
+        orderId: params.orderId || checkout?.order_id || null,
         pendingMeta,
+        ...(params.cancelled ? { cancelled: true } : {}),
       });
-      return true;
     },
     [checkout?.order_id, navigation, pendingMeta]
   );
 
+  const openExternalApp = useCallback(async ({ url, fallbackUrl }) => {
+    try {
+      if (url) {
+        await Linking.openURL(url);
+        return;
+      }
+    } catch {
+      // No app installed for this scheme: fall through to the fallback.
+    }
+    if (fallbackUrl) {
+      try {
+        await Linking.openURL(fallbackUrl);
+        return;
+      } catch {
+        // ignore
+      }
+    }
+    Alert.alert(
+      "Payment app not found",
+      "Install a UPI app or choose another payment method on the CCAvenue page."
+    );
+  }, []);
+
+  // Decide every WebView navigation (see classifyCheckoutNavigation).
   const handleShouldStartLoad = useCallback(
     (request) => {
-      if (handleReturnRedirect(request?.url)) {
+      const decision = classifyCheckoutNavigation(request?.url);
+      if (decision.action === "result") {
+        goToResult(decision);
         return false;
       }
-      return true;
+      if (decision.action === "external") {
+        openExternalApp(decision);
+        return false;
+      }
+      return decision.action === "load";
     },
-    [handleReturnRedirect]
+    [goToResult, openExternalApp]
   );
 
+  // Some Android redirects skip onShouldStartLoadWithRequest; catch the
+  // result URL here too (goToResult is idempotent).
   const handleNavigationStateChange = useCallback(
     (navState) => {
-      handleReturnRedirect(navState?.url);
+      const decision = classifyCheckoutNavigation(navState?.url);
+      if (decision.action === "result") goToResult(decision);
     },
-    [handleReturnRedirect]
+    [goToResult]
   );
+
+  // Hardware back, header back and swipe all go through this one guard.
+  // Leaving never assumes failure: the result screen asks the backend.
+  const confirmCancel = useCallback(
+    (onConfirm) => {
+      Alert.alert(
+        "Cancel payment?",
+        "If you already paid, your plan will still activate. We'll check the payment status now.",
+        [
+          { text: "Continue paying", style: "cancel" },
+          { text: "Cancel payment", style: "destructive", onPress: onConfirm },
+        ]
+      );
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (Platform.OS === "web" || !checkout) return undefined;
+    const unsubscribe = navigation.addListener("beforeRemove", (event) => {
+      if (leavingRef.current) return;
+      event.preventDefault();
+      confirmCancel(() => goToResult({ cancelled: true }));
+    });
+    const backSub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (leavingRef.current) return false;
+      confirmCancel(() => goToResult({ cancelled: true }));
+      return true;
+    });
+    return () => {
+      unsubscribe();
+      backSub.remove();
+    };
+  }, [checkout, confirmCancel, goToResult, navigation]);
 
   const handleCheckStatus = () => {
     if (!checkout?.order_id) {
+      leavingRef.current = true;
       navigation.goBack();
       return;
     }
-    navigation.replace("CCAvenueResult", {
-      orderId: checkout.order_id,
-      pendingMeta,
-    });
+    goToResult({ orderId: checkout.order_id });
   };
 
   const handleRetryWebSubmit = () => {
@@ -107,10 +185,56 @@ export default function CCAvenueCheckoutScreen({ route, navigation }) {
     }
   };
 
+  // A CCAvenue checkout cannot be re-posted once it errors mid-way, so Retry
+  // creates a fresh order. Warn first: the old order may already be paid.
   const handleRetryNativeWebView = () => {
-    setWebViewError(null);
-    setWebViewLoading(true);
-    setWebViewKey((k) => k + 1);
+    if (!checkoutRequest) {
+      setWebViewError(null);
+      setWebViewLoading(true);
+      setWebViewKey((k) => k + 1);
+      return;
+    }
+    Alert.alert(
+      "Start a new payment?",
+      "If money was already debited, tap Check status instead so you are not charged twice.",
+      [
+        { text: "Check status", onPress: handleCheckStatus },
+        {
+          text: "Start new payment",
+          onPress: async () => {
+            setRecreating(true);
+            try {
+              const fresh = await createCCAvenueCheckout(checkoutRequest);
+              await savePendingCCAvenueCheckout({
+                order_id: fresh.order_id,
+                payment_id: fresh.payment_id,
+                role: pendingMeta?.kind,
+                kind: pendingMeta?.kind,
+                plan: fresh.plan?.code || null,
+                groupIds: pendingMeta?.groupIds,
+                durationDays: pendingMeta?.durationDays,
+              });
+              setCheckout(fresh);
+              setWebViewError(null);
+              setWebViewLoading(true);
+              setWebViewKey((k) => k + 1);
+            } catch (err) {
+              setWebViewError(err?.message || "Could not start a new payment. Please check status first.");
+            } finally {
+              setRecreating(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleLoadError = (description) => {
+    setWebViewLoading(false);
+    setWebViewError(
+      description ||
+        "We couldn't load the payment page. Check your connection, then retry or check your payment status."
+    );
   };
 
   if (!checkout || !autoPostHtml) {
@@ -148,31 +272,36 @@ export default function CCAvenueCheckoutScreen({ route, navigation }) {
               <Text style={styles.subtitle}>{webViewError}</Text>
             </View>
             <PaymentFooter
-              primaryLabel="Retry Gateway"
-              onPrimary={handleRetryNativeWebView}
-              secondaryLabel="Check Payment Status"
-              onSecondary={handleCheckStatus}
+              primaryLabel="Check Payment Status"
+              onPrimary={handleCheckStatus}
+              secondaryLabel="Retry"
+              onSecondary={handleRetryNativeWebView}
+              loading={recreating}
             />
           </>
         ) : (
           <View style={styles.webViewContainer}>
             <WebView
               key={webViewKey}
-              source={{ html: autoPostHtml, baseUrl: checkout.transaction_url }}
-              originWhitelist={["https://*", "http://*", "restamp://*"]}
+              source={{ html: autoPostHtml, baseUrl: CHECKOUT_BASE_URL }}
+              // Every scheme reaches onShouldStartLoadWithRequest, which decides
+              // (load / open UPI app / show result / block).
+              originWhitelist={["*"]}
               javaScriptEnabled
               domStorageEnabled
+              thirdPartyCookiesEnabled
               sharedCookiesEnabled
+              setSupportMultipleWindows={false}
               onLoadStart={() => setWebViewLoading(true)}
               onLoadEnd={() => setWebViewLoading(false)}
               onShouldStartLoadWithRequest={handleShouldStartLoad}
               onNavigationStateChange={handleNavigationStateChange}
-              onError={(event) => {
-                setWebViewLoading(false);
-                setWebViewError(
-                  event?.nativeEvent?.description ||
-                    "Network error while loading CCAvenue payment gateway."
-                );
+              onError={(event) => handleLoadError(event?.nativeEvent?.description)}
+              onHttpError={(event) => {
+                const code = Number(event?.nativeEvent?.statusCode);
+                if (code >= 500 || code === 404) {
+                  handleLoadError(`The payment page returned an error (HTTP ${code}).`);
+                }
               }}
               style={styles.webView}
             />
@@ -207,7 +336,7 @@ export default function CCAvenueCheckoutScreen({ route, navigation }) {
           </View>
           <View style={styles.metaRow}>
             <Text style={styles.metaLabel}>Plan</Text>
-            <Text style={styles.metaValue}>{pendingMeta?.planName || checkout.plan}</Text>
+            <Text style={styles.metaValue}>{pendingMeta?.planName || checkout?.plan?.name || "—"}</Text>
           </View>
           <View style={styles.metaRow}>
             <Text style={styles.metaLabel}>Amount</Text>

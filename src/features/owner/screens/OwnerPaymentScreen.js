@@ -49,6 +49,7 @@ import { openRazorpayCheckout } from "../../../shared/api/razorpay.js";
 import {
   createCCAvenueCheckout,
   getCCAvenueReturnUrl,
+  loadPendingCCAvenueCheckout,
   savePendingCCAvenueCheckout,
 } from "../../../shared/api/ccaAvenue.js";
 
@@ -127,8 +128,28 @@ export default function OwnerPaymentScreen({ route, navigation }) {
       { text: "Log in", onPress: () => requireAuth(() => handlePay(true)) },
     ]);
 
-  const handleCCAvenuePay = async () => {
+  // A CCAvenue order started in the last 15 minutes may still be paid (or
+  // being paid in a UPI app). Offer to check it before starting another, so a
+  // double tap or a return from the bank never leads to paying twice.
+  const handleCCAvenuePay = async ({ skipPendingCheck = false } = {}) => {
     if (isProcessing || payInFlightRef.current) return;
+    if (!skipPendingCheck) {
+      const pending = await loadPendingCCAvenueCheckout().catch(() => null);
+      if (pending?.order_id && Date.now() - Number(pending.savedAt || 0) < 15 * 60 * 1000) {
+        Alert.alert(
+          "Payment in progress",
+          "You started a CCAvenue payment a few minutes ago. Check its status before paying again.",
+          [
+            {
+              text: "Check status",
+              onPress: () => navigation.navigate("CCAvenueResult", { orderId: pending.order_id }),
+            },
+            { text: "Pay again", style: "destructive", onPress: () => handleCCAvenuePay({ skipPendingCheck: true }) },
+          ]
+        );
+        return;
+      }
+    }
     const isDealer = plan?.kind === "dealer";
     const isBuyer = plan?.kind === "buyer";
     const kind = isDealer ? "dealer" : isBuyer ? "buyer" : "owner";
@@ -146,19 +167,22 @@ export default function OwnerPaymentScreen({ route, navigation }) {
     payInFlightRef.current = true;
     setIsProcessing(true);
     try {
-      const checkout = await createCCAvenueCheckout({
+      const checkoutRequest = {
         kind,
         code: plan?.code || plan?.id,
         plan: plan?.code || plan?.id,
         groupIds,
         durationDays,
         returnUrl: getCCAvenueReturnUrl(),
+      };
+      const checkout = await createCCAvenueCheckout({
+        ...checkoutRequest,
         idempotencyKey: idempotencyKeyRef.current,
       });
 
       const pendingMeta = {
         kind,
-        planName: plan?.name || checkout?.plan || "Plan",
+        planName: plan?.name || checkout?.plan?.name || "Plan",
         planValidity: plan?.validity || (durationDays ? `${durationDays} Days` : "30 Days"),
         listingLimit:
           plan?.listingLimit ||
@@ -174,7 +198,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
         payment_id: checkout.payment_id,
         role: kind,
         kind,
-        plan: checkout.plan,
+        plan: checkout?.plan?.code || null,
         groupIds,
         durationDays,
       });
@@ -182,12 +206,13 @@ export default function OwnerPaymentScreen({ route, navigation }) {
       navigation.navigate("CCAvenueCheckout", {
         checkout,
         pendingMeta,
+        checkoutRequest,
       });
     } catch (err) {
       if (err?.status === 401) {
         Alert.alert("Session expired", "Your login has expired. Log in again to complete your purchase.", [
           { text: "Cancel", style: "cancel" },
-          { text: "Log in", onPress: () => requireAuth(() => handleCCAvenuePay()) },
+          { text: "Log in", onPress: () => requireAuth(() => handleCCAvenuePay({ skipPendingCheck: true })) },
         ]);
       } else {
         Alert.alert(
@@ -847,7 +872,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
         primaryLabel="Pay Now"
         onPrimary={() => handlePay(true)}
         secondaryLabel="Pay via CCAvenue"
-        onSecondary={handleCCAvenuePay}
+        onSecondary={() => handleCCAvenuePay()}
         loading={isProcessing}
       />
 

@@ -226,7 +226,8 @@ const nullish = toEditForm(rentDetail({
 check("F13 nulls map to blanks", nullish.phoneNumber === "" && nullish.email === ""
   && nullish.description === "" && nullish.bedrooms === "" && nullish.bathrooms === ""
   && nullish.balconies === "" && nullish.carpetArea === "" && nullish.builtUpArea === ""
-  && nullish.totalFloors === "" && nullish.floorOn === "" && nullish.duplex === "No"
+  && nullish.totalFloors === "" && nullish.floorOn === "" && nullish.duplex === ""
+  && nullish.rentNegotiable === ""
   && nullish.furnishing === "" && nullish.coveredParking === 0 && nullish.openParking === 0
   && nullish.photosList.length === 0);
 
@@ -501,6 +502,48 @@ check("G2 draft saved/disabled state shown",
     addScreenSrc.includes("disabled={savingDraft"));
 check("G2 draft failure visibly reported",
   addScreenSrc.includes('"Could Not Save Draft"'));
+
+// --- 15. Contract hardening: zero areas, length bounds, nullable booleans ---
+{
+  const pZeroArea = buildPayload(rentForm({ builtUpArea: "0", superBuiltUpArea: "0.4" }));
+  check("H4 zero/sub-1 built_up_area and super_built_up_area never sent as 0",
+    pZeroArea.built_up_area === null && pZeroArea.super_built_up_area === null);
+
+  let localityErr = "";
+  try {
+    buildPayload(rentForm({ locality: "L".repeat(256) }));
+  } catch (e) {
+    localityErr = e.message;
+  }
+  check("H5 locality > 255 throws explicit error", /255/.test(localityErr));
+
+  let cityErr = "";
+  try {
+    buildPayload(rentForm({ city: "C".repeat(256), district: "" }));
+  } catch (e) {
+    cityErr = e.message;
+  }
+  check("H6 city > 255 throws explicit error", /255/.test(cityErr));
+
+  let addrErr = "";
+  try {
+    buildPayload(rentForm({ address: "A".repeat(501) }));
+  } catch (e) {
+    addrErr = e.message;
+  }
+  check("H7 address_line > 500 throws explicit error", /500/.test(addrErr));
+
+  const nullBoolForm = toEditForm(rentDetail({
+    is_duplex: null,
+    rent_terms: { is_negotiable: null, security_deposit_paise: 5000000 },
+  }));
+  const nullBoolPayload = buildUpdatePayload(nullBoolForm);
+  check("H8 nullable booleans stay null on edit round-trip",
+    nullBoolForm.duplex === "" &&
+    nullBoolForm.rentNegotiable === "" &&
+    nullBoolPayload.is_duplex === null &&
+    nullBoolPayload.rent_terms.is_negotiable === null);
+}
 
 if (failures > 0) {
   console.log(`${failures} FAILURE(S)`);

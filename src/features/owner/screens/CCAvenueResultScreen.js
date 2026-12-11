@@ -15,18 +15,17 @@ import { useAuth } from "../../auth/context/AuthContext.js";
 import {
   clearPendingCCAvenueCheckout,
   fetchCCAvenuePaymentStatus,
+  inferCCAvenueKindFromPlanCode,
   loadPendingCCAvenueCheckout,
+  nextCCAvenuePollDelayMs,
   parseCCAvenueDeepLink,
 } from "../../../shared/api/ccaAvenue.js";
 import { refreshBuyerPurchaseState } from "../../../shared/api/buyerPlans.js";
 import { fetchDealerPlan } from "../../../shared/api/ownerPlans.js";
 
 function inferKindFromStatus(statusPayload, pendingMeta) {
-  if (pendingMeta?.kind) return pendingMeta.kind;
-  const planCode = String(statusPayload?.plan_code || "").toUpperCase();
-  if (planCode === "RESTAMP_AGENT_PIN") return "dealer";
-  if (planCode.startsWith("BUYER")) return "buyer";
-  return "owner";
+  // The server's plan code wins over locally stored metadata.
+  return inferCCAvenueKindFromPlanCode(statusPayload?.plan_code) || pendingMeta?.kind || "owner";
 }
 
 function formatAmountFromStatus(statusPayload, pendingMeta) {
@@ -46,6 +45,18 @@ export default function CCAvenueResultScreen({ route, navigation }) {
   const [pendingMeta, setPendingMeta] = useState(route?.params?.pendingMeta || null);
   const inFlightRef = useRef(false);
   const navigatedRef = useRef(false);
+  // Backoff polling while the backend still reports INITIATED.
+  const pollTimerRef = useRef(null);
+  const pollAttemptRef = useRef(0);
+  const [polling, setPolling] = useState(false);
+  const cancelled = Boolean(route?.params?.cancelled);
+
+  const clearPollTimer = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
 
   const resolveLookupTargets = useCallback(async () => {
     let ref = route?.params?.ref ? String(route.params.ref) : null;
@@ -73,10 +84,14 @@ export default function CCAvenueResultScreen({ route, navigation }) {
     return { ref, orderId, stored };
   }, [route?.params?.orderId, route?.params?.ref]);
 
-  const verifyStatus = useCallback(async () => {
+  const verifyStatus = useCallback(async ({ fromPoll = false } = {}) => {
     if (inFlightRef.current || navigatedRef.current) return;
     inFlightRef.current = true;
-    setPhase("loading");
+    clearPollTimer();
+    if (!fromPoll) {
+      pollAttemptRef.current = 0;
+      setPhase("loading");
+    }
     setErrorMessage(null);
 
     try {
@@ -131,8 +146,22 @@ export default function CCAvenueResultScreen({ route, navigation }) {
         return;
       }
 
+      // Still INITIATED: keep asking the backend (it re-checks CCAvenue
+      // server-to-server on every call), backing off up to ~1 minute.
       setPhase("pending");
+      const delay = nextCCAvenuePollDelayMs(pollAttemptRef.current);
+      if (delay != null) {
+        pollAttemptRef.current += 1;
+        setPolling(true);
+        pollTimerRef.current = setTimeout(() => {
+          pollTimerRef.current = null;
+          verifyStatusRef.current?.({ fromPoll: true });
+        }, delay);
+      } else {
+        setPolling(false);
+      }
     } catch (err) {
+      setPolling(false);
       if (err?.status === 401) {
         setPhase("auth_required");
         setErrorMessage("Your session expired. Please sign in to verify your payment.");
@@ -145,11 +174,16 @@ export default function CCAvenueResultScreen({ route, navigation }) {
     } finally {
       inFlightRef.current = false;
     }
-  }, [auth, navigation, pendingMeta, resolveLookupTargets]);
+  }, [auth, clearPollTimer, navigation, pendingMeta, resolveLookupTargets]);
+
+  const verifyStatusRef = useRef(verifyStatus);
+  verifyStatusRef.current = verifyStatus;
 
   useEffect(() => {
     verifyStatus();
   }, [verifyStatus]);
+
+  useEffect(() => clearPollTimer, [clearPollTimer]);
 
   useEffect(() => {
     const sub = Linking.addEventListener?.("url", (event) => {
@@ -193,9 +227,14 @@ export default function CCAvenueResultScreen({ route, navigation }) {
 
         {phase === "pending" ? (
           <>
-            <Text style={styles.title}>Payment Pending</Text>
+            {polling ? <ActivityIndicator size="small" color={COLORS.primary} /> : null}
+            <Text style={styles.title}>{cancelled ? "Checking Your Payment" : "Payment Pending"}</Text>
             <Text style={styles.subtitle}>
-              Your transaction is still awaiting confirmation from the bank or CCAvenue. Tap Refresh Status in a few seconds.
+              {polling
+                ? cancelled
+                  ? "You left the payment page. We're checking with CCAvenue whether the payment went through."
+                  : "Waiting for the bank to confirm. This page updates automatically."
+                : "Still awaiting confirmation from the bank. If money was debited, your plan activates automatically once it's confirmed. Tap Refresh Status to check again."}
             </Text>
             {statusData?.order_id ? (
               <Text style={styles.orderMeta}>Order ID: {statusData.order_id}</Text>
@@ -233,7 +272,8 @@ export default function CCAvenueResultScreen({ route, navigation }) {
       {phase === "pending" ? (
         <PaymentFooter
           primaryLabel="Refresh Status"
-          onPrimary={verifyStatus}
+          onPrimary={() => verifyStatus()}
+          loading={polling}
           secondaryLabel="Back to Plans"
           onSecondary={handleBackToPlans}
         />
@@ -260,7 +300,7 @@ export default function CCAvenueResultScreen({ route, navigation }) {
       {phase === "error" ? (
         <PaymentFooter
           primaryLabel="Retry Verification"
-          onPrimary={verifyStatus}
+          onPrimary={() => verifyStatus()}
           secondaryLabel="Back to Plans"
           onSecondary={handleBackToPlans}
         />

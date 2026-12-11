@@ -39,20 +39,50 @@ export function getCCAvenueReturnUrl() {
   return CCAVENUE_DEEP_LINK_URL;
 }
 
-export function resolveCCAvenuePlanCode({ kind, code, plan }) {
-  if (kind === "dealer") {
-    return "RESTAMP_AGENT_PIN";
+const DEALER_PLAN_CODES = {
+  30: "RESTAMP_AGENT_PIN_30",
+  60: "RESTAMP_AGENT_PIN_60",
+};
+
+/**
+ * Map the app's plan kind to the backend CheckoutIn.kind.
+ * "dealer" is the app's name for the backend "agent" (BROKER) plans.
+ * @param {string} kind
+ * @returns {"owner"|"buyer"|"agent"}
+ */
+export function resolveCCAvenueKind(kind) {
+  const raw = String(kind || "").trim().toLowerCase();
+  if (raw === "dealer" || raw === "agent") return "agent";
+  if (raw === "buyer") return "buyer";
+  if (raw === "owner") return "owner";
+  throw new Error("Unsupported plan type for CCAvenue checkout");
+}
+
+/**
+ * Backend plan code for the selected plan. Dealer PIN plans are chosen by
+ * duration (the backend prices them from the selected PIN groups).
+ */
+export function resolveCCAvenuePlanCode({ kind, code, plan, durationDays } = {}) {
+  if (resolveCCAvenueKind(kind) === "agent") {
+    const days = Number(durationDays);
+    const dealerCode = DEALER_PLAN_CODES[days];
+    if (!dealerCode) {
+      throw new Error("Invalid Dealer PIN duration");
+    }
+    return dealerCode;
   }
   const raw = String(code || plan || "").trim();
   if (!raw) {
     throw new Error("Missing plan code for CCAvenue checkout");
   }
-  if (OWNER_CODES[raw]) {
-    return OWNER_CODES[raw];
-  }
-  return raw;
+  return OWNER_CODES[raw] || raw;
 }
 
+/**
+ * Body for POST /payments/cca-avenue/checkout (backend CCAvenueCheckoutIn):
+ * { kind, code, return_url, group_ids: number[] }. Never carries an amount:
+ * the server prices every plan.
+ */
 export function buildCCAvenueCheckoutPayload({
   kind,
   code,
@@ -61,25 +91,23 @@ export function buildCCAvenueCheckoutPayload({
   durationDays,
   returnUrl,
 } = {}) {
-  const resolvedPlan = resolveCCAvenuePlanCode({ kind, code, plan });
+  const backendKind = resolveCCAvenueKind(kind);
   const payload = {
-    plan: resolvedPlan,
+    kind: backendKind,
+    code: resolveCCAvenuePlanCode({ kind, code, plan, durationDays }),
     return_url: String(returnUrl || getCCAvenueReturnUrl()).trim(),
+    group_ids: [],
   };
 
-  if (kind === "dealer") {
-    const cleanGroupIds = Array.isArray(groupIds)
-      ? groupIds.map((g) => String(g || "").trim()).filter(Boolean)
-      : [];
-    if (cleanGroupIds.length === 0) {
+  if (backendKind === "agent") {
+    const ids = (Array.isArray(groupIds) ? groupIds : []).map((g) => Number(g));
+    if (ids.length === 0) {
       throw new Error("Please select at least one PIN group before checkout");
     }
-    const parsedDuration = Number(durationDays);
-    if (!Number.isFinite(parsedDuration) || parsedDuration <= 0) {
-      throw new Error("Invalid Dealer PIN duration");
+    if (ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+      throw new Error("Invalid PIN group selection");
     }
-    payload.group_ids = cleanGroupIds;
-    payload.duration_days = Math.floor(parsedDuration);
+    payload.group_ids = Array.from(new Set(ids));
   }
 
   return payload;
@@ -199,22 +227,111 @@ export function submitWebCCAvenueForm(checkout) {
   form.submit();
 }
 
+// Where our backend sends the customer after CCAvenue (allowlisted on the server).
+const RESULT_URL_PREFIXES = [
+  CCAVENUE_DEEP_LINK_URL,
+  "https://restamp.in/payments/cca-avenue/result",
+  "https://www.restamp.in/payments/cca-avenue/result",
+];
+
+// Payment-app schemes CCAvenue/banks hand off to (UPI intent flow).
+const EXTERNAL_APP_SCHEMES = new Set(["upi:", "gpay:", "phonepe:", "paytmmp:", "tez:"]);
+const WEBVIEW_SCHEMES = new Set(["http:", "https:", "about:", "data:", "blob:"]);
+
+/** True only for our own result URL (app deep link or restamp.in / www). */
 export function isCCAvenueReturnUrl(url) {
   const raw = String(url || "").trim();
   if (!raw) return false;
-  if (raw.startsWith(CCAVENUE_DEEP_LINK_URL)) return true;
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol === "restamp:" && parsed.hostname === "payments" && parsed.pathname === "/cca-avenue/result") {
-      return true;
-    }
-    if (parsed.pathname === "/payments/cca-avenue/result") {
-      return true;
-    }
-  } catch {
-    return false;
+  return RESULT_URL_PREFIXES.some(
+    (prefix) => raw === prefix || raw.startsWith(`${prefix}?`) || raw.startsWith(`${prefix}/`) || raw.startsWith(`${prefix}#`)
+  );
+}
+
+/**
+ * Turn an Android `intent://...#Intent;scheme=upi;package=...;end` URL into
+ * the app URL it stands for (`upi://...`) plus its browser fallback, because
+ * Linking.openURL cannot launch `intent:` URLs directly.
+ * @returns {{ url: string|null, fallbackUrl: string|null }}
+ */
+export function parseAndroidIntentUrl(url) {
+  const raw = String(url || "").trim();
+  const match = raw.match(/^intent:\/\/([^#]*)#Intent;(.*)end;?$/i);
+  if (!match) return { url: null, fallbackUrl: null };
+  const params = {};
+  for (const part of match[2].split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0) params[part.slice(0, eq)] = part.slice(eq + 1);
   }
-  return false;
+  const scheme = String(params.scheme || "").toLowerCase();
+  let fallbackUrl = null;
+  if (params["S.browser_fallback_url"]) {
+    try {
+      fallbackUrl = decodeURIComponent(params["S.browser_fallback_url"]);
+    } catch {
+      fallbackUrl = null;
+    }
+    if (fallbackUrl && !/^https:\/\//i.test(fallbackUrl)) fallbackUrl = null;
+  }
+  return {
+    url: /^[a-z][a-z0-9+.-]*$/.test(scheme) ? `${scheme}://${match[1]}` : null,
+    fallbackUrl,
+  };
+}
+
+/**
+ * Decide what the checkout WebView does with a navigation (pure; unit-tested).
+ *  - { action: "result", ref, orderId }  our result URL: stop and show status
+ *  - { action: "external", url, fallbackUrl }  UPI / payment app: open via Linking
+ *  - { action: "load" }   CCAvenue and bank pages (any http/https): stay in WebView
+ *  - { action: "block" }  anything else (javascript:, file:, unknown schemes)
+ */
+export function classifyCheckoutNavigation(url) {
+  const raw = String(url || "").trim();
+  if (!raw) return { action: "block" };
+  if (isCCAvenueReturnUrl(raw)) {
+    return { action: "result", ...parseCCAvenueDeepLink(raw) };
+  }
+  const schemeMatch = raw.match(/^([a-z][a-z0-9+.-]*):/i);
+  const scheme = schemeMatch ? `${schemeMatch[1].toLowerCase()}:` : "";
+  if (WEBVIEW_SCHEMES.has(scheme)) return { action: "load" };
+  if (scheme === "intent:") {
+    const { url: appUrl, fallbackUrl } = parseAndroidIntentUrl(raw);
+    if (appUrl || fallbackUrl) return { action: "external", url: appUrl, fallbackUrl };
+    return { action: "block" };
+  }
+  if (EXTERNAL_APP_SCHEMES.has(scheme)) {
+    return { action: "external", url: raw, fallbackUrl: null };
+  }
+  return { action: "block" };
+}
+
+/**
+ * Backoff for polling GET /payments/cca-avenue/status while INITIATED:
+ * 2s, 4s, 8s, then 8s steps, stopping once ~60s have been spent.
+ * @param {number} attempt 0-based poll number
+ * @returns {number|null} delay in ms, or null when polling should stop
+ */
+export const CCAVENUE_POLL_BUDGET_MS = 60000;
+export function nextCCAvenuePollDelayMs(attempt) {
+  const n = Math.max(0, Math.floor(Number(attempt) || 0));
+  const delays = [2000, 4000, 8000];
+  let spent = 0;
+  for (let i = 0; i <= n; i += 1) {
+    const d = delays[i] ?? 8000;
+    if (spent + d > CCAVENUE_POLL_BUDGET_MS) return null;
+    if (i === n) return d;
+    spent += d;
+  }
+  return null;
+}
+
+/** Plan role from a backend plan code (status payload). */
+export function inferCCAvenueKindFromPlanCode(planCode) {
+  const code = String(planCode || "").toUpperCase();
+  if (code.startsWith("RESTAMP_AGENT")) return "dealer";
+  if (code.startsWith("RESTAMP_BUYER") || code.startsWith("BUYER")) return "buyer";
+  if (code.startsWith("RESTAMP_OWNER")) return "owner";
+  return null;
 }
 
 export function parseCCAvenueDeepLink(url) {

@@ -1229,11 +1229,21 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
 
     if (step === 2) {
       if (!stateName || !stateName.trim()) newErrors.state = "State is required";
+      else if (stateName.trim().length > 100) newErrors.state = "State must be 100 characters or fewer";
       else if (indianStates.length > 0 && !matchState(indianStates, stateName)) {
         newErrors.state = "Select a state or union territory from the list";
       }
       if (!district || !district.trim()) newErrors.district = "District is required";
+      else if (district.trim().length > 255) newErrors.district = "District must be 255 characters or fewer";
       if (!locality || !locality.trim()) newErrors.locality = "Locality is required";
+      else if (locality.trim().length > 255) newErrors.locality = "Locality must be 255 characters or fewer";
+      const combinedAddress = [houseNo, apartmentSociety, subLocality, locality]
+        .map((v) => String(v || "").trim())
+        .filter(Boolean)
+        .join(", ");
+      if (combinedAddress.length > 500) {
+        newErrors.locality = newErrors.locality || "Combined address details must be 500 characters or fewer";
+      }
       const pin = (pincode || "").trim();
       if (!pin) {
         newErrors.pincode = "Pincode is required";
