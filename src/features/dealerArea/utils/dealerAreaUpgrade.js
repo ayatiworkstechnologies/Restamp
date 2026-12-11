@@ -8,17 +8,22 @@ import { AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
 export const AGENT_UPGRADE_ROUTE = AGENT_ROLE_VISIBLE ? "Menu" : "RolePlans";
 export const AGENT_UPGRADE_PARAMS = AGENT_ROLE_VISIBLE ? { initialTab: "agent" } : { lockedTab: "dealer" };
 
+export function openDealerAreaPurchase(navigation, property = null) {
+  const params = property?.pincode
+    ? { ...AGENT_UPGRADE_PARAMS, pincode: property.pincode }
+    : AGENT_UPGRADE_PARAMS;
+  navigation?.navigate?.(AGENT_UPGRADE_ROUTE, params);
+}
+
 /**
- * Explain the agent's area limit and offer the Upgrade button. `error` may be
- * the 402 AGENT_AREA_NOT_IN_PLAN ApiError (its server message is shown) or
- * null for the default free-trial wording.
+ * Explain the agent's area limit and offer the Purchase This Area button.
  */
-export function promptAgentUpgrade(navigation, error = null) {
-  Alert.alert("Explore more areas", agentAreaMessage(error), [
+export function promptAgentUpgrade(navigation, error = null, property = null) {
+  Alert.alert("Area Not Purchased", agentAreaMessage(error), [
     { text: "Not now", style: "cancel" },
     {
-      text: "Upgrade",
-      onPress: () => navigation?.navigate?.(AGENT_UPGRADE_ROUTE, AGENT_UPGRADE_PARAMS),
+      text: "Purchase This Area",
+      onPress: () => openDealerAreaPurchase(navigation, property),
     },
   ]);
 }

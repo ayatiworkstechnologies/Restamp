@@ -233,7 +233,7 @@ assert.match(resultSrc, /inferCCAvenueKindFromPlanCode/);
 assert.match(resultSrc, /OwnerPaymentSuccess/);
 assert.doesNotMatch(resultSrc, /working_key|WORKING_KEY|CCAVENUE_WORKING_KEY/);
 
-// 8. OwnerPaymentScreen integrates Buyer, Owner, and Dealer PIN CCAvenue + duplicate-tap guard while preserving Razorpay
+// 8. OwnerPaymentScreen integrates Buyer, Owner, and Dealer PIN CCAvenue + duplicate-tap guard (CCAvenue-only)
 const ownerPaySrc = read("src/features/owner/screens/OwnerPaymentScreen.js");
 assert.match(ownerPaySrc, /handleCCAvenuePay/);
 assert.match(ownerPaySrc, /if \(isProcessing \|\| payInFlightRef\.current\) return;/);
@@ -241,13 +241,11 @@ assert.match(ownerPaySrc, /const kind = isDealer \? "dealer" : isBuyer \? "buyer
 assert.match(ownerPaySrc, /createCCAvenueCheckout\(/);
 assert.match(ownerPaySrc, /savePendingCCAvenueCheckout\(/);
 assert.match(ownerPaySrc, /navigation\.navigate\("CCAvenueCheckout"/);
-assert.match(ownerPaySrc, /primaryLabel="Pay Now"/);
-assert.match(ownerPaySrc, /onPrimary=\{\(\) => handlePay\(true\)\}/);
-assert.match(ownerPaySrc, /secondaryLabel="Pay via CCAvenue"/);
-assert.match(ownerPaySrc, /onSecondary=\{\(\) => handleCCAvenuePay\(\)\}/);
+assert.match(ownerPaySrc, /primaryLabel="Pay via CCAvenue"/);
+assert.match(ownerPaySrc, /onPrimary=\{\(\) => handleCCAvenuePay\(\)\}/);
+assert.doesNotMatch(ownerPaySrc, /Simulate Payment Failure/);
 assert.match(ownerPaySrc, /Payment in progress/);
 assert.match(ownerPaySrc, /checkoutRequest,/);
-assert.match(ownerPaySrc, /openRazorpayCheckout/);
 
 // 9. BuyerPlansScreen -> OwnerPlanConfirm -> OwnerPayment flow preserved
 const buyerPlansSrc = read("src/features/buyer/screens/BuyerPlansScreen.js");

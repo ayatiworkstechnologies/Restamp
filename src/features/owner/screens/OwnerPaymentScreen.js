@@ -854,25 +854,12 @@ export default function OwnerPaymentScreen({ route, navigation }) {
           </View>
         </View>
 
-        {/* Simulation Notice for Verification (owner plans only; dealer plans use Razorpay) */}
-        {!isDealerPlan && (
-        <TouchableOpacity
-          style={styles.simulateFailLink}
-          onPress={() => handlePay(false)}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.simulateFailText}>Simulate Payment Failure</Text>
-        </TouchableOpacity>
-        )}
-
         <View style={{ height: 24 }} />
       </ScrollView>
 
       <PaymentFooter
-        primaryLabel="Pay Now"
-        onPrimary={() => handlePay(true)}
-        secondaryLabel="Pay via CCAvenue"
-        onSecondary={() => handleCCAvenuePay()}
+        primaryLabel="Pay via CCAvenue"
+        onPrimary={() => handleCCAvenuePay()}
         loading={isProcessing}
       />
 

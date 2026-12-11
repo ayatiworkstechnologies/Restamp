@@ -494,6 +494,7 @@ export default function MenuScreen({ navigation, route }) {
           <View style={styles.contentPane}>
             <DealerPincodePlanPicker
               isLoggedIn={!!auth?.isAuthenticated}
+              initialPincode={route?.params?.pincode || null}
               onLogin={() => requireAuth(() => {})}
               onContinue={(plan) => requireAuth(() => handleSelectPlan(plan, "Dealer"))}
               onStickyPaymentChange={setDealerStickyState}

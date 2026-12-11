@@ -11,7 +11,7 @@
  * Failures never dead-end: each one shows its real reason and (except for a
  * card with no backend record) the button stays tappable to retry.
  */
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { View, Text, TouchableOpacity, ActivityIndicator, Linking, StyleSheet } from "react-native";
 import { Phone, RefreshCw } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
@@ -19,7 +19,7 @@ import { getRevealedContact, revealContact } from "../../../shared/api/contact.j
 import { getAuthTokenSync } from "../../../shared/api/client.js";
 import { isBuyerPlanRequired, BUYER_PLANS_ROUTE } from "../../../shared/api/buyerPlans.js";
 import { isAgentAreaRequired } from "../../../shared/api/dealerAreaPlans.js";
-import { promptAgentUpgrade } from "../../dealerArea/utils/dealerAreaUpgrade.js";
+import { openDealerAreaPurchase } from "../../dealerArea/utils/dealerAreaUpgrade.js";
 import { recordCallTap } from "../api/calls.js";
 import { ownerDialUrl } from "../utils/ownerContact.js";
 
@@ -63,13 +63,24 @@ export default function ViewNumberButton({
   onBeforeNavigate,
   style,
 }) {
-  // idle | loading | revealed | locked | error
-  const [state, setState] = useState("idle");
+  const isAreaBlocked =
+    property?.contactAccessible === false ||
+    property?.contactAccessReason === "AREA_NOT_PURCHASED";
+  // idle | loading | revealed | locked | area_not_purchased | error
+  const [state, setState] = useState(isAreaBlocked ? "area_not_purchased" : "idle");
   const [phone, setPhone] = useState(null);
   const [ownListing, setOwnListing] = useState(false);
   const [last4, setLast4] = useState(null);
   const [errorInfo, setErrorInfo] = useState(null);
   const req = useRef(0);
+
+  useEffect(() => {
+    if (isAreaBlocked) {
+      setState("area_not_purchased");
+    } else if (state === "area_not_purchased") {
+      setState("idle");
+    }
+  }, [isAreaBlocked]);
 
   const backendId = property && property.backendId;
   const hasRecord = typeof backendId === "number" || /^\d+$/.test(String(backendId ?? ""));
@@ -111,10 +122,8 @@ export default function ViewNumberButton({
       (err) => {
         if (req.current !== mine) return;
         if (isAgentAreaRequired(err)) {
-          // Agent outside its plan's areas: agent upgrade, never buyer plans.
-          setState("idle");
-          if (onBeforeNavigate) onBeforeNavigate();
-          promptAgentUpgrade(navigation, err);
+          // Dealer outside purchased PIN areas: show Area Not Purchased + Purchase This Area.
+          setState("area_not_purchased");
           return;
         }
         if (isBuyerPlanRequired(err)) {
@@ -175,6 +184,24 @@ export default function ViewNumberButton({
         <Phone size={15} color={COLORS.success} style={{ marginRight: 8 }} />
         <Text style={[styles.text, { color: COLORS.success }]}>{formatPhone(phone)}</Text>
       </TouchableOpacity>
+    );
+  }
+
+  if (state === "area_not_purchased") {
+    const goToPurchaseArea = (e) => {
+      stop(e);
+      if (onBeforeNavigate) onBeforeNavigate();
+      openDealerAreaPurchase(navigation, property);
+    };
+    return (
+      <View style={style}>
+        <View style={styles.areaNoticeRow}>
+          <Text style={styles.areaNoticeText}>Area Not Purchased</Text>
+        </View>
+        <TouchableOpacity style={[styles.btn, styles.planBtn]} onPress={goToPurchaseArea} activeOpacity={0.85}>
+          <Text style={[styles.text, { color: "#FFFFFF" }]}>Purchase This Area</Text>
+        </TouchableOpacity>
+      </View>
     );
   }
 
@@ -268,5 +295,20 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 6,
     lineHeight: 16,
+  },
+  areaNoticeRow: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+  },
+  areaNoticeText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#B45309",
   },
 });

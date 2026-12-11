@@ -20,12 +20,16 @@ assert.ok(
   buyerPlansScreenSrc.includes("You have used all your contact credits. Upgrade your Buyer plan to unlock more property owner contact numbers.")
 );
 
-// 2. buyerPlans.js uses shared non-gateway activation & refreshes contact credits
+// 2. buyerPlans.js refreshes contact credits; activatePlan is permanently disabled (CCAvenue-only)
 const buyerPlansApiSrc = fs.readFileSync(path.join(root, "src/shared/api/buyerPlans.js"), "utf8");
-assert.ok(buyerPlansApiSrc.includes('activatePlan(code, "BUYER", idempotencyKey)'));
 assert.ok(buyerPlansApiSrc.includes("fetchContactCredits"));
+const subscriptionsApiSrc = fs.readFileSync(path.join(root, "src/shared/api/subscriptions.js"), "utf8");
+assert.ok(
+  subscriptionsApiSrc.includes("Payment bypass has been permanently removed. Pay via CCAvenue checkout."),
+  "activatePlan must reject bypass/simulated activation"
+);
 
-// 3. Confirmation, Pay Now, and Success screens handle Buyer alongside Owner (NO Razorpay on Buyer)
+// 3. Confirmation, Pay via CCAvenue, and Success/Result screens handle Buyer alongside Owner (CCAvenue-only)
 const confirmSrc = fs.readFileSync(
   path.join(root, "src/features/owner/screens/OwnerPlanConfirmScreen.js"),
   "utf8"
@@ -40,9 +44,22 @@ const paymentSrc = fs.readFileSync(
   "utf8"
 );
 assert.ok(paymentSrc.includes('plan?.kind === "buyer"'));
-assert.ok(paymentSrc.includes("subscribeBuyerPlan("));
+assert.ok(paymentSrc.includes('primaryLabel="Pay via CCAvenue"'));
+assert.ok(paymentSrc.includes("onPrimary={() => handleCCAvenuePay()}"));
+assert.ok(paymentSrc.includes("createCCAvenueCheckout("));
+assert.ok(paymentSrc.includes('navigation.navigate("CCAvenueCheckout"'));
+assert.ok(!paymentSrc.includes("Simulate Payment Failure"));
 assert.ok(paymentSrc.includes("OWNER_PLAN_ACTIVE_WITH_CREDITS"));
 assert.ok(paymentSrc.includes("idempotencyKeyRef"));
+
+const resultSrc = fs.readFileSync(
+  path.join(root, "src/features/owner/screens/CCAvenueResultScreen.js"),
+  "utf8"
+);
+assert.ok(resultSrc.includes("fetchCCAvenuePaymentStatus"));
+assert.ok(resultSrc.includes('gatewayStatus === "SUCCESS"'));
+assert.ok(resultSrc.includes('gatewayStatus === "FAILED"'));
+assert.ok(resultSrc.includes("refreshBuyerPurchaseState"));
 
 const successSrc = fs.readFileSync(
   path.join(root, "src/features/owner/screens/OwnerPaymentSuccessScreen.js"),

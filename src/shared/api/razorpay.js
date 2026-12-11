@@ -152,11 +152,5 @@ async function openNativeRazorpayCheckout(order, options = {}) {
  * Resolves to `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }`.
  */
 export async function openRazorpayCheckout(order, options = {}) {
-  if (!order?.razorpay_key_id || !order?.razorpay_order_id || !order?.amount_paise) {
-    throw paymentError("RAZORPAY_INIT_FAILED", "Invalid Razorpay checkout order received from server.");
-  }
-  if (Platform.OS === "web") {
-    return openWebRazorpayCheckout(order, options);
-  }
-  return openNativeRazorpayCheckout(order, options);
+  throw paymentError("PAYMENT_GATEWAY_RETIRED", "Razorpay has been retired. Use CCAvenue checkout.");
 }

@@ -96,13 +96,14 @@ export const AGENT_TRIAL_AREA_MESSAGE =
  * answer is an AGENT plan upgrade — never the buyer plans.
  */
 export function isAgentAreaRequired(e) {
-  return !!e && e.status === 402 && !!e.data && e.data.code === AGENT_AREA_REQUIRED_CODE;
+  const code = e && e.data && e.data.code;
+  return !!e && e.status === 402 && (code === "AREA_NOT_PURCHASED" || code === AGENT_AREA_REQUIRED_CODE);
 }
 
 /** The server's upgrade message for an area refusal (or the trial default). */
 export function agentAreaMessage(e) {
   const message = e && e.data && e.data.message;
-  return typeof message === "string" && message.trim() ? message : AGENT_TRIAL_AREA_MESSAGE;
+  return typeof message === "string" && message.trim() ? message : "Area Not Purchased";
 }
 
 /**

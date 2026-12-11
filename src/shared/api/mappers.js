@@ -219,6 +219,8 @@ export function toUiProperty(card) {
     propertySubtype: card.property_subtype || undefined,
     transactionType: card.transaction_type,
     backendId: card.listing_id,
+    contactAccessible: card.contact_accessible ?? null,
+    contactAccessReason: card.contact_access_reason ?? null,
     // Safe owner display name from the backend detail response (null when
     // the owner has no safe saved name). Never a phone number — the server
     // sanitizes it. Callers fall back to a neutral label when absent.

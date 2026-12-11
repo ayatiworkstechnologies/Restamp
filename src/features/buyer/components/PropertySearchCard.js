@@ -18,7 +18,7 @@ import { getRevealedContact, revealContact } from "../../../shared/api/contact.j
 import { OWNER_NAME_FALLBACK, contactRevealErrorCopy, ownerDialUrl, ownerNameFor, ownerWhatsAppUrl } from "../utils/ownerContact.js";
 import { isBuyerPlanRequired, BUYER_PLANS_ROUTE } from "../../../shared/api/buyerPlans.js";
 import { isAgentAreaRequired } from "../../../shared/api/dealerAreaPlans.js";
-import { promptAgentUpgrade } from "../../dealerArea/utils/dealerAreaUpgrade.js";
+import { openDealerAreaPurchase, promptAgentUpgrade } from "../../dealerArea/utils/dealerAreaUpgrade.js";
 import { recordCallTap } from "../api/calls.js";
 import { getAuthTokenSync } from "../../../shared/api/client.js";
 import {
@@ -228,7 +228,7 @@ export default function PropertySearchCard({
         </View>
 
         <View style={styles.footerActionButtons}>
-          {/* View Number Button */}
+          {/* View Number / Purchase Area Button */}
           <TouchableOpacity
             style={styles.viewNumberBtn}
             activeOpacity={0.8}
@@ -237,7 +237,9 @@ export default function PropertySearchCard({
               onViewNumber?.(property);
             }}
           >
-            <Text style={styles.viewNumberBtnText}>View Number</Text>
+            <Text style={styles.viewNumberBtnText}>
+              {property?.contactAccessible === false ? "Purchase This Area" : "View Number"}
+            </Text>
           </TouchableOpacity>
 
           {/* WhatsApp Button */}
@@ -357,6 +359,10 @@ export function useViewNumber({ navigation, requireAuth }) {
       setRevealState("login");
       return;
     }
+    if (property?.contactAccessible === false || property?.contactAccessReason === "AREA_NOT_PURCHASED") {
+      setRevealState("area_not_purchased");
+      return;
+    }
     const cached = getRevealedContact(backendId);
     if (cached) {
       // Already revealed this session: same number, no second request.
@@ -381,10 +387,7 @@ export function useViewNumber({ navigation, requireAuth }) {
       (e) => {
         if (revealReq.current !== myReq) return;
         if (isAgentAreaRequired(e)) {
-          // Agent outside its plan's areas: agent upgrade, never buyer plans.
-          setRevealState("idle");
-          setViewedNumberProperty(null);
-          promptAgentUpgrade(navigation, e);
+          setRevealState("area_not_purchased");
           return;
         }
         if (isBuyerPlanRequired(e)) {
@@ -418,6 +421,11 @@ export function useViewNumber({ navigation, requireAuth }) {
     revealState,
     revealError,
     close: () => setViewedNumberProperty(null),
+    openPurchaseArea: () => {
+      const target = viewedNumberProperty;
+      setViewedNumberProperty(null);
+      openDealerAreaPurchase(navigation, target);
+    },
     handleViewNumber,
     handleLoginFromSheet,
     handleCall,
@@ -518,7 +526,9 @@ export function ViewNumberSheet({ state }) {
                     ? "Requesting number…"
                     : state.revealState === "login"
                       ? "Log in to view"
-                      : "Not available"}
+                      : state.revealState === "area_not_purchased" || state.property?.contactAccessible === false
+                        ? "Area Not Purchased"
+                        : "Not available"}
               </Text>
             </View>
             {state.revealState === "revealed" && state.revealedPhone ? (
@@ -551,7 +561,15 @@ export function ViewNumberSheet({ state }) {
 
           {/* Action Buttons: Call Now & WhatsApp (revealed number only) */}
           <View style={styles.contactModalActions}>
-            {state.revealState === "login" ? (
+            {state.revealState === "area_not_purchased" || state.property?.contactAccessible === false ? (
+              <TouchableOpacity
+                style={styles.callNowBtn}
+                activeOpacity={0.85}
+                onPress={() => state.openPurchaseArea?.()}
+              >
+                <Text style={styles.callNowBtnText}>Purchase This Area</Text>
+              </TouchableOpacity>
+            ) : state.revealState === "login" ? (
               <TouchableOpacity
                 style={styles.callNowBtn}
                 activeOpacity={0.85}

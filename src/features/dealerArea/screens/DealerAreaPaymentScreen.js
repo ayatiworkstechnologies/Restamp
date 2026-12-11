@@ -25,7 +25,7 @@ import {
 import COLORS from "../../../shared/constants/colors.js";
 import StatusSheet from "../../../shared/components/StatusSheet.js";
 import { useAgent } from "../context/DealerAreaContext.js";
-import { subscribeAgentPlan } from "../../../shared/api/dealerAreaPlans.js";
+import { createCCAvenueCheckout, getCCAvenueReturnUrl, savePendingCCAvenueCheckout } from "../../../shared/api/payments.js";
 
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 
@@ -108,24 +108,31 @@ export default function AgentPaymentScreen({ route, navigation }) {
     }
     setIsProcessing(true);
     setSheetStatus("processing");
-    subscribeAgentPlan(plan.id, selectedLocalities)
-      .then((server) => {
-        applyServerPlan(server);
-        const unmatched = Array.isArray(server?.unmatched_localities) ? server.unmatched_localities : [];
-        pendingSuccess.current = ["AgentPaymentSuccess", {
-          planName: server?.plan_name || plan.name,
-          locationLimit: `${(server?.localities || selectedLocalities).length} Localities (${server?.locality_limit || plan.locationLimit || 10} Limit)`,
-          selectedLocalities: server?.localities || selectedLocalities,
-          planValidity: plan.validity || "30 Days",
-          amountPaid: formattedAmount,
-        }];
-        setSheetStatus("success");
-        if (unmatched.length > 0) {
-          Alert.alert(
-            "Some localities aren't served yet",
-            `${unmatched.join(", ")} ${unmatched.length === 1 ? "isn't" : "aren't"} available yet, so ${unmatched.length === 1 ? "it was" : "they were"} not added to your plan.`
-          );
-        }
+    const planCode = plan.code || plan.id;
+    createCCAvenueCheckout({
+      role: "BROKER",
+      kind: "agent",
+      code: planCode,
+      localities: selectedLocalities,
+      durationDays: plan.durationDays || 30,
+      returnUrl: getCCAvenueReturnUrl(),
+    })
+      .then(async (checkout) => {
+        await savePendingCCAvenueCheckout({
+          order_id: checkout.order_id,
+          payment_id: checkout.payment_id,
+          kind: "agent",
+          code: planCode,
+        }).catch(() => {});
+        setSheetStatus(null);
+        navigation.navigate("CCAvenueCheckout", {
+          checkoutUrl: checkout.checkout_url,
+          encRequest: checkout.enc_request,
+          accessCode: checkout.access_code,
+          orderId: checkout.order_id,
+          paymentId: checkout.payment_id,
+          planName: plan.name,
+        });
       })
       .catch((e) => {
         setSheetStatus(null);
@@ -133,10 +140,8 @@ export default function AgentPaymentScreen({ route, navigation }) {
         const detail = typeof e?.detail === "string" ? e.detail : null;
         if (status === 401 || e?.kind === "login") {
           promptRelogin();
-        } else if (status === 422 && detail) {
-          Alert.alert("Couldn't activate plan", detail);
         } else {
-          Alert.alert("Payment Failed", "We couldn't activate your plan. Please check your connection and try again.");
+          Alert.alert("CCAvenue Checkout Failed", detail || e?.message || "Unable to start CCAvenue checkout.");
         }
       })
       .finally(() => setIsProcessing(false));

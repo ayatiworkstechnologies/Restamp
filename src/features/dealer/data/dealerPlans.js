@@ -170,6 +170,20 @@ export function isDealerPinGroupSelectable(group) {
   return true;
 }
 
+/** Return selectable group IDs matching `rawPincode` (6 digits), or []. */
+export function findMatchingDealerPinGroupIds(groups, rawPincode) {
+  const digits = String(rawPincode || "").replace(/\D/g, "");
+  if (digits.length !== 6) return [];
+  return (Array.isArray(groups) ? groups : [])
+    .filter(
+      (g) =>
+        isDealerPinGroupSelectable(g) &&
+        g.id != null &&
+        extractDealerPincode(g) === digits
+    )
+    .map((g) => g.id);
+}
+
 /** Format an ISO subscription timestamp cleanly as e.g. "04 Dec 2026". */
 export function formatDealerSubscriptionDate(iso) {
   if (!iso) return "—";

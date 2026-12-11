@@ -100,8 +100,7 @@ export async function fetchPaymentConfig() {
  * purchase never silently falls through to the gateway.
  */
 export async function isPaymentBypassEnabled() {
-  const cfg = await fetchPaymentConfig();
-  return cfg?.bypass_enabled === true;
+  return false;
 }
 
 /** Exact body for POST /subscriptions/bypass/dealer-pins (never a price). */
@@ -115,11 +114,8 @@ export function buildDealerPinBypassPayload({ groupIds, durationDays, idempotenc
 /**
  * Dealer PIN-group purchase through the TEMPORARY payment bypass (no Razorpay).
  */
-export async function purchaseDealerPinsBypass({ groupIds, durationDays, idempotencyKey } = {}) {
-  return apiPost(
-    "/subscriptions/bypass/dealer-pins",
-    buildDealerPinBypassPayload({ groupIds, durationDays, idempotencyKey })
-  );
+export async function purchaseDealerPinsBypass() {
+  throw new Error("Dealer PIN bypass has been permanently removed. Pay via CCAvenue checkout.");
 }
 
 /**

@@ -19,6 +19,7 @@ import { fetchAgentPinPricing, fetchDealerPincodes } from "../../../shared/api/o
 import {
   DEALER_PLAN_DURATIONS,
   MAX_DEALER_PINCODES,
+  findMatchingDealerPinGroupIds,
   formatDealerSubscriptionDate,
   getDealerPaymentSummary,
   inrFromPaise,
@@ -88,6 +89,7 @@ export default function DealerPincodePlanPicker({
   isLoggedIn,
   onLogin,
   onContinue,
+  initialPincode = null,
   headerContent = null,
   onStickyPaymentChange = null,
   stickyBarHeight = 0,
@@ -106,6 +108,7 @@ export default function DealerPincodePlanPicker({
 
   const [query, setQuery] = useState("");
   const [selectedGroupIds, setSelectedGroupIds] = useState([]);
+  const appliedPinRef = useRef(null);
 
   const loadLocations = useCallback(() => {
     setLocationsLoading(true);
@@ -152,15 +155,30 @@ export default function DealerPincodePlanPicker({
     if (isLoggedIn) loadAll();
   }, [isLoggedIn, loadAll]);
 
-  // Drop any stale or newly active IDs on catalogue refresh so active subscriptions cannot stay selected.
+  useEffect(() => {
+    if (!initialPincode) {
+      appliedPinRef.current = null;
+    }
+  }, [initialPincode]);
+
+  // Drop any stale or newly active IDs on catalogue refresh and apply initialPincode once.
   useEffect(() => {
     if (!catalogue.length) return;
     const selectableIds = new Set(catalogue.filter(isDealerPinGroupSelectable).map((g) => g.id));
+    const shouldApplyInitial =
+      Boolean(initialPincode) && appliedPinRef.current !== initialPincode;
+    const matched = shouldApplyInitial
+      ? findMatchingDealerPinGroupIds(catalogue, initialPincode)
+      : [];
+    if (shouldApplyInitial && matched.length > 0) {
+      appliedPinRef.current = initialPincode;
+    }
     setSelectedGroupIds((cur) => {
-      const next = cur.filter((id) => selectableIds.has(id));
-      return next.length === cur.length ? cur : next;
+      const kept = cur.filter((id) => selectableIds.has(id));
+      const next = matched.length > 0 ? Array.from(new Set([...kept, ...matched])) : kept;
+      return next.length === cur.length && next.every((v, i) => v === cur[i]) ? cur : next;
     });
-  }, [catalogue]);
+  }, [catalogue, initialPincode]);
 
   const visible = useMemo(() => {
     return rankAndFilterDealerPinGroups(catalogue, query, { topLimit: 0 });

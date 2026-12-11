@@ -452,7 +452,7 @@ export function AgentProvider({ children }) {
   const pinFilterKey = activePinFilter.join(",");
   const isBrokerActive = authRole === "BROKER" || brokerSessionConfirmed;
   useEffect(() => {
-    if (!AGENT_MODULE_ENABLED || !isBrokerActive || (selectedLocalities.length === 0 && activePurchasedPincodes.length === 0 && !hasActivePlan)) {
+    if (!AGENT_MODULE_ENABLED || !isBrokerActive) {
       setLocalityProperties([]);
       setInventoryStatus("ready");
       return undefined;
@@ -486,11 +486,7 @@ export function AgentProvider({ children }) {
             ui.badgeType = BADGE_BY_TRANSACTION[ui.transactionType] || "sale";
             return ui;
           });
-      const scoped =
-        !failed && activePurchasedPincodes.length > 0
-          ? filterPropertiesByActivePincodes(mapped, activePurchasedPincodes)
-          : mapped;
-      setLocalityProperties(scoped);
+      setLocalityProperties(mapped);
       setInventoryStatus(failed ? "error" : "ready");
     })();
     return () => {
