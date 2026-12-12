@@ -9,6 +9,7 @@ import {
   TextInput,
   Alert,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -41,7 +42,7 @@ import { useOwner } from "../../owner/context/OwnerContext.js";
 import { useAgent } from "../../dealerArea/context/DealerAreaContext.js";
 import { planAllowance } from "../../dealerArea/utils/dealerAreaCore.js";
 import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
-import { OWNER_PLANS_LIST } from "../../owner/data/ownerPlans.js";
+import { usePublishedOwnerPlans } from "../../owner/hooks/usePublishedOwnerPlans.js";
 import { formatActiveOwnerPlanMessage } from "../../../shared/api/ownerPlans.js";
 import ConfirmationModal from "../../owner/components/ConfirmationModal.js";
 import BuyerPlansScreen from "./BuyerPlansScreen.js";
@@ -168,12 +169,7 @@ const COMMERCIAL_TYPES = [
   },
 ];
 
-/* Seller (Owner) plans — shared with the Owner Plans screen. The same 7
-   tiers apply to residential and commercial properties. */
-const OWNER_PLANS = {
-  residential: OWNER_PLANS_LIST,
-  commercial: OWNER_PLANS_LIST,
-};
+// Owner plans are loaded live from GET /subscriptions/plans?role=OWNER via usePublishedOwnerPlans().
 
 // "for 90 days validity" -> "90 Days"; "until deal closed" -> "Until Deal Closed".
 const planValidityLabel = (caption) => {
@@ -387,13 +383,17 @@ export default function MenuScreen({ navigation, route }) {
   useEffect(() => {
     return () => setFabBottomFloor(0);
   }, [setFabBottomFloor]);
+  const {
+    plans: publishedOwnerPlans,
+    loading: ownerPlansLoading,
+    error: ownerPlansError,
+    reload: reloadOwnerPlans,
+  } = usePublishedOwnerPlans();
   const currentPlans = isAgentTab
     ? AGENT_PLANS
     : isDealerTab
     ? []
-    : propertyCategory === "residential"
-      ? OWNER_PLANS.residential
-      : OWNER_PLANS.commercial;
+    : publishedOwnerPlans;
 
   const safeTopPadding = Math.max(insets.top, Platform.OS === "ios" ? 48 : 14);
 
@@ -663,27 +663,55 @@ export default function MenuScreen({ navigation, route }) {
               )}
 
               {/* ================= COMPACT & SHORT REFERENCE PRICING CARDS ================= */}
-              {currentPlans.map((plan) => (
-                <PlanCard
-                  key={plan.id}
-                  name={plan.name}
-                  titlePrefix={plan.titlePrefix}
-                  titlePrefixColor={plan.titlePrefixColor}
-                  titleColor={plan.titleColor}
-                  price={plan.price}
-                  priceSub1={plan.priceSub1}
-                  priceSub2={plan.priceSub2}
-                  isPopular={plan.isPopular}
-                  features={plan.features}
-                  buttonText={plan.buttonText || "Get started"}
-                  onPress={() =>
-                    handleSelectPlan(
-                      plan,
-                      isAgentTab ? "Agent" : isDealerTab ? "Dealer" : "Owner",
-                    )
-                  }
-                />
-              ))}
+              {!isAgentTab && !isDealerTab && ownerPlansLoading && currentPlans.length === 0 ? (
+                <View style={{ paddingVertical: 32, alignItems: "center" }}>
+                  <ActivityIndicator size="small" color="#2563EB" />
+                  <Text style={{ marginTop: 10, fontSize: 13, color: "#64748B" }}>
+                    Loading published owner plans...
+                  </Text>
+                </View>
+              ) : !isAgentTab && !isDealerTab && ownerPlansError ? (
+                <View style={{ padding: 14, borderRadius: 12, backgroundColor: "#FEF2F2", borderWidth: 1, borderColor: "#FECACA", marginBottom: 14 }}>
+                  <Text style={{ fontSize: 13, fontWeight: "600", color: "#991B1B" }}>
+                    {ownerPlansError}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => reloadOwnerPlans()}
+                    style={{ marginTop: 10, alignSelf: "flex-start", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, backgroundColor: "#DC2626" }}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: "#FFFFFF" }}>Retry</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : !isAgentTab && !isDealerTab && currentPlans.length === 0 ? (
+                <View style={{ paddingVertical: 24, alignItems: "center" }}>
+                  <Text style={{ fontSize: 13, color: "#64748B" }}>
+                    No published owner plans are available right now.
+                  </Text>
+                </View>
+              ) : (
+                currentPlans.map((plan) => (
+                  <PlanCard
+                    key={plan.id}
+                    name={plan.name}
+                    titlePrefix={plan.titlePrefix}
+                    titlePrefixColor={plan.titlePrefixColor}
+                    titleColor={plan.titleColor}
+                    price={plan.price}
+                    priceSub1={plan.priceSub1}
+                    priceSub2={plan.priceSub2}
+                    isPopular={plan.isPopular}
+                    features={plan.features}
+                    buttonText={plan.buttonText || "Get started"}
+                    onPress={() =>
+                      handleSelectPlan(
+                        plan,
+                        isAgentTab ? "Agent" : isDealerTab ? "Dealer" : "Owner",
+                      )
+                    }
+                  />
+                ))
+              )}
             </View>
           )}
 

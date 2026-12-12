@@ -16,11 +16,16 @@
  */
 import { apiGet, apiGetAuth, apiPost } from "./client.js";
 
+/** Public plans for a role ("BUYER" | "OWNER" | "BROKER"). Throws on error. */
+export async function fetchPublicPlansStrict(role) {
+  const data = await apiGet("/subscriptions/plans", role ? { role } : {});
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
 /** Public plans for a role ("BUYER" | "OWNER" | "BROKER"). [] on error. */
 export async function fetchPublicPlans(role) {
   try {
-    const data = await apiGet("/subscriptions/plans", role ? { role } : {});
-    return Array.isArray(data?.items) ? data.items : [];
+    return await fetchPublicPlansStrict(role);
   } catch {
     return [];
   }

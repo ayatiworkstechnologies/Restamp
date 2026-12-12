@@ -38,7 +38,7 @@ import {
 import COLORS from "../../../shared/constants/colors.js";
 import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
 import { useOwner } from "../context/OwnerContext.js";
-import { OWNER_PLANS_LIST } from "../data/ownerPlans.js";
+import { usePublishedOwnerPlans } from "../hooks/usePublishedOwnerPlans.js";
 import { formatActiveOwnerPlanMessage } from "../../../shared/api/ownerPlans.js";
 import { DEALER_PLANS_LIST } from "../../dealer/data/dealerPlans.js";
 import DealerPinPillsRow from "../../dealer/components/DealerPinPillsRow.js";
@@ -102,6 +102,7 @@ export default function OwnerProfileScreen({ navigation, route }) {
     navigation.navigate("RolePlans", { lockedTab: "owner" });
   const openDealerDetails = () =>
     navigation.navigate("DealerPurchasedLocations");
+  const { plans: publishedOwnerPlans } = usePublishedOwnerPlans();
   const handleManagePlan = () => (isDealerMode ? openDealerPlans() : openOwnerPlans());
   // Renew: an exhausted/expired plan goes straight to checkout for the same
   // plan; with posting credits still remaining, explain the restriction first.
@@ -115,8 +116,11 @@ export default function OwnerProfileScreen({ navigation, route }) {
       setShowActivePlanModal(true);
       return;
     }
-    const catalogue = isDealerMode ? DEALER_PLANS_LIST : OWNER_PLANS_LIST;
-    const current = plan?.hasPurchased ? catalogue.find((p) => p.id === plan.id) : null;
+    const current = plan?.hasPurchased
+      ? publishedOwnerPlans.find(
+          (p) => (plan.plan_code && p.code === plan.plan_code) || p.id === plan.id
+        )
+      : null;
     if (!current) {
       handleManagePlan();
       return;

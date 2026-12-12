@@ -15,10 +15,72 @@
  * gate compares against it; show it with formatListingLimit().
  */
 
+import { fetchPublicPlansStrict } from "../../../shared/api/subscriptions.js";
+
 const inr = (n) => `₹${n.toLocaleString("en-IN")}`;
 
 export const formatListingLimit = (limit) =>
   Number.isFinite(limit) ? String(limit) : "Unlimited";
+
+/**
+ * Map a published backend plan (`GET /subscriptions/plans?role=OWNER`) into
+ * the card/checkout shape used by MenuScreen, OwnerPlansScreen, and OwnerPlanConfirm.
+ */
+export function mapBackendOwnerPlan(p) {
+  const priceNumeric = Math.round(Number(p?.price_paise || 0) / 100);
+  const mrpNumeric =
+    p?.mrp_paise != null ? Math.round(Number(p.mrp_paise) / 100) : null;
+  const rawLimit = p?.listing_limit;
+  const listingLimit =
+    rawLimit == null || Number(rawLimit) < 0 ? Infinity : Number(rawLimit);
+  const validity = p?.duration_days
+    ? `${p.duration_days} Days`
+    : "Until Deal Closed";
+  const posts = formatListingLimit(listingLimit);
+  const postsLabel = Number.isFinite(listingLimit)
+    ? `${listingLimit} property ${listingLimit === 1 ? "post" : "posts"}`
+    : "Unlimited property posts";
+  const cycleLabel =
+    p?.billing_cycle === "monthly"
+      ? "Monthly"
+      : p?.billing_cycle === "yearly"
+      ? "Yearly"
+      : "One-time";
+  const features =
+    Array.isArray(p?.features) && p.features.length > 0
+      ? p.features
+      : ["Unlimited Leads", "City Limit Reach"];
+  return {
+    id: p.code,
+    code: p.code,
+    name: p.name,
+    titleColor: "#0F172A",
+    pricePaise: Number(p?.price_paise || 0),
+    price: inr(priceNumeric),
+    originalPrice:
+      mrpNumeric != null && mrpNumeric > priceNumeric ? inr(mrpNumeric) : null,
+    priceNumeric,
+    originalPriceNumeric: mrpNumeric,
+    paymentType: `${cycleLabel} payment`,
+    validity,
+    durationDays: p?.duration_days ?? null,
+    billingText: `${cycleLabel} payment · ${validity}`,
+    priceSub1: `${cycleLabel} payment · ${validity}`,
+    priceSub2: postsLabel,
+    listingLimit,
+    listingLimitLabel: posts,
+    isPopular: Boolean(p?.recommended),
+    badge: p?.badge || null,
+    features,
+    buttonText: "Choose Plan",
+  };
+}
+
+/** Fetch live published Owner plans from `GET /subscriptions/plans?role=OWNER`. */
+export async function loadPublishedOwnerPlans() {
+  const items = await fetchPublicPlansStrict("OWNER");
+  return items.map(mapBackendOwnerPlan);
+}
 
 const SPECS = [
   { id: "owner-super", name: "Super Plan", mrp: 1600, offer: 999, days: 45, posts: 3, rm: false, social: false },

@@ -5,6 +5,8 @@ import {
   StyleSheet,
   ScrollView,
   StatusBar,
+  ActivityIndicator,
+  TouchableOpacity,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -16,25 +18,18 @@ import { enterBuyerFlow } from "../../../shared/api/users.js";
 import PlanCard from "../../../shared/components/PlanCard.js";
 import PaymentHeader from "../../../shared/components/PaymentHeader.js";
 
-import { OWNER_PLANS_LIST } from "../data/ownerPlans.js";
-
-export { OWNER_PLANS_LIST };
-
-// Backward-compatible structure supporting OWNER_PLANS.residential / commercial
-const OWNER_PLANS = {
-  residential: OWNER_PLANS_LIST,
-  commercial: OWNER_PLANS_LIST,
-};
-Object.assign(OWNER_PLANS, OWNER_PLANS_LIST);
-
-export { OWNER_PLANS };
+import { usePublishedOwnerPlans } from "../hooks/usePublishedOwnerPlans.js";
 
 export default function OwnerPlansScreen({ navigation }) {
   const [propertyCategory, setPropertyCategory] = useState("residential");
   const { setSelectedPlanForCheckout } = useOwner();
   const auth = useAuth();
-
-  const currentPlans = OWNER_PLANS_LIST;
+  const {
+    plans: currentPlans,
+    loading: plansLoading,
+    error: plansError,
+    reload: reloadPlans,
+  } = usePublishedOwnerPlans();
 
   const handleSelectPlan = (plan) => {
     setSelectedPlanForCheckout({
@@ -75,26 +70,55 @@ export default function OwnerPlansScreen({ navigation }) {
 
         {/* Section Header */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.paneSectionHeader}>CHOOSE A PLAN • 7 TIERS</Text>
+          <Text style={styles.paneSectionHeader}>
+            CHOOSE A PLAN • {currentPlans.length} TIERS
+          </Text>
         </View>
 
-        {/* Shared plan cards — identical to the Owner / Dealer / Agent plan list */}
-        {currentPlans.map((plan) => (
-          <PlanCard
-            key={plan.id}
-            name={plan.name}
-            titlePrefix={plan.titlePrefix}
-            titlePrefixColor={plan.titlePrefixColor}
-            titleColor={plan.titleColor}
-            price={plan.price}
-            priceSub1={plan.priceSub1}
-            priceSub2={plan.priceSub2}
-            isPopular={plan.isPopular}
-            features={plan.features}
-            buttonText={plan.buttonText || "Choose Plan"}
-            onPress={() => handleSelectPlan(plan)}
-          />
-        ))}
+        {plansLoading && currentPlans.length === 0 ? (
+          <View style={{ paddingVertical: 32, alignItems: "center" }}>
+            <ActivityIndicator size="small" color="#2563EB" />
+            <Text style={{ marginTop: 10, fontSize: 13, color: "#64748B" }}>
+              Loading published owner plans...
+            </Text>
+          </View>
+        ) : plansError ? (
+          <View style={{ padding: 16, borderRadius: 12, backgroundColor: "#FEF2F2", borderWidth: 1, borderColor: "#FECACA", marginBottom: 14 }}>
+            <Text style={{ fontSize: 13, fontWeight: "600", color: "#991B1B" }}>
+              {plansError}
+            </Text>
+            <TouchableOpacity
+              onPress={() => reloadPlans()}
+              style={{ marginTop: 10, alignSelf: "flex-start", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, backgroundColor: "#DC2626" }}
+              activeOpacity={0.85}
+            >
+              <Text style={{ fontSize: 12, fontWeight: "700", color: "#FFFFFF" }}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : currentPlans.length === 0 ? (
+          <View style={{ paddingVertical: 24, alignItems: "center" }}>
+            <Text style={{ fontSize: 13, color: "#64748B" }}>
+              No published owner plans are available right now.
+            </Text>
+          </View>
+        ) : (
+          currentPlans.map((plan) => (
+            <PlanCard
+              key={plan.id}
+              name={plan.name}
+              titlePrefix={plan.titlePrefix}
+              titlePrefixColor={plan.titlePrefixColor}
+              titleColor={plan.titleColor}
+              price={plan.price}
+              priceSub1={plan.priceSub1}
+              priceSub2={plan.priceSub2}
+              isPopular={plan.isPopular}
+              features={plan.features}
+              buttonText={plan.buttonText || "Choose Plan"}
+              onPress={() => handleSelectPlan(plan)}
+            />
+          ))
+        )}
 
         {/* Assurance Box */}
         <View style={styles.assuranceBox}>
