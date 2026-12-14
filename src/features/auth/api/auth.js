@@ -71,3 +71,22 @@ export async function completeRegistration({ displayName, email, phone, role }) 
   }
   return apiPost("/auth/complete-registration", payload);
 }
+
+export async function requestAuthenticatedAccountDeletion({ channel = "EMAIL" } = {}) {
+  return apiPost("/auth/delete-account/request", { channel });
+}
+
+export async function confirmAuthenticatedAccountDeletion({
+  code,
+  confirmationText,
+  requestRef,
+}) {
+  const payload = {
+    code: String(code || "").trim(),
+    confirmation_text: String(confirmationText || "").trim(),
+  };
+  if (requestRef) {
+    payload.request_ref = String(requestRef).trim();
+  }
+  return apiPost("/auth/delete-account/confirm", payload);
+}

@@ -33,6 +33,7 @@ import {
   Calendar,
   Sparkles,
   Pencil,
+  Trash2,
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
@@ -53,6 +54,7 @@ import { linkGoogleAccount } from "../../auth/api/auth.js";
 import GoogleSignInButton from "../../auth/components/GoogleSignInButton";
 import ConfirmationModal from "../../owner/components/ConfirmationModal.js";
 import EditProfileModal from "../../../shared/components/EditProfileModal.js";
+import DeleteAccountModal from "../../../shared/components/DeleteAccountModal.js";
 import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
 import { useEmailStatus } from "../../../shared/data/useEmailStatus.js";
 import { emailHeaderText } from "../../../shared/data/emailCore.js";
@@ -164,6 +166,7 @@ export default function ProfileScreen({ navigation }) {
 
   const [isEditing, setIsEditing] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
 
   // Google account linking (web-only GIS button; phone session JWT is sent
   // automatically by the API client — the user_id is never chosen client-side).
@@ -636,7 +639,7 @@ export default function ProfileScreen({ navigation }) {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.menuRow, { borderBottomWidth: 0 }]}
+            style={styles.menuRow}
             onPress={() =>
               Alert.alert(
                 "Privacy Policy",
@@ -648,6 +651,18 @@ export default function ProfileScreen({ navigation }) {
             <View style={styles.menuLeft}>
               <Lock size={18} color="#334155" style={styles.menuIcon} />
               <Text style={styles.menuLabel}>Privacy Policy</Text>
+            </View>
+            <ChevronRight size={16} color="#94A3B8" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.menuRow, { borderBottomWidth: 0 }]}
+            onPress={() => setShowDeleteAccountModal(true)}
+            activeOpacity={0.7}
+          >
+            <View style={styles.menuLeft}>
+              <Trash2 size={18} color={COLORS.danger} style={styles.menuIcon} />
+              <Text style={[styles.menuLabel, { color: COLORS.danger }]}>Delete Account</Text>
             </View>
             <ChevronRight size={16} color="#94A3B8" />
           </TouchableOpacity>
@@ -688,6 +703,16 @@ export default function ProfileScreen({ navigation }) {
         phone={userProfile.phone}
         onManageEmail={() => {
           setIsEditing(false);
+          navigation.navigate("EmailSettings");
+        }}
+      />
+
+      <DeleteAccountModal
+        visible={showDeleteAccountModal}
+        onClose={() => setShowDeleteAccountModal(false)}
+        emailStatus={emailStatus}
+        onManageEmail={() => {
+          setShowDeleteAccountModal(false);
           navigation.navigate("EmailSettings");
         }}
       />

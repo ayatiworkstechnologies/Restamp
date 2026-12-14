@@ -481,6 +481,35 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  /**
+   * Finalize local cleanup right after confirmed permanent account deletion.
+   * Refresh tokens and push registrations have already been wiped on the
+   * backend inside the deletion transaction, so no server logout call runs.
+   */
+  const completeDeletedAccountSession = useCallback(async () => {
+    setAuthToken(null);
+    setUser(null);
+    clearNotificationSession();
+    clearPushSession();
+    invalidateBuyerMode();
+    try {
+      continuationStore.clear();
+    } catch {
+      // ignore empty store cleanup errors
+    }
+    setSessionVersion((v) => v + 1);
+    try {
+      await clearAuthSession();
+    } catch {
+      // ignore secure storage cleanup errors
+    }
+    try {
+      resetToLogin();
+    } catch {
+      // Navigation effect handles reset when auth state updates
+    }
+  }, []);
+
   const setPendingAction = useCallback((fn) => {
     continuationStore.set(fn);
   }, []);
@@ -508,11 +537,12 @@ export function AuthProvider({ children }) {
       setLocalProfileName,
       refreshMe,
       logout,
+      completeDeletedAccountSession,
       setPendingAction,
       consumePendingAction,
       clearPendingAction,
     }),
-    [user, isLoading, sessionVersion, visitedRoles, markRoleVisited, loginWithToken, saveProfileName, saveProfileEmail, completeOnboarding, setLocalProfileName, refreshMe, logout, setPendingAction, consumePendingAction, clearPendingAction]
+    [user, isLoading, sessionVersion, visitedRoles, markRoleVisited, loginWithToken, saveProfileName, saveProfileEmail, completeOnboarding, setLocalProfileName, refreshMe, logout, completeDeletedAccountSession, setPendingAction, consumePendingAction, clearPendingAction]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

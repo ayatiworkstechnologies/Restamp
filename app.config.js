@@ -109,5 +109,12 @@ module.exports = ({ config }) => {
 
   plugins.push(["react-native-maps", mapsPluginOptions]);
 
-  return { ...config, plugins };
+  return {
+    ...config,
+    android: {
+      ...(config.android || {}),
+      versionCode: 2,
+    },
+    plugins,
+  };
 };

@@ -34,6 +34,7 @@ import {
   ArrowRight,
   Search,
   Pencil,
+  Trash2,
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
@@ -46,6 +47,7 @@ import { resolveProfilePlansAndCrossSell, CROSS_SELL_COPY } from "../utils/profi
 import { useAuth } from "../../auth/context/AuthContext.js";
 import ConfirmationModal from "../components/ConfirmationModal.js";
 import EditProfileModal from "../../../shared/components/EditProfileModal.js";
+import DeleteAccountModal from "../../../shared/components/DeleteAccountModal.js";
 import { useEmailStatus } from "../../../shared/data/useEmailStatus.js";
 import { emailHeaderText } from "../../../shared/data/emailCore.js";
 
@@ -147,6 +149,7 @@ export default function OwnerProfileScreen({ navigation, route }) {
   const { status: emailStatus } = useEmailStatus();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [showActivePlanModal, setShowActivePlanModal] = useState(false);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
 
   // Shared Edit Profile modal (PATCH /users/me for name + verified EmailSettings link).
   const [nameEditorOpen, setNameEditorOpen] = useState(false);
@@ -572,13 +575,25 @@ export default function OwnerProfileScreen({ navigation, route }) {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.menuRow, { borderBottomWidth: 0 }]}
+            style={styles.menuRow}
             onPress={() => Alert.alert("Privacy Policy", "RESTAMP user privacy and data security policy.")}
             activeOpacity={0.7}
           >
             <View style={styles.menuLeft}>
               <Lock size={18} color="#334155" style={styles.menuIcon} />
               <Text style={styles.menuLabel}>Privacy Policy</Text>
+            </View>
+            <ChevronRight size={16} color="#94A3B8" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.menuRow, { borderBottomWidth: 0 }]}
+            onPress={() => setShowDeleteAccountModal(true)}
+            activeOpacity={0.7}
+          >
+            <View style={styles.menuLeft}>
+              <Trash2 size={18} color={COLORS.danger} style={styles.menuIcon} />
+              <Text style={[styles.menuLabel, { color: COLORS.danger }]}>Delete Account</Text>
             </View>
             <ChevronRight size={16} color="#94A3B8" />
           </TouchableOpacity>
@@ -633,6 +648,16 @@ export default function OwnerProfileScreen({ navigation, route }) {
         cancelText={null}
         onConfirm={() => setShowActivePlanModal(false)}
         onCancel={() => setShowActivePlanModal(false)}
+      />
+
+      <DeleteAccountModal
+        visible={showDeleteAccountModal}
+        onClose={() => setShowDeleteAccountModal(false)}
+        emailStatus={emailStatus}
+        onManageEmail={() => {
+          setShowDeleteAccountModal(false);
+          navigation.navigate("EmailSettings");
+        }}
       />
     </SafeAreaView>
   );

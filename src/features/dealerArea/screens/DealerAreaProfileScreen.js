@@ -32,12 +32,14 @@ import {
   RotateCcw,
   Settings as SettingsIcon,
   Wallet,
+  Trash2,
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
 import { useAgent } from "../context/DealerAreaContext.js";
 import { planAllowance } from "../utils/dealerAreaCore.js";
 import ConfirmationModal from "../../owner/components/ConfirmationModal.js";
+import DeleteAccountModal from "../../../shared/components/DeleteAccountModal.js";
 import { useEmailStatus } from "../../../shared/data/useEmailStatus.js";
 import { emailHeaderText } from "../../../shared/data/emailCore.js";
 
@@ -56,6 +58,7 @@ export default function AgentProfileScreen({ navigation }) {
   const { status: emailStatus } = useEmailStatus();
 
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
 
   const handleManagePlan = () => {
     navigation.navigate("RolePlans", { lockedTab: "agent" });
@@ -395,13 +398,25 @@ export default function AgentProfileScreen({ navigation }) {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.menuRow, { borderBottomWidth: 0 }]}
+            style={styles.menuRow}
             onPress={() => Alert.alert("Legal", "Terms of Service and Privacy Policy for RESTAMP Dealers.")}
             activeOpacity={0.7}
           >
             <View style={styles.menuLeft}>
               <FileText size={18} color="#334155" style={styles.menuIcon} />
               <Text style={styles.menuLabel}>Terms of Service</Text>
+            </View>
+            <ChevronRight size={16} color="#94A3B8" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.menuRow, { borderBottomWidth: 0 }]}
+            onPress={() => setShowDeleteAccountModal(true)}
+            activeOpacity={0.7}
+          >
+            <View style={styles.menuLeft}>
+              <Trash2 size={18} color={COLORS.danger} style={styles.menuIcon} />
+              <Text style={[styles.menuLabel, { color: COLORS.danger }]}>Delete Account</Text>
             </View>
             <ChevronRight size={16} color="#94A3B8" />
           </TouchableOpacity>
@@ -436,6 +451,16 @@ export default function AgentProfileScreen({ navigation }) {
         icon={LogOut}
         onConfirm={handleLogout}
         onCancel={() => setShowLogoutModal(false)}
+      />
+
+      <DeleteAccountModal
+        visible={showDeleteAccountModal}
+        onClose={() => setShowDeleteAccountModal(false)}
+        emailStatus={emailStatus}
+        onManageEmail={() => {
+          setShowDeleteAccountModal(false);
+          navigation.navigate("EmailSettings");
+        }}
       />
     </SafeAreaView>
   );
