@@ -86,8 +86,8 @@ check(
 
 const ownerDealer = resolveSwitchAccountState({ role: "OWNER", available_roles: ["BROKER", "OWNER"] });
 check(
-  "4. Owner + Dealer account exposes BUYER, OWNER & BROKER (Buyer always available)",
-  JSON.stringify(ownerDealer.availableRoles) === JSON.stringify(["BUYER", "OWNER", "BROKER"]) &&
+  "4. Owner + Dealer account exposes ONLY OWNER & BROKER (no unpurchased BUYER)",
+  JSON.stringify(ownerDealer.availableRoles) === JSON.stringify(["OWNER", "BROKER"]) &&
     ownerDealer.currentRole === "OWNER" &&
     ownerDealer.defaultRole === "OWNER"
 );

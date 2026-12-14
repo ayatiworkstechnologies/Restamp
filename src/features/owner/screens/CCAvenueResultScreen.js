@@ -123,7 +123,7 @@ export default function CCAvenueResultScreen({ route, navigation }) {
         await clearPendingCCAvenueCheckout();
         const kind = inferKindFromStatus(res, effectiveMeta);
         await Promise.all([
-          auth?.refreshUser?.().catch(() => {}),
+          auth?.refreshMe?.().catch(() => {}),
           kind === "buyer" ? refreshBuyerPurchaseState().catch(() => {}) : Promise.resolve(),
           kind === "dealer" ? fetchDealerPlan().catch(() => {}) : Promise.resolve(),
         ]);

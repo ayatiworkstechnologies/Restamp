@@ -139,14 +139,13 @@ export async function ensureBuyerMode(options) {
  * @returns {Promise<any>} the API response
  */
 export async function withBuyerMode(request) {
-  await ensureBuyerMode();
   try {
     return await request();
   } catch (error) {
     if (!isRoleGateError(error)) throw error;
-    // The server refused the buyer action although we believed the account
-    // was a buyer (e.g. the role changed on another device). Re-read the
-    // server's role, switch if needed, and retry the SAME request once.
+    // Only fall back to role verification/switching if the server explicitly
+    // rejects with a 403 role gate; standard buyer browsing/saved/enquiry/visit
+    // endpoints succeed directly without requiring a paid BUYER role.
     invalidateBuyerMode();
     await ensureBuyerMode();
     return request();

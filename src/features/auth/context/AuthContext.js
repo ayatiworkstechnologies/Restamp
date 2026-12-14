@@ -84,19 +84,19 @@ function toUser(me, local) {
   const name = isProfileComplete
     ? me.display_name
     : `${firstName} ${lastName}`.trim() || phone || me.email || "User";
-  const availableRoles =
-    Array.isArray(me.available_roles) && me.available_roles.length > 0
-      ? me.available_roles
-      : Array.isArray(me.capabilities?.available_roles) && me.capabilities.available_roles.length > 0
-      ? me.capabilities.available_roles
-      : me.role
-      ? [me.role]
-      : ["BUYER"];
+  const availableRoles = Array.isArray(me.available_roles)
+    ? me.available_roles
+    : Array.isArray(me.capabilities?.available_roles)
+    ? me.capabilities.available_roles
+    : me.role
+    ? [me.role]
+    : [];
 
   return {
     id: me.id,
     display_name: me.display_name,
     role: me.role,
+    pending_role: me.pending_role || me.capabilities?.pending_role || null,
     available_roles: availableRoles,
     providers: me.providers || [],
     is_admin: !!me.is_admin,

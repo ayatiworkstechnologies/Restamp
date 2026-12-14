@@ -33,15 +33,23 @@ const dealerTabConfig = {
   Profile: { label: "Profile", Icon: HugeUser },
 };
 
-export default function DealerNavigator() {
+export default function DealerNavigator({ navigation }) {
   // Lift the tab bar above the phone's gesture/nav bar (edge-to-edge Android).
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(insets.bottom, Platform.OS === "ios" ? 16 : 0);
   const auth = useAuth();
   const { reloadPlanAndCoverage, confirmBrokerRole, markDashboardError } = useAgent();
-  // Every entry (first-time onboarding, returning login, role switch, payment)
-  // lands here with active backend role confirmed as BROKER (DEALER).
+  // Require BROKER entitlement before entering the Dealer navigator.
   useEffect(() => {
+    const avail = auth?.user?.available_roles;
+    if (Array.isArray(avail) && !avail.includes("BROKER")) {
+      const rootNav = navigation?.getParent?.() || navigation;
+      rootNav?.reset?.({
+        index: 0,
+        routes: [{ name: "RolePlans", params: { lockedTab: "dealer", firstTimeRoleEntry: "BROKER" } }],
+      });
+      return;
+    }
     ensureRole(auth, "BROKER")
       .then(() => {
         confirmBrokerRole?.();
@@ -59,6 +67,15 @@ export default function DealerNavigator() {
       freezeOnBlur={true}
       screenListeners={{
         focus: () => {
+          const avail = auth?.user?.available_roles;
+          if (Array.isArray(avail) && !avail.includes("BROKER")) {
+            const rootNav = navigation?.getParent?.() || navigation;
+            rootNav?.reset?.({
+              index: 0,
+              routes: [{ name: "RolePlans", params: { lockedTab: "dealer", firstTimeRoleEntry: "BROKER" } }],
+            });
+            return;
+          }
           ensureRole(auth, "BROKER")
             .then(() => {
               confirmBrokerRole?.();

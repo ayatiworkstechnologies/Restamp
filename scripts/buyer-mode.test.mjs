@@ -305,24 +305,52 @@ function stub(handler, roleHandler = null) {
 
 client.setAuthToken("test-token");
 {
-  // W1: an OWNER-mode account sends an enquiry: switch first, then send.
+  // W1: standard buyer actions succeed directly without preemptively calling
+  //     POST /users/me/role (so unentitled users and non-buyer active roles are
+  //     not blocked by payment-gated role switching), and still switch+retry
+  //     if the server ever responds with a 403 role gate.
   buyerMode.invalidateBuyerMode();
-  const calls = stub(
+  const directCalls = stub(
     (call) => {
       if (call.url.endsWith("/buyer/enquiries")) return ok({ id: 5 }, 201);
       return fail(404);
     },
+    () => ok({ role: null })
+  );
+  const directResult = await enquiries.createEnquiry(13996, "Is the price negotiable?");
+  const directUrls = directCalls.map((c) => `${c.method} ${c.url.replace(/^https?:\/\/[^/]+/, "")}`);
+  check(
+    "W1a standard buyer actions run directly without forcing POST /users/me/role",
+    directResult?.id === 5 &&
+      directUrls.length === 1 &&
+      directUrls[0] === "POST /buyer/enquiries"
+  );
+
+  buyerMode.invalidateBuyerMode();
+  let blockedOnce = true;
+  const fallbackCalls = stub(
+    (call) => {
+      if (call.url.endsWith("/buyer/enquiries")) {
+        if (blockedOnce) {
+          blockedOnce = false;
+          return fail(403, { detail: "BUYER role required" });
+        }
+        return ok({ id: 51 }, 201);
+      }
+      return fail(404);
+    },
     (call) => (call.method === "GET" ? ok({ role: "OWNER" }) : ok({ role: "BUYER" }))
   );
-  const result = await enquiries.createEnquiry(13996, "Is the price negotiable?");
-  const urls = calls.map((c) => `${c.method} ${c.url.replace(/^https?:\/\/[^/]+/, "")}`);
+  const fallbackResult = await enquiries.createEnquiry(13996, "Retry via role switch");
+  const fallbackUrls = fallbackCalls.map((c) => `${c.method} ${c.url.replace(/^https?:\/\/[^/]+/, "")}`);
   check(
-    "W1 an OWNER-mode account switches to BUYER before the enquiry is sent",
-    result?.id === 5 &&
-      urls[0] === "GET /users/me/role" &&
-      urls[1] === "POST /users/me/role" &&
-      urls[2] === "POST /buyer/enquiries" &&
-      calls[1].body?.role === "BUYER"
+    "W1b a 403 role gate triggers GET/POST /users/me/role and retries the request",
+    fallbackResult?.id === 51 &&
+      fallbackUrls[0] === "POST /buyer/enquiries" &&
+      fallbackUrls[1] === "GET /users/me/role" &&
+      fallbackUrls[2] === "POST /users/me/role" &&
+      fallbackUrls[3] === "POST /buyer/enquiries" &&
+      fallbackCalls[2].body?.role === "BUYER"
   );
 }
 {
@@ -441,14 +469,22 @@ client.setAuthToken("test-token");
   );
 }
 {
-  // W9: the other buyer-gated endpoints are covered too (same role gate).
+  // W9: the other buyer-gated endpoints (contact reveal, save) run directly
+  //     without forcing POST /users/me/role, and still switch+retry on a 403.
   buyerMode.invalidateBuyerMode();
+  let blockedSaveOnce = true;
   const calls = stub(
     (call) => {
       if (call.url.includes("/buyer/listings/13996/contact")) {
         return ok({ phone: "+919840100001" });
       }
-      if (call.url.includes("/buyer/saved/13996")) return ok({ id: 3 }, 201);
+      if (call.url.includes("/buyer/saved/13996")) {
+        if (blockedSaveOnce) {
+          blockedSaveOnce = false;
+          return fail(403, { detail: "BUYER role required" });
+        }
+        return ok({ id: 3 }, 201);
+      }
       return fail(404);
     },
     (call) => (call.method === "GET" ? ok({ role: "OWNER" }) : ok({ role: "BUYER" }))
@@ -457,13 +493,13 @@ client.setAuthToken("test-token");
   await saved.saveListingRemote(13996);
   const roleCalls = calls.filter((c) => c.url.endsWith("/users/me/role"));
   check(
-    "W9 the other buyer-gated endpoints (contact reveal, save) switch to BUYER too",
+    "W9 the other buyer-gated endpoints (contact reveal, save) succeed directly and fallback-switch on 403",
     phone === "+919840100001" &&
       roleCalls.length === 2 &&
       roleCalls[0].method === "GET" &&
       roleCalls[1].method === "POST" &&
       calls.some((c) => c.url.includes("/buyer/listings/13996/contact")) &&
-      calls.some((c) => c.url.includes("/buyer/saved/13996"))
+      calls.filter((c) => c.url.includes("/buyer/saved/13996")).length === 2
   );
 }
 globalThis.fetch = realFetch;

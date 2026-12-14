@@ -49,6 +49,15 @@ export default function OwnerNavigator({ navigation }) {
     if (typeof navigation?.isFocused === "function" && !navigation.isFocused()) return;
     const currentAuth = authRef.current;
     if (!currentAuth?.isAuthenticated || !getAuthTokenSync()) return;
+    const avail = currentAuth?.user?.available_roles;
+    if (Array.isArray(avail) && !avail.includes("OWNER")) {
+      const rootNav = navigation?.getParent?.() || navigation;
+      rootNav?.reset?.({
+        index: 0,
+        routes: [{ name: "RolePlans", params: { lockedTab: "owner", firstTimeRoleEntry: "OWNER" } }],
+      });
+      return;
+    }
     if (normalizeRoleCode(currentAuth?.user?.role) === "OWNER") return;
     ensureRole(currentAuth, "OWNER").catch(() => {});
   }, [navigation]);

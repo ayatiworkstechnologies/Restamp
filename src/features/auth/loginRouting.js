@@ -4,9 +4,10 @@
  *
  * Rules:
  * - First-time registration: requires name + single initial role (BUYER, OWNER, BROKER).
+ *   Selecting a role identifies only the pending plan to purchase; it NEVER grants access.
  * - Returning users (isProfileComplete === true):
- *   - 1 available role -> direct to that role's app without showing role selection.
- *   - 2+ available roles -> show role selection listing ONLY those available roles.
+ *   - 0 available roles (unpaid pending onboarding) -> direct to pending role's plan/payment screen.
+ *   - 1+ available roles -> direct to active (or first entitled) role's dashboard without role selection.
  *   - Role ordering in the backend array never affects behavior.
  */
 
@@ -20,7 +21,8 @@ export function normalizeRoleCode(role) {
   return null;
 }
 
-export function normalizeAvailableRoles(rawRoles, fallbackRole = null) {
+export function normalizeAvailableRoles(rawRoles, fallbackRole = null, options = {}) {
+  const { allowEmpty = false } = options || {};
   const seen = new Set();
   if (Array.isArray(rawRoles)) {
     for (const r of rawRoles) {
@@ -32,7 +34,7 @@ export function normalizeAvailableRoles(rawRoles, fallbackRole = null) {
     const fb = normalizeRoleCode(fallbackRole);
     if (fb) seen.add(fb);
   }
-  if (seen.size === 0) {
+  if (seen.size === 0 && !allowEmpty) {
     seen.add("BUYER");
   }
   return CANONICAL_ROLE_ORDER.filter((r) => seen.has(r));
@@ -54,22 +56,35 @@ export function navigatorForRole(role) {
   return "MainTabs";
 }
 
-export function resolvePostLoginDecision({ isProfileComplete, availableRoles, currentRole }) {
+export function resolvePostLoginDecision({
+  isProfileComplete,
+  availableRoles,
+  currentRole,
+  pendingRole = null,
+}) {
   if (!isProfileComplete) {
     return { step: "complete_registration", roles: [] };
   }
-  const roles = normalizeAvailableRoles(availableRoles, currentRole);
-  if (roles.length > 1) {
-    const curNorm = normalizeRoleCode(currentRole);
-    const defaultRole = curNorm && roles.includes(curNorm) ? curNorm : roles[0];
-    return { step: "select_role", roles, defaultRole };
+  const hasExplicitRoles = Array.isArray(availableRoles);
+  const roles = normalizeAvailableRoles(availableRoles, hasExplicitRoles ? null : currentRole, {
+    allowEmpty: hasExplicitRoles,
+  });
+  if (roles.length === 0) {
+    const pending = normalizeRoleCode(pendingRole) || normalizeRoleCode(currentRole) || "BUYER";
+    return {
+      step: "purchase_pending_role",
+      roles: [],
+      role: pending,
+      target: routeTargetForRole(pending),
+    };
   }
-  const onlyRole = roles[0] || "BUYER";
+  const curNorm = normalizeRoleCode(currentRole);
+  const targetRole = curNorm && roles.includes(curNorm) ? curNorm : roles[0];
   return {
     step: "enter_app",
     roles,
-    role: onlyRole,
-    target: routeTargetForRole(onlyRole),
+    role: targetRole,
+    target: routeTargetForRole(targetRole),
   };
 }
 
@@ -98,23 +113,28 @@ export const ROLE_OPTION_META = {
 export function resolveSwitchAccountState(user) {
   const currentRole = normalizeRoleCode(user?.role);
   const caps = user?.capabilities && typeof user.capabilities === "object" ? user.capabilities : null;
-  const rawAvail =
-    Array.isArray(caps?.switchable_roles) && caps.switchable_roles.length > 0
-      ? caps.switchable_roles
-      : Array.isArray(user?.available_roles) && user.available_roles.length > 0
-      ? user.available_roles
-      : Array.isArray(caps?.available_roles) && caps.available_roles.length > 0
-      ? caps.available_roles
-      : null;
-  const seeded = [
-    ...(caps?.buyer === false ? [] : ["BUYER"]),
-    ...(Array.isArray(rawAvail) ? rawAvail : []),
-    ...(caps?.owner === true ? ["OWNER"] : []),
-    ...(caps?.dealer === true ? ["BROKER"] : []),
-  ];
-  const availableRoles = normalizeAvailableRoles(seeded, currentRole);
+  const hasCapsSwitchable = Array.isArray(caps?.switchable_roles);
+  const rawAvail = hasCapsSwitchable
+    ? caps.switchable_roles
+    : Array.isArray(user?.available_roles)
+    ? user.available_roles
+    : Array.isArray(caps?.available_roles)
+    ? caps.available_roles
+    : null;
+  const seeded = hasCapsSwitchable
+    ? rawAvail
+    : [
+        ...(caps?.buyer === true ? ["BUYER"] : []),
+        ...(Array.isArray(rawAvail) ? rawAvail : []),
+        ...(caps?.owner === true ? ["OWNER"] : []),
+        ...(caps?.dealer === true ? ["BROKER"] : []),
+      ];
+  const hasExplicitSource = hasCapsSwitchable || Array.isArray(user?.available_roles) || Boolean(caps);
+  const availableRoles = normalizeAvailableRoles(seeded, hasExplicitSource ? null : currentRole, {
+    allowEmpty: hasExplicitSource,
+  });
   const defaultRole =
-    currentRole && availableRoles.includes(currentRole) ? currentRole : availableRoles[0] || "BUYER";
+    currentRole && availableRoles.includes(currentRole) ? currentRole : availableRoles[0] || null;
   return {
     availableRoles,
     currentRole: currentRole || defaultRole,
@@ -125,13 +145,36 @@ export function resolveSwitchAccountState(user) {
 
 /**
  * Determine the first-time vs returning destination for a role.
- * - BUYER: always Buyer Home ("MainTabs"), never Owner/Dealer plans.
- * - OWNER: first entry -> Owner Plans ("RolePlans" lockedTab:"owner"); returning -> Owner Dashboard.
- * - BROKER: first entry -> Dealer Plans ("RolePlans" lockedTab:"dealer"); returning -> Dealer Dashboard.
+ * When `entitledRoles` is supplied, entitlement decides:
+ * - Entitled -> dashboard directly (MainTabs / OwnerNavigator / DealerNavigator).
+ * - Unentitled -> RolePlans on that role's tab (never bypasses payment).
  */
-export function resolveRoleEntryDestination(role, visitedRoles = null) {
+export function resolveRoleEntryDestination(role, visitedRoles = null, entitledRoles = null) {
   const norm = normalizeRoleCode(role) || "BUYER";
   const target = routeTargetForRole(norm);
+  const tab = target === "owner" ? "owner" : target === "dealer" ? "dealer" : "buyer";
+  if (Array.isArray(entitledRoles)) {
+    const normalizedEntitled = normalizeAvailableRoles(entitledRoles, null, { allowEmpty: true });
+    if (!normalizedEntitled.includes(norm)) {
+      return {
+        role: norm,
+        target,
+        destination: `${tab}_plans`,
+        routeName: "RolePlans",
+        params: { lockedTab: tab, firstTimeRoleEntry: norm },
+        isFirstEntry: true,
+      };
+    }
+    const navRoute = navigatorForRole(norm);
+    return {
+      role: norm,
+      target,
+      destination: `${tab}_home`,
+      routeName: navRoute,
+      params: target === "buyer" ? undefined : { screen: "Dashboard" },
+      isFirstEntry: false,
+    };
+  }
   if (target === "buyer") {
     return {
       role: "BUYER",
@@ -185,8 +228,9 @@ export function resolveRoleEntryDestination(role, visitedRoles = null) {
 
 /** Root navigation reset payload for each target role's initial screen. */
 export function buildRoleResetState(role, options = {}) {
+  const hasEntitledCtx = options && Array.isArray(options.entitledRoles);
   const hasVisitContext =
-    options && (options.visitedRoles !== undefined || options.isFirstEntry !== undefined);
+    options && (hasEntitledCtx || options.visitedRoles !== undefined || options.isFirstEntry !== undefined);
   if (hasVisitContext) {
     const effectiveVisits =
       options.isFirstEntry === true
@@ -194,7 +238,11 @@ export function buildRoleResetState(role, options = {}) {
         : options.isFirstEntry === false
         ? { BUYER: true, OWNER: true, BROKER: true }
         : options.visitedRoles || {};
-    const dest = resolveRoleEntryDestination(role, effectiveVisits);
+    const dest = resolveRoleEntryDestination(
+      role,
+      effectiveVisits,
+      hasEntitledCtx ? options.entitledRoles : null
+    );
     return {
       index: 0,
       routes: [

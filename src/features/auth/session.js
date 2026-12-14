@@ -127,9 +127,45 @@ export function selectOwnerScopedProperties(localList, ownerUserId) {
  */
 export function resolveRestoredHomePlan(user, visitedRoles) {
   const role = String(user?.role || "").trim().toUpperCase();
+  const hasExplicitRoles = Array.isArray(user?.available_roles);
+  const avail = hasExplicitRoles ? user.available_roles.map((r) => String(r || "").trim().toUpperCase()) : null;
+
+  if (hasExplicitRoles && avail.length === 0) {
+    const pending = String(user?.pending_role || role || "BUYER").trim().toUpperCase();
+    if (pending === "BROKER" || pending === "DEALER") {
+      return {
+        mode: "dealer",
+        route: "RolePlans",
+        initialState: {
+          index: 0,
+          routes: [{ name: "RolePlans", params: { lockedTab: "dealer", firstTimeRoleEntry: "BROKER" } }],
+        },
+      };
+    }
+    if (pending === "OWNER") {
+      return {
+        mode: "owner",
+        route: "RolePlans",
+        initialState: {
+          index: 0,
+          routes: [{ name: "RolePlans", params: { lockedTab: "owner", firstTimeRoleEntry: "OWNER" } }],
+        },
+      };
+    }
+    return {
+      mode: "buyer",
+      route: "RolePlans",
+      initialState: {
+        index: 0,
+        routes: [{ name: "RolePlans", params: { lockedTab: "buyer", firstTimeRoleEntry: "BUYER" } }],
+      },
+    };
+  }
 
   if (role === "BROKER") {
-    const isReturning = visitedRoles === undefined || visitedRoles?.BROKER === true;
+    const isReturning = hasExplicitRoles
+      ? avail.includes("BROKER")
+      : visitedRoles === undefined || visitedRoles?.BROKER === true;
     if (!isReturning) {
       return {
         mode: "dealer",
@@ -151,7 +187,9 @@ export function resolveRestoredHomePlan(user, visitedRoles) {
   }
 
   if (role === "OWNER") {
-    const isReturning = visitedRoles === undefined || visitedRoles?.OWNER === true;
+    const isReturning = hasExplicitRoles
+      ? avail.includes("OWNER")
+      : visitedRoles === undefined || visitedRoles?.OWNER === true;
     if (!isReturning) {
       return {
         mode: "owner",

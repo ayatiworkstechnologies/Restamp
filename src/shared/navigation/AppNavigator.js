@@ -103,6 +103,8 @@ function MainTabs({ navigation }) {
     if (typeof navigation?.isFocused === "function" && !navigation.isFocused()) return;
     const currentAuth = authRef.current;
     if (!currentAuth?.isAuthenticated || !getAuthTokenSync()) return;
+    const avail = currentAuth?.user?.available_roles;
+    if (Array.isArray(avail) && !avail.includes("BUYER")) return;
     if (normalizeRoleCode(currentAuth?.user?.role) === "BUYER") return;
     ensureRole(currentAuth, "BUYER").catch(() => {});
   }, [navigation]);
@@ -308,13 +310,16 @@ export default function AppNavigator() {
     if (!navigationRef.isReady()) return;
     const current = navigationRef.getCurrentRoute();
     if (current && current.name === AUTH_ENTRY_ROUTE) {
-      const dest = buildRoleResetState(user?.role || "BUYER", { visitedRoles });
+      const dest = buildRoleResetState(user?.role || user?.pending_role || "BUYER", {
+        visitedRoles,
+        ...(Array.isArray(user?.available_roles) ? { entitledRoles: user.available_roles } : {}),
+      });
       navigationRef.reset(dest);
       if (Platform.OS === "web" && typeof window !== "undefined") {
         clearAuthEntryFromBrowserHistory(window);
       }
     }
-  }, [isLoading, isAuthenticated, user?.isProfileComplete, user?.role, visitedRoles]);
+  }, [isLoading, isAuthenticated, user?.isProfileComplete, user?.role, user?.pending_role, user?.available_roles, visitedRoles]);
 
   // Session still resolving: render neither shell. The animated splash in
   // App.js stays on top during this window.

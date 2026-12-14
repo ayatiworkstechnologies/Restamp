@@ -91,7 +91,7 @@ function check(name, cond, extra) {
       loginReset.routes.length === 1 &&
       loginReset.routes[0].name === "OwnerNavigator" &&
       loginReset.routes[0].params.screen === "Dashboard" &&
-      loginSrc.includes("buildRoleResetState(role, { visitedRoles })")
+      loginSrc.includes("buildRoleResetState(role,")
   );
 }
 

@@ -24,6 +24,7 @@ import COLORS from "../../../shared/constants/colors.js";
 import PlanCard from "../../../shared/components/PlanCard.js";
 import PaymentHeader from "../../../shared/components/PaymentHeader.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
+import { useAuth } from "../../auth/context/AuthContext.js";
 import {
   fetchBuyerPlans,
   fetchMyBuyerPlan,
@@ -37,6 +38,10 @@ export default function BuyerPlansScreen({ navigation, route, embedded = false }
   const Shell = embedded ? View : SafeAreaView;
   const shellProps = embedded ? { style: styles.safe } : { style: styles.safe, edges: ["top", "bottom"] };
   const requireAuth = useRequireAuth(navigation);
+  const auth = useAuth();
+  const hasBuyerRole = Boolean(
+    Array.isArray(auth?.user?.available_roles) && auth.user.available_roles.includes("BUYER")
+  );
   const fromQuota = route?.params?.reason === "quota";
   const [plans, setPlans] = useState([]);
   const [mine, setMine] = useState(null);
@@ -50,8 +55,8 @@ export default function BuyerPlansScreen({ navigation, route, embedded = false }
     try {
       const [list, cc, me] = await Promise.all([
         fetchBuyerPlans(),
-        fetchContactCredits().catch(() => null),
-        fetchMyBuyerPlan().catch(() => null),
+        hasBuyerRole ? fetchContactCredits().catch(() => null) : Promise.resolve(null),
+        hasBuyerRole ? fetchMyBuyerPlan().catch(() => null) : Promise.resolve(null),
       ]);
       setPlans(list);
       setCredits(cc);
@@ -61,7 +66,7 @@ export default function BuyerPlansScreen({ navigation, route, embedded = false }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [hasBuyerRole]);
 
   useEffect(() => {
     load();

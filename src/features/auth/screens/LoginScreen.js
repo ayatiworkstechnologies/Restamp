@@ -330,9 +330,13 @@ export default function LoginScreen({ navigation }) {
   // Server role of the account that just signed in.
   const loginRoleRef = useRef(null);
 
-  const navigateToRoleApp = (role) => {
+  const navigateToRoleApp = (role, options = {}) => {
     loginSucceededRef.current = true;
-    const dest = buildRoleResetState(role, { visitedRoles });
+    const dest = buildRoleResetState(role, {
+      visitedRoles,
+      ...(options.isFirstEntry !== undefined ? { isFirstEntry: options.isFirstEntry } : {}),
+      ...(options.entitledRoles !== undefined ? { entitledRoles: options.entitledRoles } : {}),
+    });
     if (navigation?.reset) {
       navigation.reset(dest);
     } else {
@@ -382,11 +386,10 @@ export default function LoginScreen({ navigation }) {
       isProfileComplete: true,
       availableRoles: userObj?.available_roles,
       currentRole: userObj?.role,
+      pendingRole: userObj?.pending_role,
     });
-    if (decision.step === "select_role") {
-      setAvailableLoginRoles(decision.roles);
-      setSelectedLoginRole(decision.defaultRole);
-      setStep(4);
+    if (decision.step === "purchase_pending_role") {
+      navigateToRoleApp(decision.role, { isFirstEntry: true, entitledRoles: [] });
       return;
     }
     const targetRole = decision.role || "BUYER";
@@ -398,7 +401,7 @@ export default function LoginScreen({ navigation }) {
         // Navigate to target experience even if mode sync falls back cleanly
       }
     }
-    navigateToRoleApp(targetRole);
+    navigateToRoleApp(targetRole, { isFirstEntry: false, entitledRoles: decision.roles });
   };
 
   const otpErrorMessage = (e) => {
@@ -633,7 +636,7 @@ export default function LoginScreen({ navigation }) {
     const selectedRole = normalizeRoleCode(intendedRole) || "BUYER";
     setBusy(true);
     try {
-      await completeOnboarding({
+      const updatedMe = await completeOnboarding({
         firstName: trimmedFirst,
         lastName: trimmedLast,
         email: check.normalizedEmail || null,
@@ -645,7 +648,15 @@ export default function LoginScreen({ navigation }) {
       } catch {
         // ignore
       }
-      navigateToRoleApp(selectedRole);
+      const entitled = Array.isArray(updatedMe?.available_roles) ? updatedMe.available_roles : [];
+      if (entitled.length === 0) {
+        navigateToRoleApp(selectedRole, { isFirstEntry: true, entitledRoles: [] });
+      } else {
+        navigateToRoleApp(updatedMe?.role || selectedRole, {
+          isFirstEntry: false,
+          entitledRoles: entitled,
+        });
+      }
     } catch (e) {
       const outcome = classifyCompleteRegistrationError(e);
       if (outcome.kind === "duplicate_phone") {

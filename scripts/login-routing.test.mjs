@@ -40,39 +40,54 @@ assert.deepEqual(
   { step: "enter_app", roles: ["BROKER"], role: "BROKER", target: "dealer" }
 );
 
-// Multi-role -> role selection showing ONLY available roles, independent of order
+// Unpaid completed onboarding (0 available roles) -> direct to pending role's plan/payment
+assert.deepEqual(
+  resolvePostLoginDecision({
+    isProfileComplete: true,
+    availableRoles: [],
+    currentRole: null,
+    pendingRole: "OWNER",
+  }),
+  { step: "purchase_pending_role", roles: [], role: "OWNER", target: "owner" }
+);
+
+// Multi-role returning user -> direct to active (or first entitled) dashboard, never initial role selection
 const bo = resolvePostLoginDecision({
   isProfileComplete: true,
   availableRoles: ["OWNER", "BUYER"],
   currentRole: "OWNER",
 });
-assert.equal(bo.step, "select_role");
+assert.equal(bo.step, "enter_app");
 assert.deepEqual(bo.roles, ["BUYER", "OWNER"]);
-assert.equal(bo.defaultRole, "OWNER");
+assert.equal(bo.role, "OWNER");
+assert.equal(bo.target, "owner");
 
 const bd = resolvePostLoginDecision({
   isProfileComplete: true,
   availableRoles: ["BROKER", "BUYER"],
   currentRole: "BUYER",
 });
-assert.equal(bd.step, "select_role");
+assert.equal(bd.step, "enter_app");
 assert.deepEqual(bd.roles, ["BUYER", "BROKER"]);
+assert.equal(bd.role, "BUYER");
 
 const od = resolvePostLoginDecision({
   isProfileComplete: true,
   availableRoles: ["BROKER", "OWNER"],
   currentRole: "BROKER",
 });
-assert.equal(od.step, "select_role");
+assert.equal(od.step, "enter_app");
 assert.deepEqual(od.roles, ["OWNER", "BROKER"]);
+assert.equal(od.role, "BROKER");
 
 const all = resolvePostLoginDecision({
   isProfileComplete: true,
   availableRoles: ["BROKER", "OWNER", "BUYER"],
   currentRole: "BUYER",
 });
-assert.equal(all.step, "select_role");
+assert.equal(all.step, "enter_app");
 assert.deepEqual(all.roles, ["BUYER", "OWNER", "BROKER"]);
+assert.equal(all.role, "BUYER");
 
 assert.equal(routeTargetForRole("BUYER"), "buyer");
 assert.equal(routeTargetForRole("OWNER"), "owner");

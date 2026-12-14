@@ -398,23 +398,16 @@ export default function MenuScreen({ navigation, route }) {
   const safeTopPadding = Math.max(insets.top, Platform.OS === "ios" ? 48 : 14);
 
   const firstTimeRoleEntry = route?.params?.firstTimeRoleEntry || null;
-  useEffect(() => {
-    if (firstTimeRoleEntry === "OWNER" || firstTimeRoleEntry === "BROKER") {
-      auth?.markRoleVisited?.(firstTimeRoleEntry);
-    }
-  }, [firstTimeRoleEntry, auth]);
+  const entitledRoles = Array.isArray(auth?.user?.available_roles)
+    ? auth.user.available_roles
+    : [];
+  const hasAnyEntitledRole = entitledRoles.length > 0;
+  const hideLockedBack = Boolean(firstTimeRoleEntry && !hasAnyEntitledRole);
 
   const handleLockedBack = () => {
+    if (!hasAnyEntitledRole) return;
     if (navigation?.canGoBack?.()) {
       navigation.goBack();
-      return;
-    }
-    if (firstTimeRoleEntry === "OWNER") {
-      navigation?.reset?.({ index: 0, routes: [{ name: "OwnerNavigator", params: { screen: "Dashboard" } }] });
-      return;
-    }
-    if (firstTimeRoleEntry === "BROKER") {
-      navigation?.reset?.({ index: 0, routes: [{ name: "DealerNavigator", params: { screen: "Dashboard" } }] });
     }
   };
 
@@ -427,9 +420,11 @@ export default function MenuScreen({ navigation, route }) {
 
       {lockedTab && (
         <View style={styles.lockedHeader}>
-          <TouchableOpacity onPress={handleLockedBack} style={styles.lockedBackBtn} activeOpacity={0.7}>
-            <HugeChevronLeft size={22} color="#0F172A" />
-          </TouchableOpacity>
+          {!hideLockedBack && (
+            <TouchableOpacity onPress={handleLockedBack} style={styles.lockedBackBtn} activeOpacity={0.7}>
+              <HugeChevronLeft size={22} color="#0F172A" />
+            </TouchableOpacity>
+          )}
           <Text style={styles.lockedTitle}>
             Plans
           </Text>

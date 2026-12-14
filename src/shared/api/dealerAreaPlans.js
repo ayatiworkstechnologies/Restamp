@@ -103,7 +103,11 @@ export function isAgentAreaRequired(e) {
 /** The server's upgrade message for an area refusal (or the trial default). */
 export function agentAreaMessage(e) {
   const message = e && e.data && e.data.message;
-  return typeof message === "string" && message.trim() ? message : "Area Not Purchased";
+  if (typeof message === "string" && message.trim()) return message;
+  if (e && e.data && e.data.code === "AREA_NOT_PURCHASED") {
+    return "Purchase this PIN group to unlock owner contact details and full area access.";
+  }
+  return AGENT_TRIAL_AREA_MESSAGE;
 }
 
 /**
