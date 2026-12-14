@@ -331,25 +331,25 @@ const verified = await payments.verifyRazorpayPayment({
   razorpay_signature: "sig_rzp_ok_1",
 });
 
-const payScreenSrc = src("features/owner/screens/OwnerPaymentScreen.js");
-const rzpSrc = src("shared/api/razorpay.js");
+const confirmScreenSrc = src("features/owner/screens/OwnerPlanConfirmScreen.js");
+const resultScreenSrc = src("features/owner/screens/CCAvenueResultScreen.js");
+const ccaSrc = src("shared/api/ccaAvenue.js");
 const menuSrc = src("features/buyer/screens/MenuScreen.js");
 
-check("22. Razorpay integration wired cleanly with NO bypass for dealer PIN plans",
-  rzpSrc.includes("checkout.razorpay.com/v1/checkout.js") &&
-  rzpSrc.includes("PAYMENT_CANCELLED") &&
-  rzpSrc.includes("UNSUPPORTED_NATIVE_RAZORPAY") &&
-  payScreenSrc.includes("createDealerPinCheckout") &&
-  payScreenSrc.includes("openRazorpayCheckout") &&
-  !payScreenSrc.includes("subscribeDealerPlan") &&
+check("22. Confirm Plan launches CCAvenue checkout directly with NO bypass or retired Razorpay",
+  confirmScreenSrc.includes("createCCAvenueCheckout") &&
+  confirmScreenSrc.includes('navigation.navigate("CCAvenueCheckout"') &&
+  !confirmScreenSrc.includes("openRazorpayCheckout") &&
+  !confirmScreenSrc.includes("subscribeDealerPlan") &&
+  ccaSrc.includes("resolveCCAvenuePlanCode") &&
   menuSrc.includes("groupIds: plan.groupIds"));
 
-check("23. Verification posts to /payments/verify and guards activation on server confirmation",
+check("23. Verification checks /payments/cca-avenue/status and guards activation on server confirmation",
   verified.status === "SUCCESS" &&
   verified.activated === true &&
-  payScreenSrc.includes("verifyRazorpayPayment") &&
-  payScreenSrc.includes('verified?.status !== "SUCCESS"') &&
-  payScreenSrc.includes("verified?.manual_review"));
+  resultScreenSrc.includes("fetchCCAvenuePaymentStatus") &&
+  resultScreenSrc.includes('classifyCCAvenueStatus') &&
+  resultScreenSrc.includes('statusInfo.phase === "success"'));
 
 // 24-26: Development test purchase flow (no Razorpay, no production bypass, state refresh & persistence)
 let prodBlocked = false;
@@ -393,9 +393,11 @@ check("26. Activated PIN plan & duplicate-tap guard persist across app reload an
   persistedDealerPlan.total_price_paise === 90000 &&
   persistedDealerPlan.group_ids.includes(search600021[0].id) &&
   persistedAgentUi.validity === "60 Days" &&
-  payScreenSrc.includes("payInFlightRef.current") &&
-  payScreenSrc.includes("subscribeDealerPinTestPlan") &&
-  payScreenSrc.includes("isDealerTestPurchaseEnabled()") &&
+  confirmScreenSrc.includes("payInFlightRef.current") &&
+  !confirmScreenSrc.includes("subscribeDealerPinTestPlan") &&
+  !confirmScreenSrc.includes("isPaymentBypassEnabled") &&
+  resultScreenSrc.includes("fetchDealerPlan") &&
+  resultScreenSrc.includes("reloadPlanAndCoverage") &&
   pickerSrc.includes("useFocusEffect"));
 
 // 27-34: Sticky conditional payment bar state, layout, scroll clearance & checkout handoff

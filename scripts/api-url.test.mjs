@@ -229,7 +229,60 @@ check(
   "P3 eas.json tags preview/preview-device as preview and production as production",
   easJson.build?.["preview-device"]?.env?.EXPO_PUBLIC_APP_ENV === "preview" &&
     easJson.build?.preview?.env?.EXPO_PUBLIC_APP_ENV === "preview" &&
-    easJson.build?.production?.env?.EXPO_PUBLIC_APP_ENV === "production"
+    easJson.build?.production?.env?.EXPO_PUBLIC_APP_ENV === "production" &&
+    easJson.build?.production?.env?.EXPO_PUBLIC_API_BASE_URL === "https://api.restamp.in" &&
+    easJson.build?.["production-apk"]?.extends === "production"
+);
+
+// 7. Release-build config guard in app.config.js fails fast on localhost / private LAN / HTTP URLs
+const { createRequire } = await import("node:module");
+const require = createRequire(import.meta.url);
+const appConfigFn = require(join(ROOT, "app.config.js"));
+function evalAppConfig(envOverrides) {
+  const keys = ["EXPO_PUBLIC_API_BASE_URL", "EXPO_PUBLIC_APP_ENV", "EAS_BUILD_PROFILE", "NODE_ENV"];
+  const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  for (const k of keys) {
+    if (envOverrides[k] === undefined) delete process.env[k];
+    else process.env[k] = envOverrides[k];
+  }
+  try {
+    return appConfigFn({ config: { plugins: [] } });
+  } finally {
+    for (const k of keys) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+  }
+}
+const rejectsReleaseUrl = (url, extra = {}) => {
+  try {
+    evalAppConfig({
+      EXPO_PUBLIC_APP_ENV: "production",
+      EAS_BUILD_PROFILE: "production",
+      EXPO_PUBLIC_API_BASE_URL: url,
+      ...extra,
+    });
+    return false;
+  } catch (err) {
+    return /Release build aborted/i.test(String(err?.message || ""));
+  }
+};
+check(
+  "P4 app.config.js rejects missing, HTTP, localhost, and private LAN API URLs in release builds",
+  rejectsReleaseUrl("") &&
+    rejectsReleaseUrl("http://api.restamp.in") &&
+    rejectsReleaseUrl("https://localhost:8000") &&
+    rejectsReleaseUrl("http://127.0.0.1:8000") &&
+    rejectsReleaseUrl("http://10.0.2.2:8000") &&
+    rejectsReleaseUrl("https://192.168.1.10:8020") &&
+    rejectsReleaseUrl("https://172.16.0.5:8000") &&
+    Boolean(
+      evalAppConfig({
+        EXPO_PUBLIC_APP_ENV: "production",
+        EAS_BUILD_PROFILE: "production-apk",
+        EXPO_PUBLIC_API_BASE_URL: "https://api.restamp.in",
+      })
+    )
 );
 
 console.log(failures ? `\n${failures} failure(s)` : "\nall centralized api-url checks passed");

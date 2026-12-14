@@ -1,7 +1,7 @@
 // CCAvenue-only Dealer PIN purchase & bypass/Razorpay rejection checks.
 // Run with: node scripts/dealer-pin-bypass.test.mjs
 process.env.EXPO_PUBLIC_API_BASE_URL ??= "https://api.example.invalid";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -127,15 +127,15 @@ verifyOutcome = "FAILED";
 const failed = await ccaAvenue.fetchCCAvenuePaymentStatus({ orderId: "ORD_DEALER_91" });
 check("C3 FAILED payment does not activate", failed.activated === false && failed.status === "FAILED");
 
-// 4. Static wiring on OwnerPaymentScreen, DealerAreaPaymentScreen, and CCAvenueResultScreen
-const ownerScreen = readFileSync(join(SRC, "features", "owner", "screens", "OwnerPaymentScreen.js"), "utf8");
-const dealerScreen = readFileSync(join(SRC, "features", "dealerArea", "screens", "DealerAreaPaymentScreen.js"), "utf8");
+// 4. Static wiring on OwnerPlanConfirmScreen & DealerAreaPlanConfirmScreen (direct CCAvenue checkout) and CCAvenueResultScreen
+const confirmScreen = readFileSync(join(SRC, "features", "owner", "screens", "OwnerPlanConfirmScreen.js"), "utf8");
+const dealerConfirmScreen = readFileSync(join(SRC, "features", "dealerArea", "screens", "DealerAreaPlanConfirmScreen.js"), "utf8");
 const resultScreen = readFileSync(join(SRC, "features", "owner", "screens", "CCAvenueResultScreen.js"), "utf8");
 
-check("W1 OwnerPaymentScreen uses Pay via CCAvenue", /primaryLabel="Pay via CCAvenue"/.test(ownerScreen) && /onPrimary=\{\(\) => handleCCAvenuePay\(\)\}/.test(ownerScreen));
-check("W2 OwnerPaymentScreen double-submission guarded", /if \(isProcessing \|\| payInFlightRef\.current\) return;/.test(ownerScreen));
-check("W3 DealerAreaPaymentScreen routes through CCAvenueCheckout", /createCCAvenueCheckout\(/.test(dealerScreen) && /navigation\.navigate\("CCAvenueCheckout"/.test(dealerScreen) && !/subscribeAgentPlan/.test(dealerScreen));
-check("W4 CCAvenueResultScreen gates activation on verified SUCCESS status", /fetchCCAvenuePaymentStatus/.test(resultScreen) && /gatewayStatus === "SUCCESS"/.test(resultScreen) && /gatewayStatus === "FAILED"/.test(resultScreen));
+check("W1 OwnerPlanConfirmScreen launches CCAvenue directly on Proceed to Payment (no promo codes)", /primaryLabel=.*Proceed to Payment/.test(confirmScreen) && /onPrimary=\{handleProceedToPayment\}/.test(confirmScreen) && /createCCAvenueCheckout\(/.test(confirmScreen) && /navigation\.navigate\("CCAvenueCheckout"/.test(confirmScreen) && !/Promo Code|Promo-code|handleApplyCoupon/.test(confirmScreen));
+check("W2 OwnerPlanConfirmScreen double-submission guarded", /if \(isSubmitting \|\| payInFlightRef\.current\) return;/.test(confirmScreen));
+check("W3 Intermediate Payment Method screens removed & DealerAreaPlanConfirmScreen launches CCAvenue directly", !existsSync(join(SRC, "features", "owner", "screens", "OwnerPaymentScreen.js")) && !existsSync(join(SRC, "features", "dealerArea", "screens", "DealerAreaPaymentScreen.js")) && /createCCAvenueCheckout\(/.test(dealerConfirmScreen) && /navigation\.navigate\("CCAvenueCheckout"/.test(dealerConfirmScreen) && !/navigation\.navigate\(["']RolePlans["']/.test(dealerConfirmScreen) && !/Promo Code|Promo-code|handleApplyCoupon/.test(dealerConfirmScreen));
+check("W4 CCAvenueResultScreen gates activation on verified SUCCESS status", /fetchCCAvenuePaymentStatus/.test(resultScreen) && /classifyCCAvenueStatus/.test(resultScreen) && /statusInfo\.phase === "success"/.test(resultScreen) && /statusInfo\.phase === "failed"/.test(resultScreen));
 
 if (failures) {
   console.log(`\n${failures} failure(s)`);

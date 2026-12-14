@@ -65,11 +65,16 @@ export function resolveCCAvenueKind(kind) {
 export function resolveCCAvenuePlanCode({ kind, code, plan, durationDays } = {}) {
   if (resolveCCAvenueKind(kind) === "agent") {
     const days = Number(durationDays);
-    const dealerCode = DEALER_PLAN_CODES[days];
-    if (!dealerCode) {
-      throw new Error("Invalid Dealer PIN duration");
+    if (days) {
+      const dealerCode = DEALER_PLAN_CODES[days];
+      if (!dealerCode) {
+        throw new Error("Invalid Dealer PIN duration");
+      }
+      return dealerCode;
     }
-    return dealerCode;
+    const rawAgentCode = String(code || plan || "").trim();
+    if (rawAgentCode) return rawAgentCode;
+    throw new Error("Invalid Dealer PIN duration");
   }
   const raw = String(code || plan || "").trim();
   if (!raw) {
@@ -88,26 +93,40 @@ export function buildCCAvenueCheckoutPayload({
   code,
   plan,
   groupIds = [],
+  localities = [],
   durationDays,
   returnUrl,
 } = {}) {
   const backendKind = resolveCCAvenueKind(kind);
+  const cleanLocalities = Array.isArray(localities)
+    ? localities.map((l) => String(l || "").trim()).filter(Boolean)
+    : [];
+  const hasLocalities = cleanLocalities.length > 0;
+  const effectiveDuration =
+    backendKind === "agent" && durationDays == null && !hasLocalities
+      ? undefined
+      : durationDays;
+
   const payload = {
     kind: backendKind,
-    code: resolveCCAvenuePlanCode({ kind, code, plan, durationDays }),
+    code: resolveCCAvenuePlanCode({ kind, code, plan, durationDays: effectiveDuration }),
     return_url: String(returnUrl || getCCAvenueReturnUrl()).trim(),
     group_ids: [],
   };
 
   if (backendKind === "agent") {
     const ids = (Array.isArray(groupIds) ? groupIds : []).map((g) => Number(g));
-    if (ids.length === 0) {
+    if (ids.length === 0 && !hasLocalities) {
       throw new Error("Please select at least one PIN group before checkout");
     }
     if (ids.some((id) => !Number.isInteger(id) || id <= 0)) {
       throw new Error("Invalid PIN group selection");
     }
-    payload.group_ids = Array.from(new Set(ids));
+    if (ids.length > 0) {
+      payload.group_ids = Array.from(new Set(ids));
+    } else if (cleanLocalities.length > 0) {
+      payload.localities = Array.from(new Set(cleanLocalities));
+    }
   }
 
   return payload;
@@ -152,6 +171,7 @@ export async function createCCAvenueCheckout({
   kind,
   code,
   plan,
+  localities,
   groupIds,
   durationDays,
   returnUrl,
@@ -163,6 +183,7 @@ export async function createCCAvenueCheckout({
     kind,
     code,
     plan,
+    localities,
     groupIds,
     durationDays,
     returnUrl,
@@ -389,22 +410,113 @@ export function classifyCheckoutNavigation(url) {
 
 /**
  * Backoff for polling GET /payments/cca-avenue/status while INITIATED:
- * 2s, 4s, 8s, then 8s steps, stopping once ~60s have been spent.
+ * 2s, 4s, 8s, then 8s steps, stopping once ~60s have been spent
+ * (or ~14s when the user explicitly left/cancelled checkout).
  * @param {number} attempt 0-based poll number
+ * @param {object} [options]
  * @returns {number|null} delay in ms, or null when polling should stop
  */
 export const CCAVENUE_POLL_BUDGET_MS = 60000;
-export function nextCCAvenuePollDelayMs(attempt) {
+export const CCAVENUE_CANCEL_POLL_BUDGET_MS = 14000;
+export function nextCCAvenuePollDelayMs(attempt, options) {
   const n = Math.max(0, Math.floor(Number(attempt) || 0));
+  const cancelled = Boolean(options && typeof options === "object" && options.cancelled);
+  const budget = cancelled ? CCAVENUE_CANCEL_POLL_BUDGET_MS : CCAVENUE_POLL_BUDGET_MS;
   const delays = [2000, 4000, 8000];
   let spent = 0;
   for (let i = 0; i <= n; i += 1) {
     const d = delays[i] ?? 8000;
-    if (spent + d > CCAVENUE_POLL_BUDGET_MS) return null;
+    if (spent + d > budget) return null;
     if (i === n) return d;
     spent += d;
   }
   return null;
+}
+
+export const CCAVENUE_SUCCESS_STATUSES = new Set(["SUCCESS", "SUCCESSFUL", "SHIPPED"]);
+export const CCAVENUE_CANCELLED_STATUSES = new Set([
+  "CANCELLED",
+  "CANCELED",
+  "ABORTED",
+  "AUTO-CANCELLED",
+  "AUTO_CANCELLED",
+  "USER_CANCELLED",
+]);
+export const CCAVENUE_FAILED_STATUSES = new Set([
+  "FAILED",
+  "FAILURE",
+  "DECLINED",
+  "UNSUCCESSFUL",
+  "INVALID",
+  "FRAUD",
+  "REJECTED",
+  "EXPIRED",
+  "TIMEOUT",
+  "TIMED_OUT",
+  "REFUNDED",
+  "CHARGEBACK",
+  "AUTO-REVERSED",
+  "SYSTEM REFUND",
+]);
+
+/**
+ * Normalize backend CCAvenue status payload into a safe client state.
+ * Never activates on redirect/client params alone: only backend SUCCESS
+ * yields phase="success". Supports FAILED, CANCELLED, ABORTED, etc.
+ */
+export function classifyCCAvenueStatus(statusPayload, { userCancelled = false } = {}) {
+  const rawCandidate =
+    statusPayload?.status ??
+    statusPayload?.gateway_status ??
+    statusPayload?.order_status ??
+    statusPayload?.payment_status ??
+    "";
+  const normalizedStatus = String(rawCandidate).trim().toUpperCase().replace(/\s+/g, " ");
+  const gatewayDetail = String(
+    statusPayload?.gateway_status ?? statusPayload?.order_status ?? ""
+  )
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ");
+  const resolvedGatewayStatus = gatewayDetail || normalizedStatus || "INITIATED";
+
+  if (CCAVENUE_SUCCESS_STATUSES.has(normalizedStatus)) {
+    return {
+      phase: "success",
+      terminal: true,
+      isSuccess: true,
+      isCancelled: false,
+      isPending: false,
+      normalizedStatus,
+      gatewayStatus: "SUCCESS",
+    };
+  }
+
+  const isGatewayCancel =
+    CCAVENUE_CANCELLED_STATUSES.has(normalizedStatus) ||
+    CCAVENUE_CANCELLED_STATUSES.has(gatewayDetail);
+
+  if (isGatewayCancel || CCAVENUE_FAILED_STATUSES.has(normalizedStatus)) {
+    return {
+      phase: "failed",
+      terminal: true,
+      isSuccess: false,
+      isCancelled: Boolean(isGatewayCancel || userCancelled),
+      isPending: false,
+      normalizedStatus: normalizedStatus || "FAILED",
+      gatewayStatus: isGatewayCancel ? (CCAVENUE_CANCELLED_STATUSES.has(gatewayDetail) ? gatewayDetail : normalizedStatus) : "FAILED",
+    };
+  }
+
+  return {
+    phase: "pending",
+    terminal: false,
+    isSuccess: false,
+    isCancelled: Boolean(userCancelled),
+    isPending: true,
+    normalizedStatus: normalizedStatus || "INITIATED",
+    gatewayStatus: resolvedGatewayStatus,
+  };
 }
 
 /** Plan role from a backend plan code (status payload). */
@@ -492,4 +604,252 @@ export async function clearPendingCCAvenueCheckout() {
   if (isWebBrowserRuntime() && window.sessionStorage) {
     window.sessionStorage.removeItem(PENDING_CHECKOUT_KEY);
   }
+}
+
+function normalizeGroupIdList(ids) {
+  if (!Array.isArray(ids)) return [];
+  return Array.from(
+    new Set(ids.map((v) => Number(v)).filter((n) => Number.isFinite(n)))
+  ).sort((a, b) => a - b);
+}
+
+/**
+ * Determine whether a stored pending checkout should pause a new checkout tap
+ * for duplicate-payment protection. Never blocks if pending was dismissed or
+ * cancelled, or if the user picked a different plan/PIN/duration.
+ */
+export function shouldOfferPendingCheckoutResume(pending, checkoutRequest, nowMs = Date.now()) {
+  if (!pending || !pending.order_id) return false;
+  if (pending.cancelled || pending.dismissed) return false;
+  if (pending.savedAt && nowMs - Number(pending.savedAt) >= 15 * 60 * 1000) return false;
+  if (!checkoutRequest) return true;
+
+  let pendingKind = null;
+  let reqKind = null;
+  try {
+    pendingKind = resolveCCAvenueKind(pending.kind || pending.role);
+    reqKind = resolveCCAvenueKind(checkoutRequest.kind);
+  } catch {
+    return false;
+  }
+  if (pendingKind !== reqKind) return false;
+
+  try {
+    const reqCode = resolveCCAvenuePlanCode(checkoutRequest);
+    const pendingCode = pending.plan
+      ? resolveCCAvenuePlanCode({
+          kind: pending.kind || pending.role,
+          code: pending.plan,
+          durationDays: pending.durationDays,
+        })
+      : null;
+    if (pendingCode && reqCode && pendingCode !== reqCode) return false;
+  } catch {
+    return false;
+  }
+
+  if (reqKind === "agent") {
+    const reqGroups = normalizeGroupIdList(checkoutRequest.groupIds);
+    const pendingGroups = normalizeGroupIdList(pending.groupIds);
+    if (reqGroups.length !== pendingGroups.length) return false;
+    for (let i = 0; i < reqGroups.length; i += 1) {
+      if (reqGroups[i] !== pendingGroups[i]) return false;
+    }
+    if (
+      checkoutRequest.durationDays != null &&
+      pending.durationDays != null &&
+      Number(checkoutRequest.durationDays) !== Number(pending.durationDays)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+const CCAVENUE_CHECKOUT_FLOW_ROUTES = new Set([
+  "OwnerPlanConfirm",
+  "AgentPlanConfirm",
+  "DealerAreaPlanConfirm",
+  "OwnerPayment",
+  "OwnerPaymentFailed",
+  "OwnerPaymentSuccess",
+  "CCAvenueCheckout",
+  "CCAvenueResult",
+  "OwnerPlans",
+  "BuyerPlans",
+  "AgentPayment",
+  "AgentPaymentSuccess",
+]);
+
+/**
+ * Build and validate the direct Confirm Plan -> CCAvenue checkout parameters for
+ * Buyer, Owner, and Dealer flows, using backend-authoritative pricing.
+ */
+export function prepareDirectCCAvenueCheckoutParams({
+  plan,
+  localities = [],
+  totalAmount,
+  formattedAmount,
+  returnUrl,
+} = {}) {
+  if (!plan || typeof plan !== "object") {
+    throw new Error("Please select a valid plan before proceeding to payment.");
+  }
+  const isDealer = plan?.kind === "dealer" || plan?.kind === "agent";
+  const isBuyer = plan?.kind === "buyer";
+  const kind = isDealer ? "dealer" : isBuyer ? "buyer" : "owner";
+
+  const groupIds = isDealer && Array.isArray(plan?.groupIds) ? plan.groupIds : [];
+  const cleanLocalities = isDealer
+    ? (Array.isArray(localities) && localities.length ? localities : Array.isArray(plan?.localities) ? plan.localities : [])
+    : [];
+  const hasLocalities = cleanLocalities.length > 0;
+  const rawDuration = plan?.durationDays ?? (String(plan?.validity || "").includes("60") ? 60 : hasLocalities ? undefined : 30);
+  const durationDays = isDealer && rawDuration != null ? Number(rawDuration) : undefined;
+
+  if (isDealer && !groupIds.length && !hasLocalities) {
+    throw new Error("Please go back and select at least one PIN code.");
+  }
+  if (isDealer && groupIds.length > 0 && durationDays !== 30 && durationDays !== 60) {
+    throw new Error("Please select a valid Dealer plan duration (30 or 60 days).");
+  }
+
+  const rawCode = String(plan?.code || plan?.id || "").trim();
+  const code = isDealer
+    ? resolveCCAvenuePlanCode({ kind, code: rawCode, durationDays })
+    : rawCode;
+  if (!code) {
+    throw new Error("Missing plan identifier for CCAvenue checkout.");
+  }
+
+  if (totalAmount !== undefined) {
+    const numTotal = Number(totalAmount);
+    if (!Number.isFinite(numTotal) || numTotal < 0) {
+      throw new Error("Invalid order total. Please review your selected plan.");
+    }
+  }
+
+  const checkoutRequest = {
+    kind,
+    code,
+    plan: code,
+    groupIds,
+    localities: cleanLocalities,
+    durationDays,
+    returnUrl: returnUrl || getCCAvenueReturnUrl(),
+  };
+
+  // Eagerly validate backend CCAvenueCheckoutIn payload rules before hitting the API.
+  buildCCAvenueCheckoutPayload(checkoutRequest);
+
+  const formatServerAmount = (checkout) => {
+    const paise = Number(checkout?.amount_paise);
+    if (Number.isFinite(paise) && paise > 0) {
+      return `₹${(paise / 100).toLocaleString("en-IN")}`;
+    }
+    return formattedAmount || plan?.price || null;
+  };
+
+  const buildPendingMeta = (checkout) => ({
+    kind,
+    planName: plan?.name || checkout?.plan?.name || "Plan",
+    planValidity: plan?.validity || (durationDays ? `${durationDays} Days` : "30 Days"),
+    listingLimit:
+      plan?.listingLimit ||
+      plan?.leadsLabel ||
+      (isDealer
+        ? `${groupIds.length || cleanLocalities.length} ${groupIds.length ? "PIN Group(s)" : "Area(s)"}`
+        : "Active Subscription"),
+    groupIds,
+    durationDays,
+    formattedAmount: formatServerAmount(checkout),
+  });
+
+  const buildPendingStorageRecord = (checkout) => ({
+    order_id: checkout?.order_id,
+    payment_id: checkout?.payment_id ?? null,
+    role: kind,
+    kind,
+    plan: checkoutRequest.code || checkout?.plan?.code || null,
+    groupIds,
+    durationDays,
+  });
+
+  return {
+    kind,
+    checkoutRequest,
+    buildPendingMeta,
+    buildPendingStorageRecord,
+  };
+}
+
+/**
+ * Plan a loop-free stack exit from CCAvenueResultScreen:
+ * - For "Retry Payment": goBack only when OwnerPlanConfirm (or AgentPlanConfirm/legacy payment) sits directly below.
+ * - For "Back to Plans", header back, or Android hardware back: pop cleanly back
+ *   to the existing RolePlans (or MainTabs Menu tab) route so CCAvenueResult and
+ *   OwnerPlanConfirm are completely removed from the stack.
+ * - When no Plans route exists beneath (e.g. cold deep link), reset cleanly to
+ *   non-checkout base routes + RolePlans (never leaving CCAvenueResult in stack).
+ */
+export function resolveCCAvenueExitNavigation(
+  state,
+  { kind = "owner", forRetryPayment = false } = {}
+) {
+  const routes = Array.isArray(state?.routes) ? state.routes : [];
+
+  if (forRetryPayment && routes.length >= 2) {
+    const prevRoute = routes[routes.length - 2];
+    if (
+      prevRoute?.name === "OwnerPlanConfirm" ||
+      prevRoute?.name === "AgentPlanConfirm" ||
+      prevRoute?.name === "DealerAreaPlanConfirm" ||
+      prevRoute?.name === "OwnerPayment" ||
+      prevRoute?.name === "AgentPayment"
+    ) {
+      return { type: "GO_BACK" };
+    }
+  }
+
+  for (let i = routes.length - 1; i >= 0; i -= 1) {
+    if (routes[i]?.name === "RolePlans") {
+      const count = routes.length - 1 - i;
+      if (count > 0) {
+        return { type: "POP", count, targetRoute: "RolePlans" };
+      }
+      break;
+    }
+  }
+
+  for (let i = routes.length - 1; i >= 0; i -= 1) {
+    const r = routes[i];
+    if (r?.name === "MainTabs") {
+      const tabRoutes = r?.state?.routes;
+      const tabIdx = r?.state?.index ?? 0;
+      const activeTab = Array.isArray(tabRoutes) ? tabRoutes[tabIdx]?.name : null;
+      if (activeTab === "Menu") {
+        const count = routes.length - 1 - i;
+        if (count > 0) {
+          return { type: "POP", count, targetRoute: "MainTabs" };
+        }
+      }
+    }
+  }
+
+  const baseRoutes = routes
+    .filter((r) => r?.name && !CCAVENUE_CHECKOUT_FLOW_ROUTES.has(r.name))
+    .map((r) => ({
+      name: r.name,
+      ...(r.params ? { params: r.params } : {}),
+      ...(r.state ? { state: r.state } : {}),
+    }));
+
+  const lockedTab = kind === "dealer" ? "dealer" : kind === "buyer" ? "buyer" : "owner";
+  const nextRoutes = [...baseRoutes, { name: "RolePlans", params: { lockedTab } }];
+  return {
+    type: "RESET",
+    index: nextRoutes.length - 1,
+    routes: nextRoutes,
+  };
 }

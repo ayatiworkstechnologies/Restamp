@@ -1,6 +1,5 @@
 export { default as AgentLocationSelectScreen } from "./DealerAreaLocationSelectScreen.js";
 export { default as AgentPlanConfirmScreen } from "./DealerAreaPlanConfirmScreen.js";
-export { default as AgentPaymentScreen } from "./DealerAreaPaymentScreen.js";
 export { default as AgentPaymentSuccessScreen } from "./DealerAreaPaymentSuccessScreen.js";
 export { default as AgentDashboardScreen } from "./DealerAreaDashboardScreen.js";
 export { default as AgentPropertiesScreen } from "./DealerAreaPropertiesScreen.js";

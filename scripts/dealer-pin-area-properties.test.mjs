@@ -119,7 +119,7 @@ check(
 // 5. Source wiring checks (UI preserved, DealerAreaContext uses purchased-locations & clears expired state)
 const ctxSrc = src("features/dealerArea/context/DealerAreaContext.js");
 const propsSrc = src("features/dealerArea/screens/DealerAreaPropertiesScreen.js");
-const paySrc = src("features/owner/screens/OwnerPaymentScreen.js");
+const resultSrc = src("features/owner/screens/CCAvenueResultScreen.js");
 const navSrc = src("features/dealer/navigation/DealerNavigator.js");
 
 check(
@@ -142,7 +142,7 @@ check(
 
 check(
   "7. Payment completion & DealerNavigator role check trigger reloadPlanAndCoverage",
-  paySrc.includes("reloadPlanAndCoverage?.()") &&
+  resultSrc.includes("reloadPlanAndCoverage?.()") &&
     navSrc.includes("reloadPlanAndCoverage?.()")
 );
 

@@ -1,11 +1,9 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
   StatusBar,
-  TextInput,
-  TouchableOpacity,
   Alert,
 } from "react-native";
 import { ScrollView } from "../../../shared/components/KeyboardSafe.js";
@@ -15,7 +13,6 @@ import PaymentFooter from "../../../shared/components/PaymentFooter.js";
 import {
   Crown,
   Check,
-  Tag,
   ShieldCheck,
   CheckCircle2,
   Zap,
@@ -24,6 +21,15 @@ import COLORS from "../../../shared/constants/colors.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import { formatListingLimit } from "../data/ownerPlans.js";
 import { formatActiveOwnerPlanMessage } from "../../../shared/api/ownerPlans.js";
+import {
+  createCCAvenueCheckout,
+  formatCCAvenueCheckoutError,
+  getCCAvenueReturnUrl,
+  loadPendingCCAvenueCheckout,
+  prepareDirectCCAvenueCheckoutParams,
+  savePendingCCAvenueCheckout,
+  shouldOfferPendingCheckoutResume,
+} from "../../../shared/api/ccaAvenue.js";
 import ConfirmationModal from "../components/ConfirmationModal.js";
 import { useOwner } from "../context/OwnerContext.js";
 
@@ -42,47 +48,110 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
     ],
   };
 
-  const [couponCode, setCouponCode] = useState("");
-  const [discount, setDiscount] = useState(0);
-  const [couponApplied, setCouponApplied] = useState(false);
   const [activePlanModalVisible, setActivePlanModalVisible] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const payInFlightRef = useRef(false);
+  const idempotencyKeyRef = useRef(
+    route?.params?.idempotencyKey || `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  );
 
   const isDealer = plan.kind === "dealer";
   const isBuyer = plan.kind === "buyer";
   const ownerPurchaseBlocked = !isDealer && !isBuyer && hasOwnerPlan && !canPurchaseOwnerPlan;
-  const basePrice = plan.priceNumeric ?? 999;
-  // Dealer & Buyer totals are fixed server-configured prices (no promo discount).
-  const totalAmount = Math.max(0, basePrice - (isDealer || isBuyer ? 0 : discount));
-
-  const handleApplyCoupon = () => {
-    const code = couponCode.trim().toUpperCase();
-    if (code === "RESTAMP" || code === "OWNER10" || code === "PROMO") {
-      setDiscount(300);
-      setCouponApplied(true);
-    } else {
-      setDiscount(0);
-      setCouponApplied(false);
-      Alert.alert("Invalid Code", "Please enter a valid coupon code like RESTAMP or OWNER10.");
-    }
-  };
+  const basePrice =
+    plan.totalPricePaise != null
+      ? Number(plan.totalPricePaise) / 100
+      : plan.priceNumeric ?? (parseInt(String(plan.price || "").replace(/[^0-9]/g, ""), 10) || 999);
+  const totalAmount = basePrice;
 
   const requireAuth = useRequireAuth(navigation);
 
+  const startDirectCCAvenueCheckout = async ({ skipPendingCheck = false } = {}) => {
+    if (isSubmitting || payInFlightRef.current) return;
+
+    let prepared;
+    try {
+      prepared = prepareDirectCCAvenueCheckoutParams({
+        plan,
+        totalAmount,
+        formattedAmount: `₹${totalAmount.toLocaleString("en-IN")}`,
+        returnUrl: getCCAvenueReturnUrl(),
+      });
+    } catch (validationErr) {
+      Alert.alert(
+        "Selection required",
+        validationErr?.message || "Please review your selected plan and try again."
+      );
+      return;
+    }
+
+    const { checkoutRequest, buildPendingMeta, buildPendingStorageRecord } = prepared;
+
+    if (!skipPendingCheck) {
+      const pending = await loadPendingCCAvenueCheckout().catch(() => null);
+      if (shouldOfferPendingCheckoutResume(pending, checkoutRequest)) {
+        Alert.alert(
+          "Payment in progress",
+          "You started a CCAvenue payment a few minutes ago. Check its status before paying again.",
+          [
+            {
+              text: "Check status",
+              onPress: () => navigation.navigate("CCAvenueResult", { orderId: pending.order_id }),
+            },
+            {
+              text: "Pay again",
+              style: "destructive",
+              onPress: () => startDirectCCAvenueCheckout({ skipPendingCheck: true }),
+            },
+          ]
+        );
+        return;
+      }
+    } else {
+      idempotencyKeyRef.current = `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    payInFlightRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const checkout = await createCCAvenueCheckout({
+        ...checkoutRequest,
+        idempotencyKey: idempotencyKeyRef.current,
+      });
+      // Rotate key after issuing an order so subsequent retries get a fresh order ID.
+      idempotencyKeyRef.current = `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+      const pendingMeta = buildPendingMeta(checkout);
+      await savePendingCCAvenueCheckout(buildPendingStorageRecord(checkout));
+
+      navigation.navigate("CCAvenueCheckout", {
+        checkout,
+        pendingMeta,
+        checkoutRequest,
+      });
+    } catch (err) {
+      if (err?.status === 401) {
+        Alert.alert("Session expired", "Your login has expired. Log in again to complete your purchase.", [
+          { text: "Cancel", style: "cancel" },
+          { text: "Log in", onPress: () => requireAuth(() => startDirectCCAvenueCheckout({ skipPendingCheck: true })) },
+        ]);
+      } else {
+        Alert.alert("CCAvenue Checkout Failed", formatCCAvenueCheckoutError(err));
+      }
+    } finally {
+      payInFlightRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
   const handleProceedToPayment = () => {
+    if (isSubmitting || payInFlightRef.current) return;
     if (ownerPurchaseBlocked) {
       setActivePlanModalVisible(true);
       return;
     }
     requireAuth(() => {
-      const idempotencyKey = `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      navigation.navigate("OwnerPayment", {
-        plan,
-        basePrice,
-        discount: isDealer || isBuyer ? 0 : discount,
-        totalAmount,
-        formattedAmount: `₹${totalAmount.toLocaleString("en-IN")}`,
-        idempotencyKey,
-      });
+      void startDirectCCAvenueCheckout();
     });
   };
 
@@ -174,47 +243,7 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
           </View>
         </View>
 
-        {/* CARD 2: PROMO CODE ENTRY (owner plans only) */}
-        {!isDealer && !isBuyer && (
-        <View style={styles.promoCard}>
-          <View style={styles.promoInputRow}>
-            <Tag size={18} color="#64748B" style={{ marginRight: 10 }} />
-            <TextInput
-              style={styles.promoInput}
-              placeholder="Enter Promo Code (e.g. RESTAMP)"
-              placeholderTextColor="#94A3B8"
-              value={couponCode}
-              onChangeText={(text) => {
-                setCouponCode(text);
-                if (couponApplied) setCouponApplied(false);
-              }}
-              autoCapitalize="characters"
-              underlineColorAndroid="transparent"
-            />
-            <TouchableOpacity
-              style={[styles.applyPillBtn, couponApplied && styles.applyPillBtnActive]}
-              onPress={handleApplyCoupon}
-              activeOpacity={0.8}
-            >
-              <Text
-                style={[
-                  styles.applyPillBtnText,
-                  couponApplied && styles.applyPillBtnTextActive,
-                ]}
-              >
-                {couponApplied ? "Applied" : "Apply"}
-              </Text>
-            </TouchableOpacity>
-          </View>
-          {couponApplied && (
-            <Text style={styles.promoSuccessText}>
-              Promo code applied successfully! ₹{discount}.00 saved.
-            </Text>
-          )}
-        </View>
-        )}
-
-        {/* CARD 3: ORDER SUMMARY */}
+        {/* CARD 2: ORDER SUMMARY */}
         <View style={styles.summaryCard}>
           <Text style={styles.summaryTitle}>Order Summary</Text>
 
@@ -239,15 +268,6 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
                 ₹{plan.ratePerPincode} × {plan.groupIds?.length || 0} PIN group{(plan.groupIds?.length || 0) === 1 ? "" : "s"}
               </Text>
             </View>
-          )}
-
-          {!isDealer && !isBuyer && (
-          <View style={styles.summaryRow}>
-            <Text style={styles.summaryKey}>Promo-code</Text>
-            <Text style={[styles.summaryVal, { color: discount > 0 ? "#16A34A" : "#111111" }]}>
-              {discount > 0 ? `-₹${discount.toFixed(2)}` : "₹0.00"}
-            </Text>
-          </View>
           )}
 
           {!isDealer && !isBuyer && (
@@ -291,7 +311,8 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
       <PaymentFooter
         primaryLabel={ownerPurchaseBlocked ? "Posting Credits Remaining" : "Proceed to Payment"}
         onPrimary={handleProceedToPayment}
-        disabled={ownerPurchaseBlocked}
+        loading={isSubmitting}
+        disabled={ownerPurchaseBlocked || isSubmitting}
       />
 
       <ConfirmationModal
@@ -387,58 +408,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#334155",
     fontWeight: "400",
-  },
-  promoCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 14,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: "#EEF2F6",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  promoInputRow: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  promoInput: {
-    flex: 1,
-    fontSize: 13,
-    color: "#111111",
-    fontWeight: "500",
-    outlineStyle: "none",
-    outlineWidth: 0,
-  },
-  applyPillBtn: {
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 16,
-  },
-  applyPillBtnActive: {
-    backgroundColor: "#2563EB",
-    borderColor: "#2563EB",
-  },
-  applyPillBtnText: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: "#111111",
-  },
-  applyPillBtnTextActive: {
-    color: "#FFFFFF",
-  },
-  promoSuccessText: {
-    fontSize: 11,
-    color: "#16A34A",
-    fontWeight: "500",
-    marginTop: 8,
-    marginLeft: 28,
   },
   summaryCard: {
     backgroundColor: "#FFFFFF",

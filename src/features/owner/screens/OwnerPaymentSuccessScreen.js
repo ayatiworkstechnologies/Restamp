@@ -7,6 +7,7 @@ import {
   StatusBar,
   Animated,
   Alert,
+  BackHandler,
   Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -76,7 +77,14 @@ export default function OwnerPaymentSuccessScreen({ route, navigation }) {
     });
   };
 
+  const handleGoToDashboardRef = useRef(handleGoToDashboard);
+  handleGoToDashboardRef.current = handleGoToDashboard;
+
   useEffect(() => {
+    const backSub = BackHandler.addEventListener("hardwareBackPress", () => {
+      handleGoToDashboardRef.current?.();
+      return true;
+    });
     Animated.spring(scaleAnim, {
       toValue: 1,
       friction: 5,
@@ -86,6 +94,7 @@ export default function OwnerPaymentSuccessScreen({ route, navigation }) {
 
 
     return () => {
+      backSub?.remove?.();
       if (redirectTimerRef.current) {
         clearTimeout(redirectTimerRef.current);
       }

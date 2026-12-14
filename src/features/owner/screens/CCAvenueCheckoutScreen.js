@@ -153,11 +153,13 @@ export default function CCAvenueCheckoutScreen({ route, navigation }) {
     if (Platform.OS === "web" || !checkout) return undefined;
     const unsubscribe = navigation.addListener("beforeRemove", (event) => {
       if (leavingRef.current) return;
+      if (typeof navigation?.isFocused === "function" && !navigation.isFocused()) return;
       event.preventDefault();
       confirmCancel(() => goToResult({ cancelled: true }));
     });
     const backSub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (leavingRef.current) return false;
+      if (typeof navigation?.isFocused === "function" && !navigation.isFocused()) return false;
       confirmCancel(() => goToResult({ cancelled: true }));
       return true;
     });

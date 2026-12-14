@@ -28,7 +28,6 @@ import DealerNavigator from "../../features/dealer/navigation/DealerNavigator.js
 import DealerPurchasedLocationsScreen from "../../features/dealer/screens/DealerPurchasedLocationsScreen.js";
 import PaymentHistoryScreen from "../../features/owner/screens/PaymentHistoryScreen.js";
 import OwnerPlanConfirmScreen from "../../features/owner/screens/OwnerPlanConfirmScreen.js";
-import OwnerPaymentScreen from "../../features/owner/screens/OwnerPaymentScreen.js";
 import OwnerPaymentSuccessScreen from "../../features/owner/screens/OwnerPaymentSuccessScreen.js";
 import OwnerPaymentFailedScreen from "../../features/owner/screens/OwnerPaymentFailedScreen.js";
 import CCAvenueCheckoutScreen from "../../features/owner/screens/CCAvenueCheckoutScreen.js";
@@ -243,7 +242,6 @@ const GuardedDealerNavigator = guarded(DealerNavigator);
 const GuardedDealerPurchasedLocations = guarded(DealerPurchasedLocationsScreen);
 const GuardedOwnerPlans = plansRedirect("owner");
 const GuardedOwnerPlanConfirm = guarded(OwnerPlanConfirmScreen);
-const GuardedOwnerPayment = guarded(OwnerPaymentScreen);
 const GuardedOwnerPaymentSuccess = guarded(OwnerPaymentSuccessScreen);
 const GuardedOwnerPaymentFailed = guarded(OwnerPaymentFailedScreen);
 const GuardedCCAvenueCheckout = guarded(CCAvenueCheckoutScreen);
@@ -380,7 +378,6 @@ export default function AppNavigator() {
         {/* OWNER FLOW (Entry, Subscription, Payment, Success/Failed, Navigator) */}
         <Stack.Screen name="OwnerPlans" component={GuardedOwnerPlans} />
         <Stack.Screen name="OwnerPlanConfirm" component={OwnerPlanConfirmScreen} />
-        <Stack.Screen name="OwnerPayment" component={GuardedOwnerPayment} />
         <Stack.Screen name="OwnerPaymentSuccess" component={GuardedOwnerPaymentSuccess} />
         <Stack.Screen name="OwnerPaymentFailed" component={GuardedOwnerPaymentFailed} />
         <Stack.Screen name="CCAvenueCheckout" component={GuardedCCAvenueCheckout} />

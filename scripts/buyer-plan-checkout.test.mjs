@@ -29,7 +29,7 @@ assert.ok(
   "activatePlan must reject bypass/simulated activation"
 );
 
-// 3. Confirmation, Pay via CCAvenue, and Success/Result screens handle Buyer alongside Owner (CCAvenue-only)
+// 3. Confirm Plan launches CCAvenue Checkout directly (no intermediate Payment Method screen)
 const confirmSrc = fs.readFileSync(
   path.join(root, "src/features/owner/screens/OwnerPlanConfirmScreen.js"),
   "utf8"
@@ -38,27 +38,22 @@ assert.ok(confirmSrc.includes('plan.kind === "buyer"'));
 assert.ok(confirmSrc.includes("Credits Received"));
 assert.ok(confirmSrc.includes("ownerPurchaseBlocked"));
 assert.ok(confirmSrc.includes("canPurchaseOwnerPlan"));
-
-const paymentSrc = fs.readFileSync(
-  path.join(root, "src/features/owner/screens/OwnerPaymentScreen.js"),
-  "utf8"
-);
-assert.ok(paymentSrc.includes('plan?.kind === "buyer"'));
-assert.ok(paymentSrc.includes('primaryLabel="Pay via CCAvenue"'));
-assert.ok(paymentSrc.includes("onPrimary={() => handleCCAvenuePay()}"));
-assert.ok(paymentSrc.includes("createCCAvenueCheckout("));
-assert.ok(paymentSrc.includes('navigation.navigate("CCAvenueCheckout"'));
-assert.ok(!paymentSrc.includes("Simulate Payment Failure"));
-assert.ok(paymentSrc.includes("OWNER_PLAN_ACTIVE_WITH_CREDITS"));
-assert.ok(paymentSrc.includes("idempotencyKeyRef"));
+assert.ok(confirmSrc.includes('primaryLabel={ownerPurchaseBlocked ? "Posting Credits Remaining" : "Proceed to Payment"}'));
+assert.ok(confirmSrc.includes("onPrimary={handleProceedToPayment}"));
+assert.ok(confirmSrc.includes("createCCAvenueCheckout("));
+assert.ok(confirmSrc.includes('navigation.navigate("CCAvenueCheckout"'));
+assert.ok(!confirmSrc.includes('navigation.navigate("OwnerPayment"'));
+assert.ok(confirmSrc.includes("idempotencyKeyRef"));
+assert.ok(!fs.existsSync(path.join(root, "src/features/owner/screens/OwnerPaymentScreen.js")));
 
 const resultSrc = fs.readFileSync(
   path.join(root, "src/features/owner/screens/CCAvenueResultScreen.js"),
   "utf8"
 );
 assert.ok(resultSrc.includes("fetchCCAvenuePaymentStatus"));
-assert.ok(resultSrc.includes('gatewayStatus === "SUCCESS"'));
-assert.ok(resultSrc.includes('gatewayStatus === "FAILED"'));
+assert.ok(resultSrc.includes("classifyCCAvenueStatus"));
+assert.ok(resultSrc.includes('statusInfo.phase === "success"'));
+assert.ok(resultSrc.includes('statusInfo.phase === "failed"'));
 assert.ok(resultSrc.includes("refreshBuyerPurchaseState"));
 
 const successSrc = fs.readFileSync(
@@ -102,9 +97,7 @@ assert.ok(ownerProfileSrc.includes('title="Active Plan"'));
 
 assert.ok(confirmSrc.includes('title="Active Plan"'));
 assert.ok(confirmSrc.includes('confirmText="Got it"'));
-assert.ok(paymentSrc.includes('title="Active Plan"'));
-assert.ok(paymentSrc.includes('confirmText="Got it"'));
-assert.ok(paymentSrc.includes("formatActiveOwnerPlanMessage"));
+assert.ok(confirmSrc.includes("formatActiveOwnerPlanMessage"));
 
 const ownerCtxSrc = fs.readFileSync(
   path.join(root, "src/features/owner/context/OwnerContext.js"),

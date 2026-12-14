@@ -1,11 +1,9 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
   StatusBar,
-  TextInput,
-  TouchableOpacity,
   Alert,
 } from "react-native";
 import { ScrollView } from "../../../shared/components/KeyboardSafe.js";
@@ -15,14 +13,23 @@ import PaymentFooter from "../../../shared/components/PaymentFooter.js";
 import {
   Crown,
   Check,
-  Tag,
   ShieldCheck,
   CheckCircle2,
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
+import { useRequireAuth } from "../../auth/useRequireAuth.js";
+import {
+  createCCAvenueCheckout,
+  formatCCAvenueCheckoutError,
+  getCCAvenueReturnUrl,
+  loadPendingCCAvenueCheckout,
+  prepareDirectCCAvenueCheckoutParams,
+  savePendingCCAvenueCheckout,
+  shouldOfferPendingCheckoutResume,
+} from "../../../shared/api/ccaAvenue.js";
 
 export default function AgentPlanConfirmScreen({ route, navigation }) {
-  const plan = route?.params?.plan || {
+  const rawPlan = route?.params?.plan || {
     id: "agent-pro",
     name: "Dealer Pro Plan",
     locationLimit: 10,
@@ -30,37 +37,112 @@ export default function AgentPlanConfirmScreen({ route, navigation }) {
     priceNumeric: 6999,
     validity: "1 Month",
   };
+  const plan = { ...rawPlan, kind: rawPlan?.kind || "dealer" };
 
-  const selectedLocalities = route?.params?.selectedLocalities || [];
+  const selectedLocalities =
+    route?.params?.selectedLocalities || plan?.localities || [];
+  const groupIds = Array.isArray(plan?.groupIds)
+    ? plan.groupIds
+    : Array.isArray(route?.params?.groupIds)
+      ? route.params.groupIds
+      : [];
 
-  const [couponCode, setCouponCode] = useState("");
-  const [discount, setDiscount] = useState(0);
-  const [couponApplied, setCouponApplied] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const payInFlightRef = useRef(false);
+  const idempotencyKeyRef = useRef(
+    route?.params?.idempotencyKey || `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  );
 
-  const basePrice = plan.priceNumeric || 6999;
-  const totalAmount = Math.max(0, basePrice - discount);
+  const basePrice =
+    plan.totalPricePaise != null
+      ? Number(plan.totalPricePaise) / 100
+      : plan.priceNumeric || (parseInt(String(plan.price || "").replace(/[^0-9]/g, ""), 10) || 6999);
+  const totalAmount = basePrice;
 
-  const handleApplyCoupon = () => {
-    const code = couponCode.trim().toUpperCase();
-    if (code === "RESTAMP" || code === "AGENT500" || code === "PROMO") {
-      setDiscount(500);
-      setCouponApplied(true);
-    } else {
-      setDiscount(0);
-      setCouponApplied(false);
+  const requireAuth = useRequireAuth(navigation);
+
+  const startDealerCCAvenueCheckout = async ({ skipPendingCheck = false } = {}) => {
+    if (isSubmitting || payInFlightRef.current) return;
+
+    let prepared;
+    try {
+      prepared = prepareDirectCCAvenueCheckoutParams({
+        plan: { ...plan, groupIds },
+        localities: selectedLocalities,
+        totalAmount,
+        formattedAmount: `₹${totalAmount.toLocaleString("en-IN")}`,
+        returnUrl: getCCAvenueReturnUrl(),
+      });
+    } catch (validationErr) {
       Alert.alert(
-        "Invalid Code",
-        "Please enter a valid coupon code like RESTAMP or AGENT500.",
+        "Selection required",
+        validationErr?.message || "Please review your selected Dealer package and try again."
       );
+      return;
+    }
+
+    const { checkoutRequest, buildPendingMeta, buildPendingStorageRecord } = prepared;
+
+    if (!skipPendingCheck) {
+      const pending = await loadPendingCCAvenueCheckout().catch(() => null);
+      if (shouldOfferPendingCheckoutResume(pending, checkoutRequest)) {
+        Alert.alert(
+          "Payment in progress",
+          "You started a CCAvenue payment a few minutes ago. Check its status before paying again.",
+          [
+            {
+              text: "Check status",
+              onPress: () => navigation.navigate("CCAvenueResult", { orderId: pending.order_id }),
+            },
+            {
+              text: "Pay again",
+              style: "destructive",
+              onPress: () => startDealerCCAvenueCheckout({ skipPendingCheck: true }),
+            },
+          ]
+        );
+        return;
+      }
+    } else {
+      idempotencyKeyRef.current = `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    payInFlightRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const checkout = await createCCAvenueCheckout({
+        ...checkoutRequest,
+        idempotencyKey: idempotencyKeyRef.current,
+      });
+      idempotencyKeyRef.current = `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+      const pendingMeta = buildPendingMeta(checkout);
+      await savePendingCCAvenueCheckout(buildPendingStorageRecord(checkout));
+
+      navigation.navigate("CCAvenueCheckout", {
+        checkout,
+        pendingMeta,
+        checkoutRequest,
+      });
+    } catch (err) {
+      if (err?.status === 401) {
+        Alert.alert("Session expired", "Your login has expired. Log in again to complete your purchase.", [
+          { text: "Cancel", style: "cancel" },
+          { text: "Log in", onPress: () => requireAuth(() => startDealerCCAvenueCheckout({ skipPendingCheck: true })) },
+        ]);
+      } else {
+        Alert.alert("CCAvenue Checkout Failed", formatCCAvenueCheckoutError(err));
+      }
+    } finally {
+      payInFlightRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
   const handleProceedToPayment = () => {
-    navigation.navigate("AgentPayment", {
-      plan,
-      selectedLocalities,
-      totalAmount,
-      formattedAmount: `₹${totalAmount.toLocaleString("en-IN")}`,
+    if (isSubmitting || payInFlightRef.current) return;
+    requireAuth(() => {
+      void startDealerCCAvenueCheckout();
     });
   };
 
@@ -143,66 +225,13 @@ export default function AgentPlanConfirmScreen({ route, navigation }) {
           </View>
         </View>
 
-        {/* CARD 2: PROMO CODE ENTRY */}
-        <View style={styles.promoCard}>
-          <View style={styles.promoInputRow}>
-            <Tag size={18} color="#64748B" style={{ marginRight: 10 }} />
-            <TextInput
-              style={styles.promoInput}
-              placeholder="Enter Promo Code (e.g. RESTAMP)"
-              placeholderTextColor="#94A3B8"
-              value={couponCode}
-              underlineColorAndroid="transparent"
-              onChangeText={(text) => {
-                setCouponCode(text);
-                if (couponApplied) setCouponApplied(false);
-              }}
-              autoCapitalize="characters"
-            />
-            <TouchableOpacity
-              style={[
-                styles.applyPillBtn,
-                couponApplied && styles.applyPillBtnActive,
-              ]}
-              onPress={handleApplyCoupon}
-              activeOpacity={0.8}
-            >
-              <Text
-                style={[
-                  styles.applyPillBtnText,
-                  couponApplied && styles.applyPillBtnTextActive,
-                ]}
-              >
-                {couponApplied ? "Applied" : "Apply"}
-              </Text>
-            </TouchableOpacity>
-          </View>
-          {couponApplied && (
-            <Text style={styles.promoSuccessText}>
-              Promo code applied successfully! ₹{discount}.00 saved.
-            </Text>
-          )}
-        </View>
-
-        {/* CARD 3: ORDER SUMMARY */}
+        {/* CARD 2: ORDER SUMMARY */}
         <View style={styles.summaryCard}>
           <Text style={styles.summaryTitle}>Order Summary</Text>
 
           <View style={styles.summaryRow}>
             <Text style={styles.summaryKey}>Order Amount</Text>
             <Text style={styles.summaryVal}>₹{basePrice.toFixed(2)}</Text>
-          </View>
-
-          <View style={styles.summaryRow}>
-            <Text style={styles.summaryKey}>Promo-code</Text>
-            <Text
-              style={[
-                styles.summaryVal,
-                { color: discount > 0 ? "#16A34A" : "#111111" },
-              ]}
-            >
-              {discount > 0 ? `-₹${discount.toFixed(2)}` : "₹0.00"}
-            </Text>
           </View>
 
           <View style={styles.summaryRow}>
@@ -243,7 +272,12 @@ export default function AgentPlanConfirmScreen({ route, navigation }) {
         <View style={{ height: 24 }} />
       </ScrollView>
 
-      <PaymentFooter primaryLabel="Proceed to Payment" onPrimary={handleProceedToPayment} />
+      <PaymentFooter
+        primaryLabel="Proceed to Payment"
+        onPrimary={handleProceedToPayment}
+        loading={isSubmitting}
+        disabled={isSubmitting}
+      />
     </SafeAreaView>
   );
 }
@@ -322,54 +356,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#334155",
     fontWeight: "400",
-  },
-  promoCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 14,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: "#EEF2F6",
-  },
-  promoInputRow: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  promoInput: {
-    flex: 1,
-    fontSize: 13,
-    color: "#111111",
-    fontWeight: "500",
-    outlineStyle: "none",
-    outlineWidth: 0,
-    outlineColor: "transparent",
-  },
-  applyPillBtn: {
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 16,
-  },
-  applyPillBtnActive: {
-    backgroundColor: "#2563EB",
-    borderColor: "#2563EB",
-  },
-  applyPillBtnText: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: "#111111",
-  },
-  applyPillBtnTextActive: {
-    color: "#FFFFFF",
-  },
-  promoSuccessText: {
-    fontSize: 11,
-    color: "#16A34A",
-    fontWeight: "500",
-    marginTop: 8,
-    marginLeft: 28,
   },
   summaryCard: {
     backgroundColor: "#FFFFFF",

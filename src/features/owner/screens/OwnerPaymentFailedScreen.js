@@ -17,16 +17,14 @@ export default function OwnerPaymentFailedScreen({ route, navigation }) {
   const formattedAmount = route?.params?.formattedAmount;
 
   const handleRetry = () => {
-    navigation.navigate("OwnerPayment", {
+    navigation.navigate("OwnerPlanConfirm", {
       plan,
-      totalAmount,
-      formattedAmount,
     });
   };
 
   // "Change Plan" and the header back button both return to the plan list.
   const handleChangePlan = () => {
-    navigation.navigate("OwnerPlans");
+    navigation.navigate("RolePlans", { lockedTab: plan?.kind || "owner" });
   };
 
   return (

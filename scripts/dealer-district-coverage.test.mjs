@@ -179,10 +179,10 @@ check("25. Purchased PIN groups load from /broker/purchased-locations with activ
   purchased.active_count === 1 && purchased.active[0].pincode === "600042" &&
   purchased.expired_count === 1 && purchased.expired[0].pincode === "600020");
 const menuSrc = src("features/buyer/screens/MenuScreen.js");
-const paySrc = src("features/owner/screens/OwnerPaymentScreen.js");
-check("26. Plans -> confirm -> payment carry groupIds (never areaIds) for Dealers",
+const ccaSrc = src("shared/api/ccaAvenue.js");
+check("26. Plans -> confirm -> direct checkout carry groupIds (never areaIds) for Dealers",
   menuSrc.includes("groupIds: plan.groupIds") && picker.includes("groupIds: selectedGroups.map((g) => g.id)") &&
-  paySrc.includes("const groupIds = Array.isArray(plan?.groupIds)") && !/areaIds/.test(paySrc));
+  ccaSrc.includes("const groupIds = isDealer && Array.isArray(plan?.groupIds)") && !/areaIds/.test(ccaSrc));
 const nav = src("shared/navigation/AppNavigator.js");
 check("27. Retired Agent selector routes redirect cleanly to canonical Dealer PIN plans",
   nav.includes('features/dealer/screens/DealerAreaPlansRedirectScreen.js') &&
