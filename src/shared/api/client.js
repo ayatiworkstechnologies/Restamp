@@ -322,11 +322,24 @@ async function authedFetch(url, options = {}) {
   const defaultHeaders = isMultipart
     ? { Accept: "application/json" }
     : { Accept: "application/json", "Content-Type": "application/json" };
-  const headers = {
+  const rawHeaders = {
     ...defaultHeaders,
     ...(await authHeaders()),
     ...(fetchOptions.headers || {}),
   };
+  const headers = {};
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    if (value === undefined || value === null) continue;
+    if (typeof value === "object") {
+      throw new ApiError(
+        "config",
+        0,
+        `Invalid header "${key}" for ${url}.`,
+        `Invalid request header "${key}".`
+      );
+    }
+    headers[key] = String(value);
+  }
   let response;
   try {
     response = await fetchWithTimeout(url, { ...fetchOptions, headers });

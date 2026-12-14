@@ -48,6 +48,7 @@ import { subscribeBuyerPlan } from "../../../shared/api/buyerPlans.js";
 import { openRazorpayCheckout } from "../../../shared/api/razorpay.js";
 import {
   createCCAvenueCheckout,
+  formatCCAvenueCheckoutError,
   getCCAvenueReturnUrl,
   loadPendingCCAvenueCheckout,
   savePendingCCAvenueCheckout,
@@ -217,7 +218,7 @@ export default function OwnerPaymentScreen({ route, navigation }) {
       } else {
         Alert.alert(
           "CCAvenue Checkout Failed",
-          err?.message || "Unable to initiate CCAvenue checkout right now. Please try again."
+          formatCCAvenueCheckoutError(err)
         );
       }
     } finally {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,8 @@ import {
   buildCCAvenueCheckoutPayload,
   classifyCheckoutNavigation,
   clearPendingCCAvenueCheckout,
+  createCCAvenueCheckout,
+  formatCCAvenueCheckoutError,
   inferCCAvenueKindFromPlanCode,
   isCCAvenueReturnUrl,
   loadPendingCCAvenueCheckout,
@@ -18,6 +21,19 @@ import {
   resolveCCAvenuePlanCode,
   savePendingCCAvenueCheckout,
 } from "../src/shared/api/ccaAvenue.js";
+import { API_BASE_URL, ApiError, setAuthToken } from "../src/shared/api/client.js";
+
+if (!API_BASE_URL && !process.env.__CCAVENUE_TEST_REEXEC) {
+  execFileSync(process.execPath, [fileURLToPath(import.meta.url)], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      EXPO_PUBLIC_API_BASE_URL: "https://api.restamp.in",
+      __CCAVENUE_TEST_REEXEC: "1",
+    },
+  });
+  process.exit(0);
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -251,5 +267,99 @@ assert.match(ownerPaySrc, /checkoutRequest,/);
 const buyerPlansSrc = read("src/features/buyer/screens/BuyerPlansScreen.js");
 assert.match(buyerPlansSrc, /kind:\s*"buyer"/);
 assert.match(buyerPlansSrc, /OwnerPlanConfirm/);
+
+// 10. createCCAvenueCheckout sends flat string headers + Authorization + Idempotency-Key (never nested { auth, headers })
+{
+  const prevFetch = globalThis.fetch;
+  const prevBase = process.env.EXPO_PUBLIC_API_BASE_URL;
+  process.env.EXPO_PUBLIC_API_BASE_URL = "https://api.restamp.in";
+  setAuthToken("test_jwt_token_123");
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    for (const [k, v] of Object.entries(init?.headers || {})) {
+      assert.equal(typeof v, "string", `Header ${k} must be a string, got ${typeof v}`);
+    }
+    assert.equal("auth" in (init?.headers || {}), false, "headers must not contain boolean auth");
+    assert.equal("headers" in (init?.headers || {}), false, "headers must not contain nested headers object");
+    return new Response(
+      JSON.stringify({
+        payment_id: 42,
+        provider: "cca_avenue",
+        transaction_url: "https://secure.ccavenue.com/transaction/transaction.do?command=initiateTransaction",
+        access_code: "AVTEST123",
+        enc_request: "deadbeef",
+        order_id: "RST_42_TEST",
+        amount_paise: 99900,
+        currency: "INR",
+        plan: { code: "RESTAMP_OWNER_SUPER", name: "Owner Super" },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+  try {
+    const res = await createCCAvenueCheckout({
+      kind: "owner",
+      code: "owner-super",
+      idempotencyKey: "idem-key-1",
+    });
+    assert.equal(res.order_id, "RST_42_TEST");
+    assert.equal(captured.url, "https://api.restamp.in/payments/cca-avenue/checkout");
+    assert.equal(captured.init.method, "POST");
+    assert.equal(captured.init.headers.Authorization, "Bearer test_jwt_token_123");
+    assert.equal(captured.init.headers["Idempotency-Key"], "idem-key-1");
+    assert.ok(captured.init.headers["X-Request-Id"]?.startsWith("ccav_"));
+  } finally {
+    globalThis.fetch = prevFetch;
+    setAuthToken(null);
+    if (prevBase === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    else process.env.EXPO_PUBLIC_API_BASE_URL = prevBase;
+  }
+}
+
+// 11. Incomplete gateway payload throws ApiError("gateway", 502) and formats cleanly
+{
+  const prevFetch = globalThis.fetch;
+  const prevBase = process.env.EXPO_PUBLIC_API_BASE_URL;
+  process.env.EXPO_PUBLIC_API_BASE_URL = "https://api.restamp.in";
+  setAuthToken("test_jwt_token_123");
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({ payment_id: 43, order_id: "RST_43", transaction_url: "" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  try {
+    await assert.rejects(
+      () => createCCAvenueCheckout({ kind: "buyer", code: "RESTAMP_BUYER_PLUS" }),
+      (err) => err instanceof ApiError && err.kind === "gateway" && err.status === 502
+    );
+  } finally {
+    globalThis.fetch = prevFetch;
+    setAuthToken(null);
+    if (prevBase === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    else process.env.EXPO_PUBLIC_API_BASE_URL = prevBase;
+  }
+}
+
+// 12. Error formatter distinguishes offline, auth, validation, server, and gateway errors
+assert.match(formatCCAvenueCheckoutError(new ApiError("offline", 0)), /Unable to connect to Restamp server/);
+assert.match(formatCCAvenueCheckoutError(new ApiError("timeout", 0)), /Unable to connect to Restamp server/);
+assert.equal(formatCCAvenueCheckoutError(new ApiError("login", 401)), "Please log in again.");
+assert.equal(
+  formatCCAvenueCheckoutError(new ApiError("validation", 422, "Invalid PIN group")),
+  "Invalid PIN group"
+);
+assert.equal(
+  formatCCAvenueCheckoutError(new ApiError("validation", 400)),
+  "Checkout request could not be processed."
+);
+assert.equal(
+  formatCCAvenueCheckoutError(new ApiError("retry", 500)),
+  "Payment initiation failed. Please try again."
+);
+assert.equal(
+  formatCCAvenueCheckoutError(new ApiError("gateway", 502)),
+  "Unable to open payment gateway. Please try again."
+);
 
 console.log("ccavenue-android.test.mjs: all assertions passed");

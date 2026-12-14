@@ -1,4 +1,4 @@
-import { apiGetAuth, apiPost } from "./client.js";
+import { ApiError, apiGetAuth, apiPost } from "./client.js";
 
 const OWNER_CODES = {
   "owner-super": "RESTAMP_OWNER_SUPER",
@@ -113,6 +113,41 @@ export function buildCCAvenueCheckoutPayload({
   return payload;
 }
 
+function createCorrelationId() {
+  return `ccav_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function formatCCAvenueCheckoutError(err) {
+  const kind = err?.kind;
+  const status = Number(err?.status || 0);
+  const detail =
+    typeof err?.detail === "string" && err.detail.trim()
+      ? err.detail.trim()
+      : typeof err?.data?.message === "string" && err.data.message.trim()
+        ? err.data.message.trim()
+        : null;
+
+  if (kind === "offline" || kind === "timeout") {
+    return "Unable to connect to Restamp server. Please check your internet connection and try again.";
+  }
+  if (status === 401 || kind === "login") {
+    return "Please log in again.";
+  }
+  if (kind === "gateway") {
+    return "Unable to open payment gateway. Please try again.";
+  }
+  if (status === 400 || status === 422 || status === 403 || status === 404 || kind === "validation" || kind === "denied" || kind === "missing") {
+    return detail || "Checkout request could not be processed.";
+  }
+  if (status >= 500 || kind === "retry") {
+    return "Payment initiation failed. Please try again.";
+  }
+  if (kind === "config") {
+    return "Checkout request could not be processed.";
+  }
+  return detail || err?.message || "Payment initiation failed. Please try again.";
+}
+
 export async function createCCAvenueCheckout({
   kind,
   code,
@@ -122,6 +157,8 @@ export async function createCCAvenueCheckout({
   returnUrl,
   idempotencyKey,
 } = {}) {
+  const endpoint = "/payments/cca-avenue/checkout";
+  const correlationId = createCorrelationId();
   const payload = buildCCAvenueCheckoutPayload({
     kind,
     code,
@@ -130,11 +167,56 @@ export async function createCCAvenueCheckout({
     durationDays,
     returnUrl,
   });
-  const headers = idempotencyKey ? { "Idempotency-Key": String(idempotencyKey) } : undefined;
-  return apiPost("/payments/cca-avenue/checkout", payload, {
-    auth: true,
-    ...(headers ? { headers } : {}),
+  const extraHeaders = {
+    "X-Request-Id": correlationId,
+    ...(idempotencyKey ? { "Idempotency-Key": String(idempotencyKey) } : {}),
+  };
+
+  let checkout;
+  try {
+    checkout = await apiPost(endpoint, payload, extraHeaders);
+  } catch (err) {
+    console.warn("[CCAvenueCheckout] request_failed", {
+      endpoint,
+      correlationId,
+      status: Number(err?.status || 0),
+      category: err?.kind || "unknown",
+      validation: "request_error",
+    });
+    throw err;
+  }
+
+  const hasTransactionUrl = Boolean(String(checkout?.transaction_url || "").trim());
+  const hasAccessCode = Boolean(String(checkout?.access_code || "").trim());
+  const hasEncRequest = Boolean(String(checkout?.enc_request || "").trim());
+  if (!hasTransactionUrl || !hasAccessCode || !hasEncRequest) {
+    console.warn("[CCAvenueCheckout] invalid_gateway_response", {
+      endpoint,
+      correlationId,
+      status: 200,
+      category: "gateway",
+      validation: "missing_gateway_fields",
+      hasTransactionUrl,
+      hasAccessCode,
+      hasEncRequest,
+    });
+    throw new ApiError(
+      "gateway",
+      502,
+      "Unable to open payment gateway.",
+      "Unable to open payment gateway."
+    );
+  }
+
+  console.info("[CCAvenueCheckout] ok", {
+    endpoint,
+    correlationId,
+    status: 200,
+    category: "ok",
+    validation: "valid",
+    orderId: checkout?.order_id || null,
   });
+  return checkout;
 }
 
 export async function fetchCCAvenuePaymentStatus({ ref, orderId } = {}) {

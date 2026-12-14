@@ -19,6 +19,7 @@ import {
   buildCCAvenueAutoPostHtml,
   classifyCheckoutNavigation,
   createCCAvenueCheckout,
+  formatCCAvenueCheckoutError,
   savePendingCCAvenueCheckout,
   submitWebCCAvenueForm,
 } from "../../../shared/api/ccaAvenue.js";
@@ -219,7 +220,7 @@ export default function CCAvenueCheckoutScreen({ route, navigation }) {
               setWebViewLoading(true);
               setWebViewKey((k) => k + 1);
             } catch (err) {
-              setWebViewError(err?.message || "Could not start a new payment. Please check status first.");
+              setWebViewError(formatCCAvenueCheckoutError(err));
             } finally {
               setRecreating(false);
             }

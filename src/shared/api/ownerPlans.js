@@ -175,7 +175,7 @@ export function formatActiveOwnerPlanMessage(remainingCredits, serverMessage = n
  */
 export async function fetchDealerPlan() {
   const [st, caps] = await Promise.all([fetchAgentPlan(), fetchCapabilities()]);
-  if (!st || !st.has_plan || (caps && !caps.dealer && caps.poster_type && caps.poster_type !== "BROKER")) return null;
+  if (!st || !st.has_plan || (caps && caps.dealer === false)) return null;
   const pricePaise = st.total_price_paise ?? st.price_paise ?? null;
   return {
     active: true,

@@ -25,7 +25,7 @@ import {
 import COLORS from "../../../shared/constants/colors.js";
 import StatusSheet from "../../../shared/components/StatusSheet.js";
 import { useAgent } from "../context/DealerAreaContext.js";
-import { createCCAvenueCheckout, getCCAvenueReturnUrl, savePendingCCAvenueCheckout } from "../../../shared/api/payments.js";
+import { createCCAvenueCheckout, formatCCAvenueCheckoutError, getCCAvenueReturnUrl, savePendingCCAvenueCheckout } from "../../../shared/api/ccaAvenue.js";
 
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 
@@ -137,11 +137,10 @@ export default function AgentPaymentScreen({ route, navigation }) {
       .catch((e) => {
         setSheetStatus(null);
         const status = e?.status;
-        const detail = typeof e?.detail === "string" ? e.detail : null;
         if (status === 401 || e?.kind === "login") {
           promptRelogin();
         } else {
-          Alert.alert("CCAvenue Checkout Failed", detail || e?.message || "Unable to start CCAvenue checkout.");
+          Alert.alert("CCAvenue Checkout Failed", formatCCAvenueCheckoutError(e));
         }
       })
       .finally(() => setIsProcessing(false));

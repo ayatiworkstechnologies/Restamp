@@ -97,13 +97,22 @@ export const ROLE_OPTION_META = {
  */
 export function resolveSwitchAccountState(user) {
   const currentRole = normalizeRoleCode(user?.role);
+  const caps = user?.capabilities && typeof user.capabilities === "object" ? user.capabilities : null;
   const rawAvail =
-    Array.isArray(user?.available_roles) && user.available_roles.length > 0
+    Array.isArray(caps?.switchable_roles) && caps.switchable_roles.length > 0
+      ? caps.switchable_roles
+      : Array.isArray(user?.available_roles) && user.available_roles.length > 0
       ? user.available_roles
-      : Array.isArray(user?.capabilities?.available_roles) && user.capabilities.available_roles.length > 0
-      ? user.capabilities.available_roles
+      : Array.isArray(caps?.available_roles) && caps.available_roles.length > 0
+      ? caps.available_roles
       : null;
-  const availableRoles = normalizeAvailableRoles(rawAvail, currentRole);
+  const seeded = [
+    ...(caps?.buyer === false ? [] : ["BUYER"]),
+    ...(Array.isArray(rawAvail) ? rawAvail : []),
+    ...(caps?.owner === true ? ["OWNER"] : []),
+    ...(caps?.dealer === true ? ["BROKER"] : []),
+  ];
+  const availableRoles = normalizeAvailableRoles(seeded, currentRole);
   const defaultRole =
     currentRole && availableRoles.includes(currentRole) ? currentRole : availableRoles[0] || "BUYER";
   return {
