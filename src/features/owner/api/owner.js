@@ -733,7 +733,8 @@ export function normalizeUploadFile({ name, type, size, uri } = {}) {
   if (typeof size === "number" && Number.isFinite(size) && size > MAX_UPLOAD_BYTES) {
     throw new Error("Image exceeds the 10 MB limit.");
   }
-  const declared = typeof type === "string" && type.trim() !== "" ? type.split(";")[0].trim().toLowerCase() : "";
+  const rawDeclared = typeof type === "string" && type.trim() !== "" ? type.split(";")[0].trim().toLowerCase() : "";
+  const declared = rawDeclared === "image/jpg" || rawDeclared === "image/pjpeg" ? "image/jpeg" : rawDeclared;
   const dot = cleanName ? cleanName.lastIndexOf(".") : -1;
   let ext = dot >= 0 ? cleanName.slice(dot).toLowerCase() : "";
   if (!cleanName && !ext && uri) {
@@ -747,6 +748,9 @@ export function normalizeUploadFile({ name, type, size, uri } = {}) {
         ? `Unsupported image format (${ext}). Please choose a JPG, PNG, or WebP photo.`
         : "Photo is missing a file extension. Please choose a JPG, PNG, or WebP photo."
     );
+  }
+  if (declared === "image/heic" || declared === "image/heif") {
+    throw new Error(`Unsupported image format (.${declared.split("/")[1]}). Please choose a JPG, PNG, or WebP photo.`);
   }
   // Consistent pair wins; missing MIME derives from extension; conflicting
   // MIME normalizes to the extension (bytes untouched either way).
@@ -795,17 +799,43 @@ export async function toUploadableFile({ uri, name, type }) {
   return new File([blob], name, { type: type || blob.type || "image/jpeg" });
 }
 
+const TRANSIENT_UPLOAD_RETRY_COUNT = 2;
+let uploadRetryDelayMs = 800;
+export function __setUploadRetryDelayMs(ms) {
+  uploadRetryDelayMs = ms;
+}
+
+function isTransientUploadFailure(e) {
+  if (!e) return false;
+  if (e.kind === "local_uri" || e.kind === "login" || e.kind === "denied" || e.kind === "validation" || e.kind === "missing" || e.kind === "config") {
+    return false;
+  }
+  const s = Number(e.status || 0);
+  if (s === 400 || s === 401 || s === 403 || s === 404 || s === 413 || s === 422) {
+    return false;
+  }
+  return e.kind === "timeout" || e.kind === "offline" || s === 408 || s === 429 || (s >= 500 && s < 600) || e.kind === "retry";
+}
+
+function safeUploadFilenameForLog(name) {
+  const raw = String(name || "").replace(/\\/g, "/").split("/").pop() || "<unnamed>";
+  return raw.slice(0, 80);
+}
+
 /**
  * Upload one picked image file to an existing owner listing.
  * Uses multipart/form-data with the current auth token (same session as
  * createOwnerListing). Returns the server PhotoUploadOut
  * ({id, url, category, mime_type, byte_size, order_index, is_cover}).
+ * Automatically retries transient network/timeout/5xx errors using the same
+ * idempotent client_upload_id so partial network drops never duplicate photos.
  * Throws ApiError-compatible Error with `status` on HTTP failures.
  */
 export async function uploadListingPhoto(
   listingId,
   { uri, name, type, size, category, clientUploadId, verifyUri, retryDiagnostics = false }
 ) {
+  const endpoint = `/owner/listings/${listingId}/photos`;
   let effectiveUri = uri;
   let effectiveSize = size;
   if (typeof verifyUri === "function") {
@@ -814,67 +844,95 @@ export async function uploadListingPhoto(
     if (verified && typeof verified.size === "number") effectiveSize = verified.size;
   }
   const file = normalizeUploadFile({ name, type, size: effectiveSize, uri: effectiveUri });
-  const form = new FormData();
   const filePart = await toUploadableFile({ uri: effectiveUri, name: file.name, type: file.type });
-  form.append("file", filePart);
-  if (category) form.append("category", category);
-  // Stable per-photo key: a retry after a lost response returns the photo
-  // already stored (replayed) instead of saving it twice.
   const key = uploadKeyFor(clientUploadId);
-  if (key) form.append("client_upload_id", key);
+  const safeFilename = safeUploadFilenameForLog(file.name);
+
+  const buildForm = () => {
+    const form = new FormData();
+    form.append("file", filePart);
+    if (category) form.append("category", category);
+    // Stable per-photo key: a retry after a lost response returns the photo
+    // already stored (replayed) instead of saving it twice.
+    if (key) form.append("client_upload_id", key);
+    return form;
+  };
+
   if (retryDiagnostics) {
     console.log("[PHOTO_RETRY] FormData prepared", {
       listingId,
-      name: file.name,
+      endpoint,
+      name: safeFilename,
       type: file.type,
       size: effectiveSize ?? null,
       category: category || null,
       clientUploadId: key,
     });
-    console.log("[PHOTO_RETRY] Upload request starting", {
-      listingId,
-      clientUploadId: key,
-      name: file.name,
-    });
   }
-  try {
-    const res = await apiUploadAuth(`/owner/listings/${listingId}/photos`, form);
+
+  let lastError = null;
+  for (let attempt = 1; attempt <= 1 + TRANSIENT_UPLOAD_RETRY_COUNT; attempt += 1) {
     if (retryDiagnostics) {
-      console.log("[PHOTO_RETRY] Upload response", {
+      console.log("[PHOTO_RETRY] Upload request starting", {
         listingId,
-        ok: true,
-        status: 201,
-        photoId: res?.id ?? null,
-        hasUrl: Boolean(res && res.url),
+        endpoint,
+        clientUploadId: key,
+        name: safeFilename,
+        attempt,
       });
     }
-    return res && res.url ? { ...res, url: resolveOwnerMediaUrl(res.url) } : res;
-  } catch (e) {
-    if (retryDiagnostics) {
+    try {
+      const res = await apiUploadAuth(endpoint, buildForm());
+      if (retryDiagnostics) {
+        console.log("[PHOTO_RETRY] Upload response", {
+          listingId,
+          endpoint,
+          ok: true,
+          status: res?.replayed ? 200 : 201,
+          photoId: res?.id ?? null,
+          hasUrl: Boolean(res && res.url),
+          attempt,
+        });
+      }
+      return res && res.url ? { ...res, url: resolveOwnerMediaUrl(res.url) } : res;
+    } catch (e) {
+      lastError = e;
+      const canRetry =
+        attempt <= TRANSIENT_UPLOAD_RETRY_COUNT && isTransientUploadFailure(e);
       console.warn("[PHOTO_RETRY] Upload response", {
         listingId,
+        endpoint,
+        filename: safeFilename,
         ok: false,
         status: e?.status ?? 0,
         kind: e?.kind || "retry",
         message: e?.detail || e?.message || "Upload failed",
+        attempt,
+        willRetry: canRetry,
       });
+      if (!canRetry) break;
+      if (uploadRetryDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, uploadRetryDelayMs * attempt));
+      }
     }
-    if (e && (e.kind === "timeout" || e.kind === "offline" || e.kind === "local_uri")) {
-      throw e;
-    }
-    const err = new Error(
-      (e && e.detail) || (e && e.message) || `Photo upload failed (${(e && e.status) || 0}).`
-    );
-    err.kind =
-      e?.status === 401
-        ? "login"
-        : e?.status === 403
-          ? "denied"
-          : (e?.kind || "retry");
-    err.status = e?.status ?? 0;
-    err.detail = e?.detail;
-    throw err;
   }
+
+  const e = lastError;
+  if (e && (e.kind === "timeout" || e.kind === "offline" || e.kind === "local_uri")) {
+    throw e;
+  }
+  const err = new Error(
+    (e && e.detail) || (e && e.message) || `Photo upload failed (${(e && e.status) || 0}).`
+  );
+  err.kind =
+    e?.status === 401
+      ? "login"
+      : e?.status === 403
+        ? "denied"
+        : (e?.kind || "retry");
+  err.status = e?.status ?? 0;
+  err.detail = e?.detail;
+  throw err;
 }
 
 /**

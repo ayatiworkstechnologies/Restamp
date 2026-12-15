@@ -13,5 +13,6 @@ export function getNativePhotoFs() {
     copyAsync: LegacyFileSystem.copyAsync,
     makeDirectoryAsync: LegacyFileSystem.makeDirectoryAsync,
     deleteAsync: LegacyFileSystem.deleteAsync,
+    readAsStringAsync: LegacyFileSystem.readAsStringAsync,
   };
 }

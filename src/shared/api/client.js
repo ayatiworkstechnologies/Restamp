@@ -64,6 +64,7 @@ export class ApiError extends Error {
  * only our own timer maps to "timeout"; a caller abort rethrows untouched.
  */
 export const REQUEST_TIMEOUT_MS = 25000;
+export const UPLOAD_TIMEOUT_MS = 90000;
 
 // Test-only override for the timeout above (plain-node suites cannot wait
 // 25s). Production code never calls this.
@@ -76,7 +77,11 @@ function fetchWithTimeout(url, options = {}) {
   if (typeof AbortController === "undefined") {
     return fetch(url, options);
   }
-  const { signal: callerSignal, ...rest } = options;
+  const { signal: callerSignal, timeoutMs, ...rest } = options;
+  const effectiveTimeout =
+    typeof timeoutMs === "number" && timeoutMs > 0
+      ? Math.min(timeoutMs, requestTimeoutMs === REQUEST_TIMEOUT_MS ? timeoutMs : requestTimeoutMs)
+      : requestTimeoutMs;
   const controller = new AbortController();
   let timedOut = false;
   const onCallerAbort = () => controller.abort();
@@ -91,7 +96,7 @@ function fetchWithTimeout(url, options = {}) {
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, requestTimeoutMs);
+  }, effectiveTimeout);
   const done = () => {
     clearTimeout(timer);
     if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
@@ -132,7 +137,7 @@ function mapStatus(status) {
   if (status === 401) return "login";
   if (status === 403) return "denied";
   if (status === 404) return "missing";
-  if (status === 400 || status === 422) return "validation";
+  if (status === 400 || status === 413 || status === 422) return "validation";
   return "retry";
 }
 
@@ -317,7 +322,7 @@ function isCredentialAuthEndpoint(url) {
 }
 
 async function authedFetch(url, options = {}) {
-  const { _retriedAfterRefresh = false, isMultipart = false, ...fetchOptions } = options;
+  const { _retriedAfterRefresh = false, isMultipart = false, timeoutMs, ...fetchOptions } = options;
   const hasExplicitAuth = Boolean(fetchOptions.headers && fetchOptions.headers.Authorization);
   const defaultHeaders = isMultipart
     ? { Accept: "application/json" }
@@ -342,7 +347,7 @@ async function authedFetch(url, options = {}) {
   }
   let response;
   try {
-    response = await fetchWithTimeout(url, { ...fetchOptions, headers });
+    response = await fetchWithTimeout(url, { ...fetchOptions, timeoutMs, headers });
   } catch (e) {
     throw toNetworkError(e);
   }
@@ -367,6 +372,7 @@ async function authedFetch(url, options = {}) {
         return authedFetch(url, {
           ...fetchOptions,
           isMultipart,
+          timeoutMs,
           headers: nextHeaders,
           _retriedAfterRefresh: true,
         });
@@ -408,7 +414,10 @@ async function toHttpError(response) {
       serverData = body.detail;
     }
   } catch {
-    // Non-JSON (or empty) error body: no server reason to attach.
+    // Non-JSON (or empty) error body (e.g. Nginx 413/502/504 HTML response).
+  }
+  if (!serverDetail && response.status === 413) {
+    serverDetail = "Photo exceeds the server upload size limit.";
   }
   const err = new ApiError(
     mapStatus(response.status),
@@ -428,10 +437,11 @@ export async function apiPost(path, body, extraHeaders) {
   });
 }
 
-export async function apiUploadAuth(path, formData, extraHeaders) {
+export async function apiUploadAuth(path, formData, extraHeaders, timeoutMs = UPLOAD_TIMEOUT_MS) {
   return authedFetch(resolveEndpointUrl(path), {
     method: "POST",
     isMultipart: true,
+    timeoutMs,
     headers: extraHeaders,
     body: formData,
   });

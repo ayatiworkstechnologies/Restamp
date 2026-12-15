@@ -40,6 +40,128 @@ export function describePhotoUri(uri) {
   return `${scheme}://.../${tail}`;
 }
 
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function decodeBase64Prefix(b64, maxBytes = 16) {
+  if (typeof b64 !== "string" || !b64) return [];
+  const bytes = [];
+  let buf = 0;
+  let bits = 0;
+  for (let i = 0; i < b64.length && bytes.length < maxBytes; i += 1) {
+    const ch = b64[i];
+    if (ch === "=") break;
+    const val = BASE64_ALPHABET.indexOf(ch);
+    if (val === -1) continue;
+    buf = (buf << 6) | val;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buf >> bits) & 0xff);
+    }
+  }
+  return bytes;
+}
+
+/**
+ * Inspect leading file magic bytes (decoded from base64) to determine the true
+ * encoded image format (JPEG / PNG / WebP). Returns null when bytes are missing
+ * or do not match a supported format (e.g. unconverted HEIC ftypheic).
+ */
+export function detectImageMimeFromBase64(b64) {
+  const bytes = decodeBase64Prefix(b64, 16);
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mimeType: "image/jpeg", ext: ".jpg" };
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { mimeType: "image/png", ext: ".png" };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { mimeType: "image/webp", ext: ".webp" };
+  }
+  return null;
+}
+
+function extMatchesDetectedMime(fileName, detectedMime) {
+  if (typeof fileName !== "string") return false;
+  const m = /\.(jpe?g|png|webp)$/i.exec(fileName.split(/[?#]/)[0]);
+  if (!m) return false;
+  const e = m[1].toLowerCase();
+  if (detectedMime === "image/jpeg") return e === "jpg" || e === "jpeg";
+  if (detectedMime === "image/png") return e === "png";
+  if (detectedMime === "image/webp") return e === "webp";
+  return false;
+}
+
+function replaceOrAppendExt(fileName, ext, uri) {
+  const raw = typeof fileName === "string" && fileName.trim() ? fileName.trim() : "";
+  if (raw) {
+    const clean = raw.split(/[?#]/)[0];
+    const dot = clean.lastIndexOf(".");
+    const stem = dot > 0 ? clean.slice(0, dot) : clean;
+    return `${stem}${ext}`;
+  }
+  const uriTail = typeof uri === "string" ? uri.split(/[?#]/)[0].split("/").pop() || "" : "";
+  const dot = uriTail.lastIndexOf(".");
+  const stem = dot > 0 ? uriTail.slice(0, dot) : uriTail || `photo-${Date.now()}`;
+  return `${stem}${ext}`;
+}
+
+/**
+ * On Android, expo-image-picker's Bitmap compressor writes JPEG bytes even when
+ * outputFile is .webp, and preserves original .heic filename/mimeType even after
+ * transcoding to JPEG. Inspect the actual local file header via readAsStringAsync
+ * so filename extension and MIME type always match the encoded bytes on disk.
+ */
+export async function alignPhotoMetadataWithFileContent(
+  { uri, fileName, mimeType } = {},
+  { fs, os = "android" } = {}
+) {
+  if (os === "web" || !isNativeLocalPhotoUri(uri) || !fs || typeof fs.readAsStringAsync !== "function") {
+    return { fileName, mimeType, detectedMime: null, changed: false };
+  }
+  let headB64 = "";
+  try {
+    headB64 = await fs.readAsStringAsync(uri, { encoding: "base64", position: 0, length: 16 });
+  } catch {
+    return { fileName, mimeType, detectedMime: null, changed: false };
+  }
+  const detected = detectImageMimeFromBase64(headB64);
+  if (!detected) {
+    return { fileName, mimeType, detectedMime: null, changed: false };
+  }
+  const nextName = extMatchesDetectedMime(fileName, detected.mimeType)
+    ? fileName
+    : replaceOrAppendExt(fileName, detected.ext, uri);
+  const normCurrentMime = typeof mimeType === "string" ? mimeType.split(";")[0].trim().toLowerCase() : "";
+  const nextMime = detected.mimeType;
+  return {
+    fileName: nextName,
+    mimeType: nextMime,
+    detectedMime: detected.mimeType,
+    changed: nextName !== fileName || normCurrentMime !== nextMime,
+  };
+}
+
 function safeExtFrom(fileName, uri, mimeType) {
   const fromName = typeof fileName === "string" ? fileName.split(/[?#]/)[0] : "";
   const mName = /\.(jpe?g|png|webp)$/i.exec(fromName);
@@ -95,7 +217,11 @@ export async function persistPickedPhotoUri(
     if (typeof fs.makeDirectoryAsync === "function") {
       await fs.makeDirectoryAsync(targetDir, { intermediates: true });
     }
-    const ext = safeExtFrom(fileName, uri, mimeType);
+    const aligned = await alignPhotoMetadataWithFileContent(
+      { uri, fileName, mimeType },
+      { fs, os }
+    );
+    const ext = safeExtFrom(aligned.fileName, uri, aligned.mimeType);
     const destUri = `${targetDir}${safeIdSlug(photoId)}${ext}`;
     if (typeof fs.copyAsync === "function") {
       await fs.copyAsync({ from: uri, to: destUri });
@@ -187,7 +313,19 @@ export async function verifyOrRecoverUploadUri(
     throw err;
   }
 
-  return { accessible: true, uri: checkUri, size: actualSize, recovered };
+  const aligned = await alignPhotoMetadataWithFileContent(
+    { uri: checkUri, fileName, mimeType },
+    { fs, os }
+  );
+
+  return {
+    accessible: true,
+    uri: checkUri,
+    size: actualSize,
+    recovered,
+    fileName: aligned.fileName,
+    mimeType: aligned.mimeType,
+  };
 }
 
 /** Delete a managed local copy after successful upload or user removal. */

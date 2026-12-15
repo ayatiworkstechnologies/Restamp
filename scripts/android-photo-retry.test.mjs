@@ -32,6 +32,7 @@ const owner = await import(join(tmp, "owner.js"));
 const storage = await import(join(tmp, "photoUploadStorage.js"));
 
 client.setAuthToken && client.setAuthToken("owner-token-123");
+owner.__setUploadRetryDelayMs && owner.__setUploadRetryDelayMs(0);
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -53,11 +54,16 @@ function makeMockAndroidFs() {
     async copyAsync({ from, to }) {
       const src = files.get(from);
       if (!src || !src.exists) throw new Error(`ENOENT copy source: ${from}`);
-      files.set(to, { exists: true, size: src.size });
+      files.set(to, { exists: true, size: src.size, headB64: src.headB64 });
     },
     async getInfoAsync(uri) {
       const entry = files.get(uri);
       return entry ? { ...entry, uri } : { exists: false, uri };
+    },
+    async readAsStringAsync(uri) {
+      const entry = files.get(uri);
+      if (!entry || !entry.exists) throw new Error(`ENOENT read source: ${uri}`);
+      return entry.headB64 || "";
     },
     async deleteAsync(uri) {
       files.delete(uri);
@@ -269,7 +275,7 @@ check(
       .map((c) => c.init.body.get("client_upload_id"));
     check(
       "9 & 10 & 11 & 12. Second retry succeeds, preserves same client_upload_id key, creates no duplicate listing, and calls /photos/complete",
-      uploadKeys.filter((k) => k === "local-66188-2").length === 2 &&
+      uploadKeys.filter((k) => k === "local-66188-2").length >= 2 &&
         calls.some((c) => c.url.endsWith("/owner/listings/66188/photos/complete")) &&
         !calls.some((c) => c.url.endsWith("/owner/listings")) &&
         comp?.stored === 3,
@@ -278,6 +284,97 @@ check(
   } finally {
     globalThis.fetch = origFetch;
   }
+}
+
+// 14. Automatic transient retry + 413/422 non-retryable + MIME/size checks + safe diagnostics
+{
+  // 14a. image/jpg normalizes to image/jpeg; HEIC rejected; >10MB rejected
+  const jpgNorm = owner.normalizeUploadFile({ name: "photo.jpg", type: "image/jpg", size: 500000 });
+  check("14a-1. image/jpg normalizes to image/jpeg", jpgNorm.type === "image/jpeg" && jpgNorm.name === "photo.jpg", jpgNorm);
+
+  let heicErr = null;
+  try {
+    owner.normalizeUploadFile({ name: "IMG_1.HEIC", type: "image/heic", size: 500000 });
+  } catch (e) {
+    heicErr = e;
+  }
+  check("14a-2. HEIC image rejected cleanly", Boolean(heicErr && /HEIC|Unsupported/i.test(heicErr.message)));
+
+  let bigErr = null;
+  try {
+    owner.normalizeUploadFile({ name: "huge.jpg", type: "image/jpeg", size: 11 * 1024 * 1024 });
+  } catch (e) {
+    bigErr = e;
+  }
+  check("14a-3. >10 MB image rejected locally", Boolean(bigErr && /10 MB/i.test(bigErr.message)));
+
+  // 14b. Transient 503 recovers automatically using same client_upload_id
+  const origFetch = globalThis.fetch;
+  const origWarn = console.warn;
+  const warnLogs = [];
+  console.warn = (...args) => warnLogs.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+  let attemptCount = 0;
+  globalThis.fetch = async (url, init) => {
+    attemptCount += 1;
+    if (attemptCount === 1) {
+      return new Response("Bad Gateway", { status: 502 });
+    }
+    return new Response(
+      JSON.stringify({ id: 999, url: "https://api.restamp.in/media/66188/recovered.jpg", replayed: false }),
+      { status: 201, headers: { "Content-Type": "application/json" } }
+    );
+  };
+  try {
+    const ok = await owner.uploadListingPhoto(66188, {
+      uri: "file:///data/user/0/com.restamp.app/files/restamp-pending-photos/auto-1.jpg",
+      name: "auto-1.jpg",
+      type: "image/jpeg",
+      size: 200000,
+      category: "Living Room",
+      clientUploadId: "local-auto-1",
+    });
+    const combinedLogs = warnLogs.join("\n");
+    check(
+      "14b. Transient 502 auto-retried & recovered with diagnostic log (no auth token leaked)",
+      attemptCount === 2 &&
+        ok.url === "https://api.restamp.in/media/66188/recovered.jpg" &&
+        combinedLogs.includes("66188") &&
+        combinedLogs.includes("/owner/listings/66188/photos") &&
+        combinedLogs.includes("auto-1.jpg") &&
+        !combinedLogs.includes("owner-token-123"),
+      { attemptCount, combinedLogs }
+    );
+  } finally {
+    console.warn = origWarn;
+    globalThis.fetch = origFetch;
+  }
+
+  // 14c. Non-retryable 413 fails immediately without retry and preserves clear message
+  const origFetch413 = globalThis.fetch;
+  let count413 = 0;
+  globalThis.fetch = async () => {
+    count413 += 1;
+    return new Response("<html>413 Request Entity Too Large</html>", { status: 413 });
+  };
+  let err413 = null;
+  try {
+    await owner.uploadListingPhoto(66188, {
+      uri: "file:///data/user/0/com.restamp.app/files/restamp-pending-photos/big-413.jpg",
+      name: "big-413.jpg",
+      type: "image/jpeg",
+      size: 5000000,
+      clientUploadId: "local-413-1",
+    });
+  } catch (e) {
+    err413 = e;
+  } finally {
+    globalThis.fetch = origFetch413;
+  }
+  check(
+    "14c. HTTP 413 is not retried and surfaces readable size-limit error",
+    count413 === 1 && err413 && err413.status === 413 && /upload size limit/i.test(err413.message),
+    { count413, err413 }
+  );
 }
 
 // 13. Web upload behavior preserved (persistPickedPhotoUri no-ops on web; toUploadableFile converts blob: to File)
@@ -306,6 +403,126 @@ check(
   } finally {
     globalThis.fetch = origFetch;
     globalThis.File = origFile;
+  }
+}
+
+// 15. Android expo-image-picker magic-byte alignment + multipart FormData contract
+{
+  const mockFs = makeMockAndroidFs();
+  const jpegB64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]).toString("base64");
+  const pngB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]).toString("base64");
+  const webpB64 = Buffer.from("RIFF\x24\x00\x00\x00WEBPVP8 ", "latin1").toString("base64");
+  const realHeicB64 = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]).toString("base64");
+
+  // 15a. Android .webp file containing JPEG bytes (BitmapCompressFormat bug) -> re-aligned to .jpg + image/jpeg
+  const webpCacheUri = "file:///data/user/0/com.restamp.app/cache/ImagePicker/broken.webp";
+  mockFs.files.set(webpCacheUri, { exists: true, size: 320000, headB64: jpegB64 });
+  const webpPersisted = await storage.persistPickedPhotoUri(
+    { uri: webpCacheUri, fileName: "gallery-shot.webp", photoId: "local-webp-jpeg-1", mimeType: "image/webp", fileSize: 320000 },
+    { fs: mockFs, os: "android" }
+  );
+  const webpVerified = await storage.verifyOrRecoverUploadUri(
+    { uri: webpPersisted.uri, fileName: "gallery-shot.webp", photoId: "local-webp-jpeg-1", mimeType: "image/webp", fileSize: 320000 },
+    { fs: mockFs, os: "android" }
+  );
+  check(
+    "15a. Android .webp containing JPEG bytes aligned to .jpg / image/jpeg (prevents 422)",
+    webpPersisted.uri.endsWith("local-webp-jpeg-1.jpg") &&
+      webpVerified.fileName === "gallery-shot.jpg" &&
+      webpVerified.mimeType === "image/jpeg",
+    { webpPersisted, webpVerified }
+  );
+
+  // 15b. Android .heic gallery item transcoded to JPEG bytes by ImagePicker -> accepted as .jpg + image/jpeg
+  const heicTranscodedUri = "file:///data/user/0/com.restamp.app/cache/ImagePicker/conv.jpeg";
+  mockFs.files.set(heicTranscodedUri, { exists: true, size: 410000, headB64: jpegB64 });
+  const heicAligned = await storage.alignPhotoMetadataWithFileContent(
+    { uri: heicTranscodedUri, fileName: "IMG_2026.heic", mimeType: "image/heic" },
+    { fs: mockFs, os: "android" }
+  );
+  const heicNorm = owner.normalizeUploadFile({ uri: heicTranscodedUri, name: heicAligned.fileName, type: heicAligned.mimeType, size: 410000 });
+  check(
+    "15b. Android HEIC-transcoded-to-JPEG aligned to IMG_2026.jpg / image/jpeg",
+    heicNorm.name === "IMG_2026.jpg" && heicNorm.type === "image/jpeg",
+    { heicAligned, heicNorm }
+  );
+
+  // 15c. Genuine raw HEIC bytes still rejected cleanly
+  const rawHeicUri = "file:///data/user/0/com.restamp.app/cache/ImagePicker/raw.heic";
+  mockFs.files.set(rawHeicUri, { exists: true, size: 410000, headB64: realHeicB64 });
+  const rawHeicAligned = await storage.alignPhotoMetadataWithFileContent(
+    { uri: rawHeicUri, fileName: "RAW_2026.heic", mimeType: "image/heic" },
+    { fs: mockFs, os: "android" }
+  );
+  let rawHeicRejected = false;
+  try {
+    owner.normalizeUploadFile({ uri: rawHeicUri, name: rawHeicAligned.fileName, type: rawHeicAligned.mimeType, size: 410000 });
+  } catch {
+    rawHeicRejected = true;
+  }
+  check(
+    "15c. Genuine unconverted HEIC bytes remain rejected",
+    rawHeicAligned.changed === false && rawHeicRejected === true,
+    rawHeicAligned
+  );
+
+  // 15d. True PNG and WebP bytes preserve exact formats
+  const detPng = storage.detectImageMimeFromBase64(pngB64);
+  const detWebp = storage.detectImageMimeFromBase64(webpB64);
+  check(
+    "15d. Magic-byte sniffer recognizes real PNG and WebP",
+    detPng?.mimeType === "image/png" && detPng?.ext === ".png" &&
+      detWebp?.mimeType === "image/webp" && detWebp?.ext === ".webp",
+    { detPng, detWebp }
+  );
+
+  // 15e. Multipart upload sends exact RN FormData contract + auth without overriding Content-Type boundary
+  const origFetchMp = globalThis.fetch;
+  const origFormData = globalThis.FormData;
+  globalThis.FormData = class RNFormDataStub {
+    constructor() { this._parts = []; }
+    append(k, v) { this._parts.push([k, v]); }
+    get(k) { const hit = this._parts.find(([key]) => key === k); return hit ? hit[1] : undefined; }
+  };
+  let sentHeaders = null;
+  let sentForm = null;
+  let sentUrl = null;
+  globalThis.fetch = async (url, init) => {
+    sentUrl = url;
+    sentHeaders = init.headers;
+    sentForm = init.body;
+    return new Response(
+      JSON.stringify({ id: 501, url: "/media/66188/shot.jpg", replayed: false }),
+      { status: 201, headers: { "Content-Type": "application/json" } }
+    );
+  };
+  try {
+    await owner.uploadListingPhoto(66188, {
+      uri: webpVerified.uri,
+      name: webpVerified.fileName,
+      type: webpVerified.mimeType,
+      size: webpVerified.size,
+      category: "Exterior",
+      clientUploadId: "local-webp-jpeg-1",
+    });
+    const partFile = sentForm && sentForm.get("file");
+    const hasExplicitContentType = sentHeaders && Object.keys(sentHeaders).some((k) => k.toLowerCase() === "content-type");
+    check(
+      "15e. Android upload sends RN {uri,name,type}, category, client_upload_id, Bearer auth, and omits Content-Type",
+      sentUrl.endsWith("/owner/listings/66188/photos") &&
+        sentHeaders?.Authorization === "Bearer owner-token-123" &&
+        sentHeaders?.Accept === "application/json" &&
+        !hasExplicitContentType &&
+        partFile?.uri === webpVerified.uri &&
+        partFile?.name === "gallery-shot.jpg" &&
+        partFile?.type === "image/jpeg" &&
+        sentForm.get("category") === "Exterior" &&
+        sentForm.get("client_upload_id") === "local-webp-jpeg-1",
+      { sentUrl, sentHeaders, partFile }
+    );
+  } finally {
+    globalThis.fetch = origFetchMp;
+    globalThis.FormData = origFormData;
   }
 }
 

@@ -60,6 +60,7 @@ import { getNativePhotoFs } from "../utils/expoPhotoFs.js";
 import {
   persistPickedPhotoUri,
   verifyOrRecoverUploadUri,
+  alignPhotoMetadataWithFileContent,
   cleanupManagedPhotoUri,
   reconcileFailedIdsAfterRetry,
   shouldBypassSubscriptionGate,
@@ -1100,21 +1101,17 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         const asset = result.assets[idx];
         const rawUri = asset.uri || "";
         const uriName = rawUri.split(/[?#]/)[0].split("/").pop() || "";
+        const normMime = (asset.mimeType || "").split(";")[0].trim().toLowerCase();
         const fallbackExt =
-          asset.mimeType === "image/png" ? ".png" : asset.mimeType === "image/webp" ? ".webp" : ".jpg";
+          normMime === "image/png"
+            ? ".png"
+            : normMime === "image/webp"
+              ? ".webp"
+              : normMime === "image/heic" || normMime === "image/heif"
+                ? ".heic"
+                : ".jpg";
         const derivedName = asset.fileName || (/\.(jpe?g|png|webp)$/i.test(uriName) ? uriName : (uriName.includes(".") ? uriName : `photo-${Date.now()}-${idx}${fallbackExt}`));
         const sizeVal = typeof asset.fileSize === "number" ? asset.fileSize : null;
-        try {
-          normalizeUploadFile({
-            uri: rawUri,
-            name: derivedName,
-            type: asset.mimeType || null,
-            size: sizeVal,
-          });
-        } catch (err) {
-          rejectedReasons.push(err?.message || `${derivedName} could not be added.`);
-          continue;
-        }
         const photoId = `local-${Date.now()}-${++photoSeqRef.current}`;
         const nativeFs = getNativePhotoFs();
         const persisted = await persistPickedPhotoUri(
@@ -1127,12 +1124,37 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
           },
           { fs: nativeFs, os: Platform.OS }
         );
+        const effectiveUri = persisted.uri || rawUri;
+        const effectiveSize = persisted.fileSize ?? sizeVal;
+        const aligned = await alignPhotoMetadataWithFileContent(
+          {
+            uri: effectiveUri,
+            fileName: derivedName,
+            mimeType: asset.mimeType || null,
+          },
+          { fs: nativeFs, os: Platform.OS }
+        );
+        let normalized;
+        try {
+          normalized = normalizeUploadFile({
+            uri: effectiveUri,
+            name: aligned.fileName,
+            type: aligned.mimeType || null,
+            size: effectiveSize,
+          });
+        } catch (err) {
+          if (persisted.persisted && effectiveUri) {
+            await cleanupManagedPhotoUri(effectiveUri, { fs: nativeFs });
+          }
+          rejectedReasons.push(err?.message || `${derivedName} could not be added.`);
+          continue;
+        }
         accepted.push({
           id: photoId,
-          url: persisted.uri || rawUri,
-          fileName: derivedName,
-          mimeType: asset.mimeType || null,
-          fileSize: persisted.fileSize ?? sizeVal,
+          url: effectiveUri,
+          fileName: normalized.name,
+          mimeType: normalized.type,
+          fileSize: effectiveSize,
           category: cat,
           isCover: false,
         });
@@ -1414,8 +1436,19 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         );
         uploadUri = checked.uri;
         uploadSize = checked.size;
-        if (checked.recovered && uploadUri !== photo.url) {
-          recoveredUriById[photo.id] = { url: uploadUri, fileSize: uploadSize };
+        const uploadName = checked.fileName || photo.fileName;
+        const uploadType = checked.mimeType || photo.mimeType;
+        if (
+          (checked.recovered && uploadUri !== photo.url) ||
+          uploadName !== photo.fileName ||
+          uploadType !== photo.mimeType
+        ) {
+          recoveredUriById[photo.id] = {
+            url: uploadUri,
+            fileSize: uploadSize,
+            fileName: uploadName,
+            mimeType: uploadType,
+          };
         }
         if (isRetry) {
           retryLog("URI accessibility check", {
@@ -1430,8 +1463,8 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         // surface here with readable messages and count as upload failures.
         const saved = await uploadListingPhoto(listingId, {
           uri: uploadUri,
-          name: photo.fileName,
-          type: photo.mimeType,
+          name: uploadName,
+          type: uploadType,
           size: uploadSize,
           category: photo.category,
           // Same key on every retry: a retry after a lost response returns
@@ -1447,6 +1480,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             photo,
             message: "Server did not return a valid photo URL.",
             kind: "retry",
+            status: 0,
           });
         }
       } catch (e) {
@@ -1459,8 +1493,9 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         }
         failures.push({
           photo,
-          message: e?.message || "Upload failed",
+          message: e?.detail || e?.message || "Upload failed",
           kind: e?.kind || "retry",
+          status: e?.status ?? 0,
         });
       }
     }
@@ -1580,10 +1615,12 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     const names = failures
       .map((f) => f.photo?.fileName || f.photo?.category || "photo")
       .join(", ");
+    const firstReason = failures.find((f) => f.message && f.message !== "Upload failed")?.message;
+    const reasonSuffix = firstReason ? ` (${firstReason})` : "";
     const message = localUriFailure
       ? `Listing #${serverId} was saved, but ${localUriFailure.message} No duplicate listing will be created.`
       : `Listing #${serverId} was created, but ${failures.length} photo(s) failed to upload ` +
-        `(${names}). Your details are saved — tap Retry Upload to retry only the failed photos. ` +
+        `(${names})${reasonSuffix}. Your details are saved — tap Retry Upload to retry only the failed photos. ` +
         `No duplicate listing will be created.`;
     setUploadError(message);
     Alert.alert("Some Photos Failed to Upload", message);
@@ -1882,7 +1919,13 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
           await updateOwnerListing(pendingListingId, {
             photos: finalEndState,
             photos_expected: finalEndState.length,
-          }).catch(() => {});
+          }).catch((e) => {
+            console.warn("[PHOTO_RETRY] Reorder PATCH skipped", {
+              listingId: pendingListingId,
+              status: e?.status ?? 0,
+              message: e?.detail || e?.message || "PATCH failed",
+            });
+          });
         }
         if (!(await confirmPhotosOrStay(pendingListingId))) return;
         retryLog("Final result", {
