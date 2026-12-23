@@ -186,9 +186,9 @@ check("H2 the highlighted visit is pinned first; others keep server order",
     all.every((t) => !t.includes("toScheduleModalInitial") && !t.includes("visitPatchBody") && !/["'`](Reschedule(?!d)|Propose New Time)/.test(t)));
   const jsFiles = (dir) => readdirSync(join(SRC, dir), { recursive: true }).filter((f) => String(f).endsWith(".js")).map((f) => join(dir, String(f)));
   const linkers = jsFiles(".").filter((f) => src(f).includes('navigate("OwnerVisits"'));
-  check("W7 D4: no new visit entry point (only Owner Dashboard, Owner Profile, notifications and push navigation)",
+  check("W7 D4: no new visit entry point (only Owner Dashboard, notifications and push navigation)",
     JSON.stringify(linkers.map((f) => f.split("/").pop()).sort()) ===
-      JSON.stringify(["NotificationScreen.js", "OwnerDashboardScreen.js", "OwnerProfileScreen.js", "pushNavigation.js"]), linkers);
+      JSON.stringify(["NotificationScreen.js", "OwnerDashboardScreen.js", "pushNavigation.js"]), linkers);
 }
 
 if (failures) {

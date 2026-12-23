@@ -62,6 +62,7 @@ import SearchPropertyModal from "../components/SearchPropertyModal.js";
 import { apiGet, describeLoadError } from "../../../shared/api/client.js";
 import { toUiProperty } from "../../../shared/api/mappers.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
+import HomeModeTabs from "../../../shared/components/HomeModeTabs.js";
 import { useNotificationBadge } from "../../../shared/data/useNotifications.js";
 
 const { width } = Dimensions.get("window");
@@ -175,6 +176,8 @@ export default function HomeScreen({ navigation, route }) {
   // Set when Home is opened from the Owner / Dealer / Agent navbar.
   const modeRole = route?.params?.modeRole;
   const isDealerMode = String(modeRole || "").toLowerCase() === "dealer";
+  // Owner Home shows the same cards without the wishlist heart.
+  const isOwnerMode = String(modeRole || "").toLowerCase() === "owner";
   const [dealType, setDealType] = useState("Buy");
   const [selectedType, setSelectedType] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -483,6 +486,35 @@ export default function HomeScreen({ navigation, route }) {
     setConstructionStatus("All Status");
   };
 
+  // Buy / Resale / Rent / Lease chips
+  const dealTypeChips = (
+    <View style={styles.topSection}>
+      {/* 1. DEAL TABS (BUY, RENT, LEASE) */}
+      <View style={styles.dealTypeRow}>
+        {DEAL_TYPES.map((type) => {
+          const isActive = dealType === type;
+          return (
+            <TouchableOpacity
+              key={type}
+              style={[styles.dealTypeTab, isActive && styles.dealTypeTabActive]}
+              activeOpacity={0.8}
+              onPress={() => setDealType(type)}
+            >
+              <Text
+                style={[
+                  styles.dealTypeText,
+                  isActive ? styles.dealTypeTextActive : styles.dealTypeTextInactive,
+                ]}
+              >
+                {type}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
@@ -529,32 +561,9 @@ export default function HomeScreen({ navigation, route }) {
           </View>
         </View>
 
-        {/* ================= TOP SECTION (BUY / RENT / LEASE, SEARCH, CHIPS) ================= */}
-        <View style={styles.topSection}>
-          {/* 1. DEAL TABS (BUY, RENT, LEASE) */}
-          <View style={styles.dealTypeRow}>
-            {DEAL_TYPES.map((type) => {
-              const isActive = dealType === type;
-              return (
-                <TouchableOpacity
-                  key={type}
-                  style={[styles.dealTypeTab, isActive && styles.dealTypeTabActive]}
-                  activeOpacity={0.8}
-                  onPress={() => setDealType(type)}
-                >
-                  <Text
-                    style={[
-                      styles.dealTypeText,
-                      isActive ? styles.dealTypeTextActive : styles.dealTypeTextInactive,
-                    ]}
-                  >
-                    {type}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
+        {/* Find a Property / My Properties; Dealer Home keeps the deal chips here.
+            Always one child, so the sticky search index below stays correct. */}
+        {isDealerMode ? dealTypeChips : <HomeModeTabs mode={modeRole || "buyer"} navigation={navigation} />}
 
         {/* 2. SEARCH BAR (INBUILT FILTER, CLICK ASKS FILTER) — sticky via
             stickyHeaderIndices, so it must stay a direct ScrollView child. */}
@@ -600,6 +609,10 @@ export default function HomeScreen({ navigation, route }) {
             </TouchableOpacity>
         </View>
 
+        {!isDealerMode && dealTypeChips}
+
+        {/* Property type filters: Dealer Home only */}
+        {isDealerMode && (
         <View style={styles.categorySection}>
           {/* 3. CATEGORY SELECTOR */}
           <View style={styles.categoryPillWrapper}>
@@ -639,6 +652,7 @@ export default function HomeScreen({ navigation, route }) {
             </ScrollView>
           </View>
         </View>
+        )}
 
         {/* ================= POST YOUR PROPERTY PROMO BANNER (Buyer & Owner only; hidden for Dealers) ================= */}
         {!isDealerMode && (
@@ -731,21 +745,23 @@ export default function HomeScreen({ navigation, route }) {
               >
                 <View style={styles.recommendedImageContainer}>
                   <SafeImage source={{ uri: property.image }} style={styles.recommendedImage} resizeMode="cover" />
-                  <TouchableOpacity
-                    style={styles.floatingHeartBtn}
-                    activeOpacity={0.8}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      toggleWishlist(property);
-                    }}
-                  >
-                    <Heart
-                      size={20}
-                      color={saved ? "#DC2626" : "#FFFFFF"}
-                      fill={saved ? "#DC2626" : "rgba(0,0,0,0.3)"}
-                    />
-                  </TouchableOpacity>
+                  {!isOwnerMode && (
+                    <TouchableOpacity
+                      style={styles.floatingHeartBtn}
+                      activeOpacity={0.8}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        toggleWishlist(property);
+                      }}
+                    >
+                      <Heart
+                        size={20}
+                        color={saved ? "#DC2626" : "#FFFFFF"}
+                        fill={saved ? "#DC2626" : "rgba(0,0,0,0.3)"}
+                      />
+                    </TouchableOpacity>
+                  )}
                 </View>
 
                 <View style={styles.recommendedCardBody}>
@@ -804,21 +820,23 @@ export default function HomeScreen({ navigation, route }) {
                       <Text style={styles.badgeTextWhite}>{property.badge || "Verified"}</Text>
                     </View>
                   </View>
-                  <TouchableOpacity
-                    style={styles.floatingHeartBtn}
-                    activeOpacity={0.8}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      toggleWishlist(property);
-                    }}
-                  >
-                    <Heart
-                      size={20}
-                      color={saved ? "#DC2626" : "#FFFFFF"}
-                      fill={saved ? "#DC2626" : "rgba(0,0,0,0.3)"}
-                    />
-                  </TouchableOpacity>
+                  {!isOwnerMode && (
+                    <TouchableOpacity
+                      style={styles.floatingHeartBtn}
+                      activeOpacity={0.8}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        toggleWishlist(property);
+                      }}
+                    >
+                      <Heart
+                        size={20}
+                        color={saved ? "#DC2626" : "#FFFFFF"}
+                        fill={saved ? "#DC2626" : "rgba(0,0,0,0.3)"}
+                      />
+                    </TouchableOpacity>
+                  )}
                 </View>
 
                 <View style={styles.cardBody}>
@@ -886,25 +904,27 @@ export default function HomeScreen({ navigation, route }) {
                 {/* Inset image with rounded corners */}
                 <View style={styles.recentImageWrap}>
                   <SafeImage source={{ uri: property.image }} style={styles.recentImage} resizeMode="cover" />
-                  <TouchableOpacity
-                    style={styles.floatingHeartBtn}
-                    activeOpacity={0.8}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      toggleWishlist(property);
-                    }}
-                  >
-                    <Heart
-                      size={20}
-                      color={saved ? "#DC2626" : "#FFFFFF"}
-                      fill={saved ? "#DC2626" : "rgba(0,0,0,0.3)"}
-                    />
-                  </TouchableOpacity>
+                  {!isOwnerMode && (
+                    <TouchableOpacity
+                      style={styles.floatingHeartBtn}
+                      activeOpacity={0.8}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        toggleWishlist(property);
+                      }}
+                    >
+                      <Heart
+                        size={20}
+                        color={saved ? "#DC2626" : "#FFFFFF"}
+                        fill={saved ? "#DC2626" : "rgba(0,0,0,0.3)"}
+                      />
+                    </TouchableOpacity>
+                  )}
                 </View>
 
                 <View style={styles.recentBody}>
-                  <Text style={styles.recentTitle} numberOfLines={2}>
+                  <Text style={styles.recentTitle} numberOfLines={1}>
                     {property.title}
                   </Text>
                   <View style={styles.recentMetaRow}>
@@ -1250,13 +1270,10 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 21,
     backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
     justifyContent: "center",
     alignItems: "center",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
     position: "relative",
   },
   notificationDot: {
@@ -1391,7 +1408,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     height: 52,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: COLORS.primaryBorder,
+    shadowColor: COLORS.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    elevation: 2,
   },
   searchIcon: {
     marginRight: 10,
@@ -1456,7 +1478,7 @@ const styles = StyleSheet.create({
     height: POST_PROPERTY_BANNER_HEIGHT, // <-- CHANGE HEIGHT MANUALLY HERE (e.g. 130, 145, 152, 160)
     // Matches the banner photo's own background so the image blends in.
     backgroundColor: "#2277E4",
-    borderRadius: 22,
+    borderRadius: 10,
     overflow: "hidden",
     flexDirection: "row",
     alignItems: "center",

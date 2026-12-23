@@ -148,7 +148,6 @@ function SearchPropertyModal({
   const [selectedState, setSelectedState] = useState(initialState);
   const [selectedDistrict, setSelectedDistrict] = useState(initialDistrict);
   const [selectedCity, setSelectedCity] = useState(initialCity);
-  const [pincodeInput, setPincodeInput] = useState(initialPincode);
   const [discoveryOpts, setDiscoveryOpts] = useState({
     states: [],
     districts: [],
@@ -206,7 +205,6 @@ function SearchPropertyModal({
       if (selectedState) params.state = selectedState;
       if (selectedDistrict) params.district = selectedDistrict;
       if (selectedCity) params.city = selectedCity;
-      if (/^[1-9]\d{5}$/.test((pincodeInput || "").trim())) params.pincode = pincodeInput.trim();
       apiGet("/buyer/listings", params).then(
         (data) => {
           if (suggReqId.current !== myReq) return;
@@ -225,7 +223,7 @@ function SearchPropertyModal({
       clearTimeout(timer);
       suggReqId.current++;
     };
-  }, [localityInput, visible, dealType, modalType, selectedState, selectedDistrict, selectedCity, pincodeInput]);
+  }, [localityInput, visible, dealType, modalType, selectedState, selectedDistrict, selectedCity]);
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -248,12 +246,13 @@ function SearchPropertyModal({
   useEffect(() => {
     if (visible) {
       setDealType(initialDealType || "Buy");
-      setLocalityInput(initialLocality || "");
-      setSelectedLocality(initialLocality || "");
+      // One search box: a PIN code is searched as text, like any location.
+      const initialText = [initialLocality, initialPincode].filter(Boolean).join(" ");
+      setLocalityInput(initialText);
+      setSelectedLocality(initialText);
       setSelectedState(initialState || "");
       setSelectedDistrict(initialDistrict || "");
       setSelectedCity(initialCity || "");
-      setPincodeInput(initialPincode || "");
       setModalType(initialPropertyType || "");
       // "" = not picked yet, so nothing is highlighted on open. Tapping an
       // "All ..." chip stores that value and highlights it.
@@ -331,7 +330,6 @@ function SearchPropertyModal({
               state: selectedState || undefined,
               district: selectedDistrict || undefined,
               city: selectedCity || undefined,
-              pincode: (pincodeInput || "").trim() || undefined,
               bhk: modalBhk,
               minRupees: minBudget,
               maxRupees: maxBudget,
@@ -373,7 +371,6 @@ function SearchPropertyModal({
     selectedState,
     selectedDistrict,
     selectedCity,
-    pincodeInput,
     modalType,
     modalBhk,
     minBudget,
@@ -420,7 +417,6 @@ function SearchPropertyModal({
     setSelectedState("");
     setSelectedDistrict("");
     setSelectedCity("");
-    setPincodeInput("");
     setModalType("");
     setModalBhk("");
     setMinBudget(0);
@@ -440,7 +436,7 @@ function SearchPropertyModal({
         state: selectedState || "",
         district: selectedDistrict || "",
         city: selectedCity || "",
-        pincode: (pincodeInput || "").trim(),
+        pincode: "", // PIN codes are part of the search text
         propertyType: modalType,
         bhk: modalBhk || "All BHK",
         budgetMin: minBudget,
@@ -501,7 +497,7 @@ function SearchPropertyModal({
               <Search size={16} color="#94A3B8" style={{ marginRight: 10 }} />
               <TextInput
                 style={styles.modalTextInput}
-                placeholder="Search state, city, locality, project, PIN..."
+                placeholder="Search city, locality, project or PIN code"
                 placeholderTextColor="#94A3B8"
                 value={localityInput}
                 underlineColorAndroid="transparent"
@@ -517,22 +513,66 @@ function SearchPropertyModal({
               )}
             </View>
 
-            <View style={[styles.modalInputRow, { marginTop: -2 }]}>
-              <TextInput
-                style={styles.modalTextInput}
-                placeholder="Filter by 6-digit PIN code (optional)"
-                placeholderTextColor="#94A3B8"
-                keyboardType="numeric"
-                value={pincodeInput}
-                underlineColorAndroid="transparent"
-                onChangeText={(text) => setPincodeInput(text.replace(/[^0-9]/g, "").slice(0, 6))}
-              />
-              {pincodeInput.length > 0 && (
-                <TouchableOpacity onPress={() => setPincodeInput("")}>
-                  <XCircle size={16} color="#94A3B8" />
-                </TouchableOpacity>
-              )}
-            </View>
+            {/* Live matching properties / suggestions matching reference design */}
+            {(suggLoading || liveSuggestions.length > 0) ? (
+              <View style={styles.suggestionsListContainer}>
+                <Text style={styles.suggestionsHeading}>
+                  {suggLoading && liveSuggestions.length === 0 ? "Searching…" : "Matching Properties"}
+                </Text>
+                {suggLoading && liveSuggestions.length === 0 ? (
+                  <ActivityIndicator size="small" color={COLORS.primary} style={{ marginVertical: 14 }} />
+                ) : (
+                  liveSuggestions.map((s, index) => (
+                    <View key={String(s.backendId ?? s.id ?? index)}>
+                      <TouchableOpacity
+                        style={styles.suggestionItemRow}
+                        activeOpacity={0.88}
+                        onPress={() => {
+                          if (onSelectProperty && typeof s.backendId === "number") {
+                            onSelectProperty(s);
+                          } else {
+                            setSelectedLocality(s.title);
+                            setLocalityInput(s.title);
+                          }
+                        }}
+                      >
+                        <SafeImage
+                          source={{ uri: s.image }}
+                          style={styles.suggestionThumb}
+                          resizeMode="cover"
+                        />
+                        <View style={styles.suggestionInfo}>
+                          <Text style={styles.suggestionTitleText} numberOfLines={1}>
+                            {s.address || s.title}
+                          </Text>
+                          <View style={styles.suggestionSpecsRow}>
+                            <Bed size={16} color="#64748B" strokeWidth={1.8} style={{ marginRight: 6 }} />
+                            <Text style={styles.suggestionSpecText}>
+                              {s.beds
+                                ? `${s.beds} ${s.beds === 1 ? "Bedroom" : "Bedrooms"}`
+                                : "Bedrooms not specified"}
+                            </Text>
+                            {s.sqft ? (
+                              <>
+                                <View style={{ width: 14 }} />
+                                <AreaSquareIcon size={14} color="#64748B" />
+                                <Text style={styles.suggestionSpecText}>{s.sqft} sqft</Text>
+                              </>
+                            ) : null}
+                          </View>
+                          <Text style={styles.suggestionPriceText}>
+                            {s.price || "Price unavailable"}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                      {index < liveSuggestions.length - 1 && (
+                        <View style={styles.suggestionDivider} />
+                      )}
+                    </View>
+                  ))
+                )}
+              </View>
+            ) : null}
 
             {discoveryOpts.states.length > 0 ? (
               <>
@@ -627,67 +667,6 @@ function SearchPropertyModal({
                 );
               })}
             </View>
-
-            {/* Live matching properties / suggestions matching reference design */}
-            {(suggLoading || liveSuggestions.length > 0) ? (
-              <View style={styles.suggestionsListContainer}>
-                <Text style={styles.suggestionsHeading}>
-                  {suggLoading && liveSuggestions.length === 0 ? "Searching…" : "Matching Properties"}
-                </Text>
-                {suggLoading && liveSuggestions.length === 0 ? (
-                  <ActivityIndicator size="small" color={COLORS.primary} style={{ marginVertical: 14 }} />
-                ) : (
-                  liveSuggestions.map((s, index) => (
-                    <View key={String(s.backendId ?? s.id ?? index)}>
-                      <TouchableOpacity
-                        style={styles.suggestionItemRow}
-                        activeOpacity={0.88}
-                        onPress={() => {
-                          if (onSelectProperty && typeof s.backendId === "number") {
-                            onSelectProperty(s);
-                          } else {
-                            setSelectedLocality(s.title);
-                            setLocalityInput(s.title);
-                          }
-                        }}
-                      >
-                        <SafeImage
-                          source={{ uri: s.image }}
-                          style={styles.suggestionThumb}
-                          resizeMode="cover"
-                        />
-                        <View style={styles.suggestionInfo}>
-                          <Text style={styles.suggestionTitleText} numberOfLines={1}>
-                            {s.address || s.title}
-                          </Text>
-                          <View style={styles.suggestionSpecsRow}>
-                            <Bed size={16} color="#64748B" strokeWidth={1.8} style={{ marginRight: 6 }} />
-                            <Text style={styles.suggestionSpecText}>
-                              {s.beds
-                                ? `${s.beds} ${s.beds === 1 ? "Bedroom" : "Bedrooms"}`
-                                : "Bedrooms not specified"}
-                            </Text>
-                            {s.sqft ? (
-                              <>
-                                <View style={{ width: 14 }} />
-                                <AreaSquareIcon size={14} color="#64748B" />
-                                <Text style={styles.suggestionSpecText}>{s.sqft} sqft</Text>
-                              </>
-                            ) : null}
-                          </View>
-                          <Text style={styles.suggestionPriceText}>
-                            {s.price || "Price unavailable"}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-                      {index < liveSuggestions.length - 1 && (
-                        <View style={styles.suggestionDivider} />
-                      )}
-                    </View>
-                  ))
-                )}
-              </View>
-            ) : null}
           </View>
 
           {/* 2. PROPERTY TYPE */}
@@ -1261,7 +1240,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "700",
     color: "#0F172A",
-    marginTop: 18,
+    marginTop: 0,
     marginBottom: 4,
   },
   suggestionsListContainer: {

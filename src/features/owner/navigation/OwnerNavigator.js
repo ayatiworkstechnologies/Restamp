@@ -1,11 +1,12 @@
-// Owner page. Navbar: My Hub · My Ads · Add New · Leads · Profile.
-// Buyer-style Home is intentionally excluded for Owner accounts; Owners land directly on Dashboard.
+// Owner page. Navbar: Home · My Hub · My Ads · Add New · Leads · Profile.
+// Home shows the same page as the Buyer Home but keeps this navbar; Owners still land on Dashboard.
 // The Dealer page has its own navigator in features/dealer/navigation.
 import React, { useCallback, useEffect, useRef } from "react";
-import { Platform } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { BottomTabBar, createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import {
+  HugeHome,
   HugeDashboard,
   HugeBuilding,
   HugePlus,
@@ -13,13 +14,16 @@ import {
   HugeCalendar,
   HugeUser,
 } from "../../../shared/components/HugeIcon.js";
-import { roleTabScreenOptions } from "../../../shared/navigation/roleTabOptions.js";
+import { roleTabScreenOptions, HIDDEN_TAB } from "../../../shared/navigation/roleTabOptions.js";
 import { freshAddParams } from "../api/owner.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import { normalizeRoleCode } from "../../auth/loginRouting.js";
 import { ensureRole } from "../../../shared/api/users.js";
 import { getAuthTokenSync } from "../../../shared/api/client.js";
 
+import UnfinishedDraftsBanner from "../components/UnfinishedDraftsBanner.js";
+import SearchScreen from "../../buyer/screens/SearchScreen.js";
+import OwnerHomeScreen from "../screens/OwnerHomeScreen.js";
 import OwnerDashboardScreen from "../screens/OwnerDashboardScreen.js";
 import OwnerPropertiesScreen from "../screens/OwnerPropertiesScreen.js";
 import OwnerAddPropertyScreen from "../screens/OwnerAddPropertyScreen.js";
@@ -29,6 +33,7 @@ import OwnerProfileScreen from "../screens/OwnerProfileScreen.js";
 const Tab = createBottomTabNavigator();
 
 const ownerTabConfig = {
+  Home: { label: "Home", Icon: HugeHome },
   Dashboard: { label: "My Hub", Icon: HugeDashboard },
   Properties: { label: "My Ads", Icon: HugeBuilding },
   Add: { label: "Add New", Icon: HugePlus },
@@ -36,6 +41,19 @@ const ownerTabConfig = {
   Visits: { label: "Visits", Icon: HugeCalendar },
   Profile: { label: "Profile", Icon: HugeUser },
 };
+
+// Tabs that show the "Finish posting your property" strip above the navbar.
+const DRAFT_BANNER_TABS = ["Home", "Dashboard"];
+
+const renderTabBar = (props) => (
+  <View>
+    <UnfinishedDraftsBanner
+      visible={DRAFT_BANNER_TABS.includes(props.state.routes[props.state.index].name)}
+      navigation={props.navigation}
+    />
+    <BottomTabBar {...props} />
+  </View>
+);
 
 export default function OwnerNavigator({ navigation }) {
   // Lift the tab bar above the phone's gesture/nav bar (edge-to-edge Android).
@@ -72,6 +90,7 @@ export default function OwnerNavigator({ navigation }) {
     <Tab.Navigator
       initialRouteName="Dashboard"
       detachInactiveScreens={true}
+      tabBar={renderTabBar}
       freezeOnBlur={true}
       screenListeners={{
         focus: syncOwnerRole,
@@ -80,6 +99,7 @@ export default function OwnerNavigator({ navigation }) {
         roleTabScreenOptions(ownerTabConfig[route.name] || ownerTabConfig.Dashboard, bottomInset)
       }
     >
+      <Tab.Screen name="Home" component={OwnerHomeScreen} />
       <Tab.Screen name="Dashboard" component={OwnerDashboardScreen} />
       <Tab.Screen name="Properties" component={OwnerPropertiesScreen} />
       <Tab.Screen
@@ -98,6 +118,8 @@ export default function OwnerNavigator({ navigation }) {
       />
       <Tab.Screen name="Leads" component={OwnerLeadsScreen} />
       <Tab.Screen name="Profile" component={OwnerProfileScreen} />
+      {/* Home search results open here, so the Owner navbar stays in place. */}
+      <Tab.Screen name="Search" component={SearchScreen} options={HIDDEN_TAB} />
     </Tab.Navigator>
   );
 }

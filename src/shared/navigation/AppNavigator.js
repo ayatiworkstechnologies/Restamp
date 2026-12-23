@@ -349,7 +349,7 @@ export default function AppNavigator() {
           options={{ gestureEnabled: !isAuthenticated }}
         />
         <Stack.Screen name="SwitchAccount" component={GuardedSwitchAccount} />
-        <Stack.Screen name="MainTabs" component={MainTabs} />
+        <Stack.Screen name="MainTabs" component={MainTabs} options={{ animation: "fade" }} />
         <Stack.Screen name="Profile" component={GuardedProfile} />
         <Stack.Screen name="EmailSettings" component={GuardedEmailSettings} />
         <Stack.Screen name="Activity" component={SavedScreen} />
@@ -382,7 +382,7 @@ export default function AppNavigator() {
         <Stack.Screen name="OwnerPaymentFailed" component={GuardedOwnerPaymentFailed} />
         <Stack.Screen name="CCAvenueCheckout" component={GuardedCCAvenueCheckout} />
         <Stack.Screen name="CCAvenueResult" component={GuardedCCAvenueResult} />
-        <Stack.Screen name="OwnerNavigator" component={GuardedOwnerNavigator} />
+        <Stack.Screen name="OwnerNavigator" component={GuardedOwnerNavigator} options={{ animation: "fade" }} />
         <Stack.Screen name="DealerNavigator" component={GuardedDealerNavigator} />
         <Stack.Screen name="DealerPurchasedLocations" component={GuardedDealerPurchasedLocations} />
         <Stack.Screen name="OwnerPublishSuccess" component={GuardedOwnerPublishSuccess} />

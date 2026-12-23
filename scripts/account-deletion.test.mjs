@@ -167,10 +167,10 @@ try {
   );
   assert.doesNotMatch(modalSrc, /close-account/, "Modal must never use soft close-account endpoint");
 
-  // 4. Play Store Android release configuration checks (versionCode 2 + com.restamp.app)
+  // 4. Play Store Android release configuration checks (versionCode 3 + com.restamp.app)
   const appJson = JSON.parse(readSrc("app.json"));
   assert.equal(appJson.expo.android.package, "com.restamp.app");
-  assert.equal(appJson.expo.android.versionCode, 2);
+  assert.equal(appJson.expo.android.versionCode, 3);
 
   const authCtxSrc = readSrc("src/features/auth/context/AuthContext.js");
   assert.match(authCtxSrc, /completeDeletedAccountSession/);

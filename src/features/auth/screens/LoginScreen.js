@@ -17,7 +17,7 @@ import {
   Keyboard,
   BackHandler,
 } from "react-native";
-import { ScrollView, KeyboardAvoidingView } from "../../../shared/components/KeyboardSafe.js";
+import { ScrollView, KeyboardAvoidingView, hasKeyboardController } from "../../../shared/components/KeyboardSafe.js";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path, Rect, Defs, LinearGradient, Stop } from "react-native-svg";
 import {
@@ -241,7 +241,13 @@ export default function LoginScreen({ navigation }) {
     const hideEvt = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
     const onShow = () => {
       setKeyboardUp(true);
-      setTimeout(() => phoneScrollRef.current?.scrollToEnd?.({ animated: true }), 120);
+      // In native builds KeyboardAwareScrollView already scrolls the focused
+      // field into view. scrollToEnd there jumped into the scroll view's extra
+      // keyboard padding and left the form off screen, so only use it as the
+      // fallback (Expo Go / web).
+      if (!hasKeyboardController) {
+        setTimeout(() => phoneScrollRef.current?.scrollToEnd?.({ animated: true }), 120);
+      }
     };
     const onHide = () => setKeyboardUp(false);
     const a = Keyboard.addListener(showEvt, onShow);
@@ -819,9 +825,10 @@ export default function LoginScreen({ navigation }) {
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
               showsVerticalScrollIndicator={false}
+              bottomOffset={150}
             >
               {/* Hero photo fading into the page (hidden behind the keyboard) */}
-              <View style={[styles.gsHero, keyboardUp && styles.gsHeroCompact]}>
+              <View style={styles.gsHero}>
                 <Image source={GET_STARTED_IMAGE} style={styles.wcImage} resizeMode="cover" />
                 <Svg style={styles.wcFade} preserveAspectRatio="none" pointerEvents="none">
                   <Defs>

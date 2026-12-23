@@ -70,6 +70,9 @@ if (Platform.OS === "web" && typeof document !== "undefined") {
   document.head.appendChild(style);
 }
 
+// Reva AI is hidden for now; set to true to bring back the button and chat.
+const SHOW_REVA = false;
+
 export default function App() {
   const [isSplashVisible, setIsSplashVisible] = useState(true);
 
@@ -82,7 +85,7 @@ export default function App() {
             <AgentProvider>
               <RevaProvider>
                 <AppNavigator />
-                {!isSplashVisible && <RevaChatbot />}
+                {SHOW_REVA && !isSplashVisible && <RevaChatbot />}
                 {isSplashVisible && (
                   <AnimatedSplashScreen
                     onAnimationComplete={() => setIsSplashVisible(false)}

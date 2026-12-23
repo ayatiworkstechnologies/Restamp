@@ -15,8 +15,6 @@ import {
   ShieldCheck,
   MapPin,
   Building2,
-  Heart,
-  MessageSquare,
   Bell,
   Mail,
   Globe,
@@ -39,14 +37,12 @@ import COLORS from "../../../shared/constants/colors.js";
 import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
 import Svg, { Defs, LinearGradient as SvgLinearGradient, RadialGradient, Stop, Rect } from "react-native-svg";
 import { useNavigation, useFocusEffect } from "@react-navigation/native";
-import { useWishlist } from "../context/WishlistContext.js";
 import { useOwner } from "../../owner/context/OwnerContext.js";
 import { useAgent } from "../../dealerArea/context/DealerAreaContext.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import { getAuthTokenSync } from "../../../shared/api/client.js";
 import { enterDealerFlow, enterOwnerFlow } from "../../../shared/api/users.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
-import { fetchMyEnquiries } from "../api/enquiries.js";
 import { BUYER_PLANS_ROUTE } from "../../../shared/api/buyerPlans.js";
 import { fetchContactCredits } from "../../../shared/api/contact.js";
 import { linkGoogleAccount } from "../../auth/api/auth.js";
@@ -59,9 +55,12 @@ import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE } from "../../../shared/consta
 import { useEmailStatus } from "../../../shared/data/useEmailStatus.js";
 import { emailHeaderText } from "../../../shared/data/emailCore.js";
 
+// "Email & notifications" and "Language" rows are hidden for now; set to true to
+// show them. Email stays reachable from Personal Information.
+const SHOW_EMAIL_AND_LANGUAGE = false;
+
 export default function ProfileScreen({ navigation }) {
   const nav = useNavigation() || navigation;
-  const { wishlist, wishlistSynced, refreshWishlist } = useWishlist();
   const { subscription } = useOwner();
   const { agentPlan, hasActivePlan, selectedLocalities } = useAgent();
   const { user: authUser, logout, refreshMe } = useAuth();
@@ -106,13 +105,12 @@ export default function ProfileScreen({ navigation }) {
     nav.navigate("AgentPlanConfirm");
   };
 
-  // Real counts + live role, refreshed whenever Profile gains focus.
-  // Buyer endpoints (wishlist, enquiries) are only called while the account
+  // Live role + contact credits, refreshed whenever Profile gains focus.
+  // Buyer endpoints (contact credits) are only called while the account
   // holds the BUYER role — otherwise they would 403. Everyone else keeps the
   // existing local behavior. The role comes from the backend (never the
   // stale JWT claim) so the badge below always reflects the live role.
   const [authed, setAuthed] = useState(false);
-  const [enquiriesTotal, setEnquiriesTotal] = useState(null);
   // Contact credits balance (3 lifetime free + purchased balance; never expires).
   const [contactCredits, setContactCredits] = useState(null);
   const isBuyerRole = authUser?.role === "BUYER";
@@ -126,32 +124,21 @@ export default function ProfileScreen({ navigation }) {
       }
       refreshMe().catch(() => {});
       if (isBuyerRole) {
-        refreshWishlist().catch(() => {});
         fetchContactCredits().then(
           (cc) => {
             if (!cancelled) setContactCredits(cc || null);
           },
           () => {}
         );
-        fetchMyEnquiries(1, 1).then(
-          (data) => {
-            if (!cancelled) setEnquiriesTotal(data.total);
-          },
-          () => {}
-        );
       } else if (!cancelled) {
-        // Non-buyer role: drop any stale buyer count instead of showing it.
-        setEnquiriesTotal(null);
+        // Non-buyer role: drop any stale buyer credits instead of showing them.
         setContactCredits(null);
       }
       return () => {
         cancelled = true;
       };
-    }, [refreshMe, refreshWishlist, isBuyerRole])
+    }, [refreshMe, isBuyerRole])
   );
-
-  const savedCount = authed ? (wishlistSynced ? wishlist.length : "…") : wishlist.length;
-  const enquiriesCount = authed ? enquiriesTotal ?? "…" : "–";
 
   const [userProfile, setUserProfile] = useState({
     // Identity comes from the authenticated user only. A logged-out visitor
@@ -508,46 +495,7 @@ export default function ProfileScreen({ navigation }) {
         </View>
         )}
 
-        {/* 2. MY ACTIVITY */}
-        <View style={styles.menuGroup}>
-          <Text style={styles.groupHeading}>MY ACTIVITY</Text>
-
-          <TouchableOpacity
-            style={styles.menuRow}
-            onPress={() => nav.navigate("Activity", { initialTab: "wishlist" })}
-            activeOpacity={0.7}
-          >
-            <View style={styles.menuLeft}>
-              <Heart size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>Saved Properties</Text>
-            </View>
-            <View style={styles.badgeRow}>
-              <View style={styles.countBadge}>
-                <Text style={styles.countText}>{savedCount}</Text>
-              </View>
-              <ChevronRight size={16} color="#94A3B8" />
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.menuRow, { borderBottomWidth: 0 }]}
-            onPress={() => nav.navigate("Enquiries", { initialTab: "All" })}
-            activeOpacity={0.7}
-          >
-            <View style={styles.menuLeft}>
-              <MessageSquare size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>My Enquiries</Text>
-            </View>
-            <View style={styles.badgeRow}>
-              <View style={styles.countBadge}>
-                <Text style={styles.countText}>{enquiriesCount}</Text>
-              </View>
-              <ChevronRight size={16} color="#94A3B8" />
-            </View>
-          </TouchableOpacity>
-        </View>
-
-        {/* 3. SETTINGS */}
+        {/* 2. SETTINGS */}
         <View style={styles.menuGroup}>
           <Text style={styles.groupHeading}>SETTINGS & ACCOUNT</Text>
 
@@ -577,32 +525,36 @@ export default function ProfileScreen({ navigation }) {
             <ChevronRight size={16} color="#94A3B8" />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.menuRow}
-            onPress={() => navigation.navigate("EmailSettings")}
-            activeOpacity={0.7}
-          >
-            <View style={styles.menuLeft}>
-              <Mail size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>Email & notifications</Text>
-            </View>
-            <ChevronRight size={16} color="#94A3B8" />
-          </TouchableOpacity>
+          {SHOW_EMAIL_AND_LANGUAGE && (
+            <>
+              <TouchableOpacity
+                style={styles.menuRow}
+                onPress={() => navigation.navigate("EmailSettings")}
+                activeOpacity={0.7}
+              >
+                <View style={styles.menuLeft}>
+                  <Mail size={18} color="#334155" style={styles.menuIcon} />
+                  <Text style={styles.menuLabel}>Email & notifications</Text>
+                </View>
+                <ChevronRight size={16} color="#94A3B8" />
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.menuRow}
-            onPress={() => Alert.alert("Language", "Selected: English (India)")}
-            activeOpacity={0.7}
-          >
-            <View style={styles.menuLeft}>
-              <Globe size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>Language</Text>
-            </View>
-            <View style={styles.badgeRow}>
-              <Text style={styles.langText}>English</Text>
-              <ChevronRight size={16} color="#94A3B8" />
-            </View>
-          </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.menuRow}
+                onPress={() => Alert.alert("Language", "Selected: English (India)")}
+                activeOpacity={0.7}
+              >
+                <View style={styles.menuLeft}>
+                  <Globe size={18} color="#334155" style={styles.menuIcon} />
+                  <Text style={styles.menuLabel}>Language</Text>
+                </View>
+                <View style={styles.badgeRow}>
+                  <Text style={styles.langText}>English</Text>
+                  <ChevronRight size={16} color="#94A3B8" />
+                </View>
+              </TouchableOpacity>
+            </>
+          )}
 
           <TouchableOpacity
             style={styles.menuRow}
@@ -914,12 +866,6 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     color: COLORS.success,
     marginRight: 6,
-  },
-  countBadge: { backgroundColor: "#F3F4F6", paddingHorizontal: 9, paddingVertical: 3, borderRadius: 10, marginRight: 8 },
-  countText: {
-    fontSize: 11,
-    fontWeight: "500",
-    color: COLORS.textDark,
   },
   langText: {
     fontSize: 12,

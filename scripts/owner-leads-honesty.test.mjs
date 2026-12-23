@@ -355,8 +355,8 @@ check(
       !profileSrc.includes("countText") &&
       !profileSrc.includes("activePropertiesCount") &&
       !profileSrc.includes("visitsCount") &&
-      profileSrc.includes("badgeRow") &&
-      profileSrc.includes('navigation.navigate("Leads")')
+      // Leads is reached from its own bottom tab (Profile no longer lists it).
+      src("src/features/owner/navigation/OwnerNavigator.js").includes('<Tab.Screen name="Leads" component={OwnerLeadsScreen} />')
   );
   const mapped = toOwnerProperty({
     listing_id: 42,

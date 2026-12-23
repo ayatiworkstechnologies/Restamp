@@ -222,6 +222,11 @@ export default function MenuScreen({ navigation, route }) {
   // Agent side. Shows only that role's plans, no buyer tab rail.
   const lockedTab = route?.params?.lockedTab;
   const requestedTab = lockedTab || route?.params?.initialTab;
+  // The buyer Menu does not offer the Dealer Plan; the standalone Plans page
+  // (lockedTab: owner / dealer side, first-time dealers) still does.
+  const railTabs = lockedTab
+    ? VERTICAL_TABS
+    : VERTICAL_TABS.filter((tab) => tab.label !== "Dealer Plan" || tab.id === requestedTab);
   const [activeVerticalTab, setActiveVerticalTab] = useState(
     VERTICAL_TABS.some((t) => t.id === requestedTab) ? requestedTab : "owner"
   );
@@ -440,7 +445,7 @@ export default function MenuScreen({ navigation, route }) {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.railContent}
           >
-            {VERTICAL_TABS.map((tab) => {
+            {railTabs.map((tab) => {
               const isActive = activeVerticalTab === tab.id;
               const Icon = tab.icon;
 

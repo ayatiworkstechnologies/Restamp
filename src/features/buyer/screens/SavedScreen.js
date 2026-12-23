@@ -37,14 +37,13 @@ import {
   Trash2,
   ExternalLink,
   User,
-  RotateCcw,
   XCircle,
   Award,
   Briefcase,
-  AlertCircle,
   ChevronDown,
   ChevronUp,
 } from "../../../shared/components/HugeIcon.js";
+import ActivityEmptyState from "../components/ActivityEmptyState.js";
 import COLORS from "../../../shared/constants/colors.js";
 import InitialsAvatar from "../../../shared/components/InitialsAvatar.js";
 import { useWishlist } from "../context/WishlistContext.js";
@@ -117,22 +116,6 @@ const ACTIVITY_TABS = ["wishlist", "call", "messages", "visits", "viewed"];
 
 // Shared by the buyer Activity tab and the agent Activity tab (agent
 // navigation passes browseRoute="Properties", its own listings tab).
-// Empty-state illustration: the tab's own icon, large, on soft layered
-// circles with a few floating accent dots.
-function EmptyArt({ children, tone = "default" }) {
-  const isError = tone === "error";
-  return (
-    <View style={styles.emptyArt}>
-      <View style={[styles.emptyArtHalo, isError && styles.emptyArtHaloError]} />
-      <View style={[styles.emptyArtRing, isError && styles.emptyArtRingError]} />
-      <View style={styles.emptyArtCore}>{children}</View>
-      <View style={[styles.emptyArtDot, styles.emptyArtDotA, isError && styles.emptyArtDotError]} />
-      <View style={[styles.emptyArtDot, styles.emptyArtDotB, isError && styles.emptyArtDotError]} />
-      <View style={[styles.emptyArtDot, styles.emptyArtDotC, isError && styles.emptyArtDotError]} />
-    </View>
-  );
-}
-
 export default function SavedScreen({ navigation, route, browseRoute = "Home", headerAccessory = null, hideProfileCard = false, screenTitle = null }) {
   const { wishlist, removeFromWishlist, isWishlisted, toggleWishlist, refreshWishlist } = useWishlist();
   // Protected modal actions resume here after a guest logs in (Change 2).
@@ -171,6 +154,18 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
     collect(item, 0);
     return parts.join(" ").toLowerCase().includes(searchQuery);
   };
+
+  const noSearchResults = (rows) => !!searchQuery && !rows.some(matchesSearch);
+  const noResultsState = (
+    <ActivityEmptyState
+      art="search"
+      title={`No results for “${activitySearch.trim()}”`}
+      text="Nothing in this tab matches. Check the spelling or look in another tab."
+      actionLabel="Clear search"
+      onAction={() => setActivitySearch("")}
+      secondary
+    />
+  );
 
   useEffect(() => {
     if (requestedTab) {
@@ -695,7 +690,7 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
               uri={profileAvatar}
               style={[styles.avatar, styles.avatarFallback]}
               textStyle={styles.avatarInitial}
-              backgroundColor="#0F172A"
+              backgroundColor={COLORS.primary}
               color="#FFFFFF"
               iconSize={24}
             />
@@ -845,27 +840,21 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
         {/* TAB 1: WISHLIST */}
         {activeTab === "wishlist" && (
           <View style={styles.tabContentArea}>
-            <View style={styles.listHeaderRow}>
-              <Text style={styles.listSectionTitle}>Wishlist ({wishlist.length})</Text>
-            </View>
-            {wishlist.length === 0 ? (
-              <View style={styles.emptyContainer}>
-                <EmptyArt>
-                  <Heart size={44} color={COLORS.primary} strokeWidth={1.6} />
-                </EmptyArt>
-                <Text style={styles.emptyTitle}>Your wishlist is empty</Text>
-                <Text style={styles.emptyText}>
-                  Tap the heart icon on any property card to save it here for quick access.
-                </Text>
-                <TouchableOpacity
-                  style={styles.exploreBtn}
-                  activeOpacity={0.85}
-                  onPress={() => navigation.navigate(browseRoute)}
-                >
-                  <Text style={styles.exploreBtnText}>Explore Properties</Text>
-                  <ArrowRight size={14} color="#FFFFFF" style={{ marginLeft: 6 }} />
-                </TouchableOpacity>
+            {wishlist.length > 0 ? (
+              <View style={styles.listHeaderRow}>
+                <Text style={styles.listSectionTitle}>Wishlist ({wishlist.length})</Text>
               </View>
+            ) : null}
+            {wishlist.length === 0 ? (
+              <ActivityEmptyState
+                art="wishlist"
+                title="Save homes you like"
+                text="Tap the heart on any property to keep it here and compare later."
+                actionLabel="Explore Properties"
+                onAction={() => navigation.navigate(browseRoute)}
+              />
+            ) : noSearchResults(wishlist) ? (
+              noResultsState
             ) : (
               <View style={styles.cardsList}>
                 {wishlist.filter(matchesSearch).map((property) => {
@@ -963,40 +952,48 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
         {/* TAB 2: VIEWED */}
         {activeTab === "viewed" && (
           <View style={styles.tabContentArea}>
-            <View style={styles.listHeaderRow}>
-              <Text style={styles.listSectionTitle}>
-                Recently Viewed ({viewedProperties.length})
-              </Text>
-              {viewedProperties.length > 0 && (
-                <TouchableOpacity
-                  style={styles.clearBtn}
-                  activeOpacity={0.7}
-                  onPress={handleClearViewed}
-                >
-                  <Trash2 size={13} color="#64748B" style={{ marginRight: 4 }} />
-                  <Text style={styles.clearBtnText}>Clear</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-
-            {viewedProperties.length === 0 ? (
-              <View style={styles.emptyContainer}>
-                <EmptyArt>
-                  <Eye size={44} color={COLORS.primary} strokeWidth={1.6} />
-                </EmptyArt>
-                <Text style={styles.emptyTitle}>No recently viewed properties</Text>
-                <Text style={styles.emptyText}>
-                  Properties you inspect will automatically appear here for easy comparison.
+            {viewedProperties.length > 0 ? (
+              <View style={styles.listHeaderRow}>
+                <Text style={styles.listSectionTitle}>
+                  Recently Viewed ({viewedProperties.length})
                 </Text>
-                <TouchableOpacity
-                  style={styles.exploreBtn}
-                  activeOpacity={0.85}
-                  onPress={() => navigation.navigate(browseRoute)}
-                >
-                  <Text style={styles.exploreBtnText}>Browse Properties</Text>
-                  <ArrowRight size={14} color="#FFFFFF" style={{ marginLeft: 6 }} />
-                </TouchableOpacity>
+                {viewedProperties.length > 0 && (
+                  <TouchableOpacity
+                    style={styles.clearBtn}
+                    activeOpacity={0.7}
+                    onPress={handleClearViewed}
+                  >
+                    <Trash2 size={13} color="#64748B" style={{ marginRight: 4 }} />
+                    <Text style={styles.clearBtnText}>Clear</Text>
+                  </TouchableOpacity>
+                )}
               </View>
+            ) : null}
+
+            {viewedLoading && viewedProperties.length === 0 ? (
+              <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color={COLORS.primary} />
+                <Text style={styles.loadingText}>Loading viewed properties…</Text>
+              </View>
+            ) : viewedError && viewedProperties.length === 0 ? (
+              <ActivityEmptyState
+                art="error"
+                title="Couldn't load viewed properties"
+                text="Please check your connection and try again."
+                actionLabel="Retry"
+                onAction={() => loadViewedProperties().catch(() => {})}
+                secondary
+              />
+            ) : viewedProperties.length === 0 ? (
+              <ActivityEmptyState
+                art="viewed"
+                title="No recently viewed properties"
+                text="Every property you open is kept here, so you can find it again."
+                actionLabel="Browse Properties"
+                onAction={() => navigation.navigate(browseRoute)}
+              />
+            ) : noSearchResults(viewedProperties) ? (
+              noResultsState
             ) : (
               <View style={styles.cardsList}>
                 {viewedProperties.filter(matchesSearch).map((property) => {
@@ -1116,11 +1113,13 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
             Each row is a tap, never a completed call. */}
         {activeTab === "call" && (
           <View style={styles.tabContentArea}>
-            <View style={styles.listHeaderRow}>
-              <Text style={styles.listSectionTitle}>
-                Call Activity ({callHistory.length})
-              </Text>
-            </View>
+            {callHistory.length > 0 ? (
+              <View style={styles.listHeaderRow}>
+                <Text style={styles.listSectionTitle}>
+                  Call Activity ({callHistory.length})
+                </Text>
+              </View>
+            ) : null}
 
             {callsLoading && callHistory.length === 0 ? (
               <View style={styles.loadingContainer}>
@@ -1128,43 +1127,28 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
                 <Text style={styles.loadingText}>Loading call activity…</Text>
               </View>
             ) : callsError ? (
-              <View style={styles.emptyContainer}>
-                <EmptyArt tone="error">
-                  <AlertCircle size={44} color="#EF4444" strokeWidth={1.6} />
-                </EmptyArt>
-                <Text style={styles.emptyTitle}>Couldn't load call activity</Text>
-                <Text style={styles.emptyText}>
-                  Please check your connection and try again.
-                </Text>
-                <TouchableOpacity
-                  style={styles.exploreBtn}
-                  activeOpacity={0.85}
-                  onPress={() => loadCallEvents().catch(() => {})}
-                >
-                  <RotateCcw size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-                  <Text style={styles.exploreBtnText}>Retry</Text>
-                </TouchableOpacity>
-              </View>
+              <ActivityEmptyState
+                art="error"
+                title="Couldn't load call activity"
+                text="Please check your connection and try again."
+                actionLabel="Retry"
+                onAction={() => loadCallEvents().catch(() => {})}
+                secondary
+              />
             ) : callHistory.length === 0 ? (
-              <View style={styles.emptyContainer}>
-                <EmptyArt>
-                  <Phone size={44} color={COLORS.primary} strokeWidth={1.6} />
-                </EmptyArt>
-                <Text style={styles.emptyTitle}>No call activity yet</Text>
-                <Text style={styles.emptyText}>
-                  {isAuthenticated
-                    ? "Properties you tap Call on will show here."
-                    : "Log in to keep a history of the properties you call."}
-                </Text>
-                <TouchableOpacity
-                  style={styles.exploreBtn}
-                  activeOpacity={0.85}
-                  onPress={() => navigation.navigate(browseRoute)}
-                >
-                  <Text style={styles.exploreBtnText}>Find Properties to Call</Text>
-                  <ArrowRight size={14} color="#FFFFFF" style={{ marginLeft: 6 }} />
-                </TouchableOpacity>
-              </View>
+              <ActivityEmptyState
+                art="call"
+                title="No call activity yet"
+                text={
+                  isAuthenticated
+                    ? "When you call an owner, the property is saved here for you."
+                    : "Log in to keep a history of the properties you call."
+                }
+                actionLabel="Find Properties to Call"
+                onAction={() => navigation.navigate(browseRoute)}
+              />
+            ) : noSearchResults(callHistory) ? (
+              noResultsState
             ) : (
               <View style={styles.callList}>
                 {callHistory.filter(matchesSearch).map((item) => (
@@ -1244,54 +1228,41 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
             full thread from GET /buyer/enquiries/{id} on expand). */}
         {activeTab === "messages" && (
           <View style={styles.tabContentArea}>
-            <View style={styles.listHeaderRow}>
-              <Text style={styles.listSectionTitle}>
-                Messages & Enquiries ({enquiries.length})
-              </Text>
-            </View>
+            {enquiries.length > 0 ? (
+              <View style={styles.listHeaderRow}>
+                <Text style={styles.listSectionTitle}>
+                  Messages & Enquiries ({enquiries.length})
+                </Text>
+              </View>
+            ) : null}
             {enquiriesLoading && enquiries.length === 0 ? (
               <View style={styles.loadingContainer}>
                 <ActivityIndicator size="large" color={COLORS.primary} />
                 <Text style={styles.loadingText}>Loading messages…</Text>
               </View>
             ) : enquiriesError ? (
-              <View style={styles.emptyContainer}>
-                <EmptyArt tone="error">
-                  <AlertCircle size={44} color="#EF4444" strokeWidth={1.6} />
-                </EmptyArt>
-                <Text style={styles.emptyTitle}>Couldn't load messages</Text>
-                <Text style={styles.emptyText}>
-                  Please check your connection and try again.
-                </Text>
-                <TouchableOpacity
-                  style={styles.exploreBtn}
-                  activeOpacity={0.85}
-                  onPress={() => loadEnquiries().catch(() => {})}
-                >
-                  <RotateCcw size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-                  <Text style={styles.exploreBtnText}>Retry</Text>
-                </TouchableOpacity>
-              </View>
+              <ActivityEmptyState
+                art="error"
+                title="Couldn't load messages"
+                text="Please check your connection and try again."
+                actionLabel="Retry"
+                onAction={() => loadEnquiries().catch(() => {})}
+                secondary
+              />
             ) : enquiries.length === 0 ? (
-              <View style={styles.emptyContainer}>
-                <EmptyArt>
-                  <MessageSquare size={44} color={COLORS.primary} strokeWidth={1.6} />
-                </EmptyArt>
-                <Text style={styles.emptyTitle}>No messages yet</Text>
-                <Text style={styles.emptyText}>
-                  {isAuthenticated
-                    ? "Enquiries you send to property owners will appear here."
-                    : "Log in to see the enquiries you send to property owners."}
-                </Text>
-                <TouchableOpacity
-                  style={styles.exploreBtn}
-                  activeOpacity={0.85}
-                  onPress={() => navigation.navigate(browseRoute)}
-                >
-                  <Text style={styles.exploreBtnText}>Find Properties to Enquire</Text>
-                  <ArrowRight size={14} color="#FFFFFF" style={{ marginLeft: 6 }} />
-                </TouchableOpacity>
-              </View>
+              <ActivityEmptyState
+                art="messages"
+                title="No messages yet"
+                text={
+                  isAuthenticated
+                    ? "Send an enquiry from any property. Your question and the owner's reply appear here."
+                    : "Log in to see the enquiries you send to property owners."
+                }
+                actionLabel="Find Properties to Enquire"
+                onAction={() => navigation.navigate(browseRoute)}
+              />
+            ) : noSearchResults(enquiries) ? (
+              noResultsState
             ) : (
               <View style={styles.messagesList}>
                 {enquiries.filter(matchesSearch).map((row) => {
@@ -1462,31 +1433,36 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
                 <Text style={styles.loadingText}>Loading site visits…</Text>
               </View>
             ) : visitsError && siteVisits.length === 0 ? (
-              <View style={styles.emptyContainer}>
-                <EmptyArt tone="error">
-                  <AlertCircle size={44} color="#EF4444" strokeWidth={1.6} />
-                </EmptyArt>
-                <Text style={styles.emptyTitle}>Couldn't load site visits</Text>
-                <Text style={styles.emptyText}>Please check your connection and try again.</Text>
-                <TouchableOpacity
-                  style={styles.exploreBtn}
-                  activeOpacity={0.85}
-                  onPress={() => loadServerVisits().catch(() => {})}
-                >
-                  <RotateCcw size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-                  <Text style={styles.exploreBtnText}>Retry</Text>
-                </TouchableOpacity>
-              </View>
+              <ActivityEmptyState
+                art="error"
+                title="Couldn't load site visits"
+                text="Please check your connection and try again."
+                actionLabel="Retry"
+                onAction={() => loadServerVisits().catch(() => {})}
+                secondary
+              />
             ) : siteVisits.filter((v) => v.status === visitFilter).length === 0 ? (
-              <View style={styles.emptyContainer}>
-                <EmptyArt>
-                  <Calendar size={44} color={COLORS.primary} strokeWidth={1.6} />
-                </EmptyArt>
-                <Text style={styles.emptyTitle}>No {visitFilter} site visits</Text>
-                <Text style={styles.emptyText}>
-                  Site visits you request or receive from an owner will appear here.
-                </Text>
-              </View>
+              visitFilter === "upcoming" ? (
+                <ActivityEmptyState
+                  art="visits"
+                  title="No upcoming visits"
+                  text="Request a visit from any property. The confirmed date and time appear here."
+                  actionLabel="Find Properties to Visit"
+                  onAction={() => navigation.navigate(browseRoute)}
+                />
+              ) : (
+                <ActivityEmptyState
+                  art="calendar"
+                  title={`No ${visitFilter} visits`}
+                  text={
+                    visitFilter === "completed"
+                      ? "Properties you have visited are kept here."
+                      : "Visits that you or the owner cancel are kept here."
+                  }
+                />
+              )
+            ) : noSearchResults(siteVisits.filter((v) => v.status === visitFilter)) ? (
+              noResultsState
             ) : (
               <View style={styles.visitsList}>
                 {siteVisits
@@ -2007,7 +1983,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#E2E8F0",
   },
   avatarFallback: {
-    backgroundColor: "#0F172A",
+    backgroundColor: COLORS.primary,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -2431,88 +2407,6 @@ const styles = StyleSheet.create({
     color: "#0F172A",
   },
 
-  /* Empty State */
-  emptyContainer: {
-    backgroundColor: "#F4F6FA",
-    borderRadius: 18,
-    paddingTop: 32,
-    paddingBottom: 32,
-    paddingHorizontal: 24,
-    alignItems: "center",
-    marginTop: 6,
-  },
-  emptyArt: {
-    width: 180,
-    height: 150,
-    marginBottom: 20,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  emptyArtHalo: {
-    position: "absolute",
-    width: 148,
-    height: 148,
-    borderRadius: 74,
-    backgroundColor: "#E8EDFB",
-  },
-  emptyArtHaloError: { backgroundColor: "#FDECEC" },
-  emptyArtRing: {
-    position: "absolute",
-    width: 112,
-    height: 112,
-    borderRadius: 56,
-    backgroundColor: "#DCE4FA",
-  },
-  emptyArtRingError: { backgroundColor: "#FBDADA" },
-  emptyArtCore: {
-    width: 80,
-    height: 80,
-    borderRadius: 24,
-    backgroundColor: "#FFFFFF",
-    alignItems: "center",
-    justifyContent: "center",
-    transform: [{ rotate: "-6deg" }],
-    shadowColor: "#0F172A",
-    shadowOpacity: 0.08,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 3,
-  },
-  emptyArtDot: {
-    position: "absolute",
-    borderRadius: 999,
-    backgroundColor: "#B9C7F5",
-  },
-  emptyArtDotError: { backgroundColor: "#F5B5B5" },
-  emptyArtDotA: { width: 12, height: 12, top: 10, right: 22 },
-  emptyArtDotB: { width: 8, height: 8, bottom: 18, left: 20 },
-  emptyArtDotC: { width: 6, height: 6, top: 34, left: 12 },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: "#0F172A",
-    marginBottom: 6,
-  },
-  emptyText: {
-    fontSize: 14,
-    color: "#64748B",
-    textAlign: "center",
-    lineHeight: 20,
-    marginBottom: 18,
-  },
-  exploreBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  exploreBtnText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "600",
-  },
 
   /* Edit Profile Modal */
   modalOverlay: {

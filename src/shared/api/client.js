@@ -120,17 +120,33 @@ function fetchWithTimeout(url, options = {}) {
   );
 }
 
-function toNetworkError(e) {
+function toNetworkError(e, url) {
   // Our own timeout already carries the right shape; a caller abort is
   // rethrown untouched so cancellation is never misclassified; anything
   // else is an unreachable-backend failure as before.
   if (e instanceof ApiError) return e;
   if (e && e.name === "AbortError") throw e;
-  throw new ApiError(
-    "offline",
-    0,
-    "No connection. Make sure the backend is running and reachable."
-  );
+  const causeMessage = e?.message || String(e);
+  // The body could not be encoded, so no request was ever sent: a client
+  // problem, not a connection problem (and retrying cannot help).
+  const notSent = /Unsupported FormData/i.test(causeMessage);
+  if (typeof __DEV__ !== "undefined" && __DEV__) {
+    console.warn("[API] Request failed without a response", {
+      url: String(url || "").split("?")[0],
+      sent: !notSent,
+      name: e?.name || "Error",
+      cause: causeMessage,
+    });
+  }
+  const err = notSent
+    ? new ApiError("config", 0, "The file could not be prepared for upload on this device.")
+    : new ApiError(
+        "offline",
+        0,
+        "No connection. Make sure the backend is running and reachable."
+      );
+  err.causeMessage = causeMessage;
+  throw err;
 }
 
 function mapStatus(status) {
@@ -188,7 +204,7 @@ async function apiGetOnce(path, params = {}) {
   try {
     response = await fetchWithTimeout(url, { headers: { Accept: "application/json" } });
   } catch (e) {
-    throw toNetworkError(e);
+    throw toNetworkError(e, url);
   }
   if (response.ok) return response.json();
   throw new ApiError(
@@ -349,7 +365,7 @@ async function authedFetch(url, options = {}) {
   try {
     response = await fetchWithTimeout(url, { ...fetchOptions, timeoutMs, headers });
   } catch (e) {
-    throw toNetworkError(e);
+    throw toNetworkError(e, url);
   }
   if (response.ok) {
     if (response.status === 204) return null;

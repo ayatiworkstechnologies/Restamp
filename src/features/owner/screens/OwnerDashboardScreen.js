@@ -337,7 +337,7 @@ export default function OwnerDashboardScreen({ navigation, route }) {
                 {primaryProperty ? "Live" : "Start"}
               </Text>
             </View>
-            <ArrowRight size={18} color="#475569" style={{ marginLeft: 10 }} />
+            <ArrowRight size={18} color="#2563EB" style={{ marginLeft: 10 }} />
           </View>
         </TouchableOpacity>
 
@@ -698,11 +698,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     borderBottomWidth: 1,
     borderColor: "#EEF2F6",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 3,
     zIndex: 100,
   },
   header: {
@@ -822,7 +817,7 @@ const styles = StyleSheet.create({
 
   // 3. Feature Status Card: Primary Active Listing
   featureCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: COLORS.primaryLight,
     borderRadius: 16,
     paddingHorizontal: 16,
     paddingVertical: 14,
@@ -830,13 +825,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     marginBottom: 10,
-    borderWidth: 1,
-    borderColor: "#EEF2F6",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 2,
+    borderWidth: 1.5,
+    borderColor: COLORS.primaryBorder,
   },
   featureLeftCol: {
     flex: 1,
@@ -845,7 +835,7 @@ const styles = StyleSheet.create({
   featureCardSub: {
     fontSize: 11.5,
     fontWeight: "600",
-    color: "#64748B",
+    color: COLORS.primary,
     letterSpacing: 0.3,
     textTransform: "uppercase",
     marginBottom: 2,
@@ -893,12 +883,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 13,
     borderWidth: 1,
-    borderColor: "#EEF2F6",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 2,
+    borderColor: "#E2E8F0",
   },
   metricCardTop: {
     flexDirection: "row",
@@ -941,11 +926,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginTop: 14,
     marginBottom: 16,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 10,
-    elevation: 4,
   },
   addBannerLeft: {
     flexDirection: "row",
@@ -1043,12 +1023,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#EEF2F6",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 2,
+    borderColor: "#E2E8F0",
   },
   enquiryAvatarWrap: {
     width: 44,

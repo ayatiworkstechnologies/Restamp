@@ -1470,6 +1470,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
           // Same key on every retry: a retry after a lost response returns
           // the stored photo instead of saving a duplicate.
           clientUploadId: photo.id,
+          readBytes: nativeFs?.readBytesAsync,
           retryDiagnostics: isRetry,
         });
         if (saved && saved.url) {

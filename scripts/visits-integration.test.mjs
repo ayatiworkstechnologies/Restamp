@@ -250,10 +250,10 @@ function futureParts(daysAhead = 7) {
     ownerVisitsSrc.includes("fetchOwnerVisits") &&
       ownerVisitsSrc.includes("updateOwnerVisit") &&
       ownerVisitsSrc.includes("toUiVisit") &&
-      // Reached from Owner Profile → Site Visits (and the dashboard card),
+      // Reached from the Owner Dashboard "Site visits booked" card,
       // registered as the OwnerVisits stack page.
       src("src/shared/navigation/AppNavigator.js").includes('name="OwnerVisits" component={GuardedOwnerVisits}') &&
-      src("src/features/owner/screens/OwnerProfileScreen.js").includes('navigation.navigate("OwnerVisits")') &&
+      src("src/features/owner/screens/OwnerDashboardScreen.js").includes('navigation.navigate("OwnerVisits")') &&
       !ownerContextSrc.includes("visit_scheduled") &&
       !ownerContextSrc.includes("visitData: visitDetails")
   );

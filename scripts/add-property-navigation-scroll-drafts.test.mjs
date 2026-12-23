@@ -91,7 +91,7 @@ check("2. Buyer Home, Menu, Reva, and enterOwnerFlow start create (never drafts)
 check("3. OwnerDashboard and OwnerProperties Add CTAs use freshAddParams", () => {
   assert.ok(dashboardSrc.includes('navigation.navigate("Add", freshAddParams())'));
   assert.ok(propertiesSrc.includes('onPress={() => navigation.navigate("Add", freshAddParams())}'));
-  assert.ok(propertiesSrc.includes('onButtonPress={() => navigation.navigate("Add", freshAddParams())}'));
+  assert.ok(propertiesSrc.includes('onAdd={() => navigation.navigate("Add", freshAddParams())}'));
 });
 
 // 4. Only Draft section uses draftResumeParams with exact draftId

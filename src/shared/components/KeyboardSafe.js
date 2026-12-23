@@ -27,6 +27,9 @@ if (Platform.OS !== "web" && !isExpoGo) {
   }
 }
 
+/** True when react-native-keyboard-controller drives keyboard avoidance (native builds). */
+export const hasKeyboardController = !!KC;
+
 /** Wrap the app root; a no-op when keyboard-controller is unavailable. */
 export function KeyboardSafeProvider({ children }) {
   if (!KC) return children;
