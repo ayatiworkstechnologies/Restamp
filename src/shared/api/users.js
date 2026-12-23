@@ -10,6 +10,7 @@
  * token store and never logs the user out.
  */
 import { Alert } from "react-native";
+import { DEALER_ENABLED, DEALER_UNAVAILABLE_MESSAGE } from "../constants/features.js";
 import { apiGetAuth, apiPost, getAuthTokenSync } from "./client.js";
 import { createRoleGuard } from "./roleSwitchCore.js";
 import { getRoleEpoch, invalidateBuyerMode, noteServerRoleIfCurrent } from "../../features/buyer/api/buyerMode.js";
@@ -208,6 +209,10 @@ export async function enterDealerFlow(
   dealerParams = undefined,
   { reset = false } = {}
 ) {
+  if (!DEALER_ENABLED) {
+    Alert.alert("Dealer Services Unavailable", DEALER_UNAVAILABLE_MESSAGE);
+    return false;
+  }
   try {
     await ensureRole(auth, "BROKER");
   } catch (e) {

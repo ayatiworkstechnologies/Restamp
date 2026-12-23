@@ -19,6 +19,8 @@ import {
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
+import { useAuth } from "../../auth/context/AuthContext.js";
+import { activateFreePlan } from "../../../shared/api/subscriptions.js";
 import { formatListingLimit } from "../data/ownerPlans.js";
 import { formatActiveOwnerPlanMessage } from "../../../shared/api/ownerPlans.js";
 import {
@@ -34,19 +36,9 @@ import ConfirmationModal from "../components/ConfirmationModal.js";
 import { useOwner } from "../context/OwnerContext.js";
 
 export default function OwnerPlanConfirmScreen({ route, navigation }) {
-  const { subscription, hasOwnerPlan, canPurchaseOwnerPlan, remainingOwnerCredits } = useOwner();
-  const plan = route?.params?.plan || {
-    id: "owner-super",
-    name: "Super Plan",
-    price: "₹999",
-    priceNumeric: 999,
-    validity: "45 Days",
-    listingLimit: 3,
-    features: [
-      "Unlimited Leads",
-      "City Limit Reach",
-    ],
-  };
+  const { subscription, hasOwnerPlan, canPurchaseOwnerPlan, remainingOwnerCredits, refreshPlans } = useOwner();
+  const auth = useAuth();
+  const plan = route?.params?.plan || null;
 
   const [activePlanModalVisible, setActivePlanModalVisible] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -55,13 +47,14 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
     route?.params?.idempotencyKey || `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
   );
 
-  const isDealer = plan.kind === "dealer";
-  const isBuyer = plan.kind === "buyer";
-  const ownerPurchaseBlocked = !isDealer && !isBuyer && hasOwnerPlan && !canPurchaseOwnerPlan;
+  const isDealer = plan?.kind === "dealer";
+  const isBuyer = plan?.kind === "buyer";
   const basePrice =
-    plan.totalPricePaise != null
+    plan?.totalPricePaise != null
       ? Number(plan.totalPricePaise) / 100
-      : plan.priceNumeric ?? (parseInt(String(plan.price || "").replace(/[^0-9]/g, ""), 10) || 999);
+      : plan?.priceNumeric ?? (parseInt(String(plan?.price || "").replace(/[^0-9]/g, ""), 10) || 0);
+  const isFreePlan = Boolean(plan) && !isDealer && (Boolean(plan.isFree) || basePrice === 0);
+  const ownerPurchaseBlocked = !isDealer && !isBuyer && !isFreePlan && hasOwnerPlan && !canPurchaseOwnerPlan;
   const totalAmount = basePrice;
 
   const requireAuth = useRequireAuth(navigation);
@@ -144,8 +137,51 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
     }
   };
 
+  const navigateAfterSkipOrFree = () => {
+    const rootNav = navigation?.getParent?.() || navigation;
+    if (isBuyer) {
+      try {
+        rootNav.navigate("MainTabs");
+      } catch {
+        navigation.navigate("MainTabs");
+      }
+      return;
+    }
+    try {
+      rootNav.navigate("OwnerNavigator", { screen: "Dashboard" });
+    } catch {
+      navigation.navigate("OwnerNavigator", { screen: "Dashboard" });
+    }
+  };
+
+  const handleActivateFree = async () => {
+    if (isSubmitting || payInFlightRef.current) return;
+    payInFlightRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await activateFreePlan(isBuyer ? "BUYER" : "OWNER", plan?.code || plan?.id || null);
+      refreshPlans?.();
+      await auth?.refreshMe?.().catch?.(() => {});
+      navigateAfterSkipOrFree();
+    } catch (err) {
+      Alert.alert(
+        "Free Plan Unavailable",
+        err?.message || "Could not activate the Free Plan right now."
+      );
+    } finally {
+      payInFlightRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
   const handleProceedToPayment = () => {
     if (isSubmitting || payInFlightRef.current) return;
+    if (isFreePlan) {
+      requireAuth(() => {
+        void handleActivateFree();
+      });
+      return;
+    }
     if (ownerPurchaseBlocked) {
       setActivePlanModalVisible(true);
       return;
@@ -154,6 +190,23 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
       void startDirectCCAvenueCheckout();
     });
   };
+
+  if (!plan) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <PaymentHeader title="Confirm Plan" onBack={() => navigation.goBack()} />
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
+          <Text style={{ fontSize: 15, fontWeight: "700", color: "#0F172A", marginBottom: 8 }}>
+            No plan selected
+          </Text>
+          <Text style={{ fontSize: 13, color: "#64748B", textAlign: "center" }}>
+            Please go back and select a published plan.
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -171,7 +224,7 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
                   : `${plan.name} grants ${plan.credits} owner contact credits that never expire.`
                 : isDealer
                 ? `${plan.name} gives you Sales Hub access across ${plan.groupIds?.length || 0} selected PIN group(s) for ${plan.validity}.`
-                : `${plan.name} gives you up to ${formatListingLimit(plan.listingLimit)} active listings with 0% brokerage assurance.`
+                : `${plan.name} gives you up to ${formatListingLimit(plan.listingLimit)} active listings with 0% Restamp platform fee.`
             )
           }
       />
@@ -231,8 +284,8 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
           <View style={styles.benefitsDivider} />
           <View style={styles.benefitsList}>
             {(plan.features && plan.features.length > 0 ? plan.features : [
-              "0% Brokerage & direct buyer inquiries",
-              "Verified Owner badge on search results",
+              "0% Restamp platform fee & direct buyer inquiries",
+              "Owner or Mediator listing classification badge",
               "Site visit scheduling & priority placement",
             ]).map((feat, fIdx) => (
               <View key={fIdx} style={styles.benefitItem}>
@@ -309,8 +362,16 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
       </ScrollView>
 
       <PaymentFooter
-        primaryLabel={ownerPurchaseBlocked ? "Posting Credits Remaining" : "Proceed to Payment"}
+        primaryLabel={
+          ownerPurchaseBlocked
+            ? "Posting Credits Remaining"
+            : isFreePlan
+            ? "Activate Free Plan"
+            : "Proceed to Payment"
+        }
         onPrimary={handleProceedToPayment}
+        secondaryLabel={!isDealer ? "Skip for Now" : undefined}
+        onSecondary={!isDealer ? navigateAfterSkipOrFree : undefined}
         loading={isSubmitting}
         disabled={ownerPurchaseBlocked || isSubmitting}
       />

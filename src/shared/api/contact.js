@@ -46,6 +46,10 @@ export async function revealContact(listingId) {
     phone: String(data.phone),
     ownerName: typeof data.owner_name === "string" && data.owner_name.trim() ? data.owner_name.trim() : null,
     ownListing: data.own_listing === true,
+    postedAs:
+      String(data.posted_as || "").trim().toUpperCase() === "MEDIATOR"
+        ? "MEDIATOR"
+        : "OWNER",
   };
   const key = cacheKey(listingId);
   if (key) revealed.set(key, contact);

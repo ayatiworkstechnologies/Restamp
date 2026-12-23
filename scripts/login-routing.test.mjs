@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   DEALER_CANONICAL_NAVIGATOR,
   navigatorForRole,
@@ -11,7 +12,7 @@ import {
 } from "../src/features/auth/loginRouting.js";
 import { resolveRestoredHomePlan } from "../src/features/auth/session.js";
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const readSrc = (rel) => fs.readFileSync(path.join(root, "src", rel), "utf8");
 
 // Role normalization
@@ -106,7 +107,8 @@ assert.equal(dealerRestore.mode, "dealer");
 assert.equal(dealerRestore.route, "DealerNavigator");
 assert.equal(dealerRestore.initialState.index, 0);
 assert.equal(dealerRestore.initialState.routes[0].name, "DealerNavigator");
-assert.equal(dealerRestore.initialState.routes[0].params.screen, "Dashboard");
+// While DEALER_ENABLED is false, DealerNavigator mounts DealerUnavailableScreen (no Dashboard params).
+assert.equal(dealerRestore.initialState.routes[0].params, undefined);
 
 // Buyer and Owner navigation remain unchanged even when coexisting with Dealer capabilities
 const buyerRestore = resolveRestoredHomePlan({ role: "BUYER", capabilities: { dealer: true } });
@@ -155,7 +157,10 @@ const menuSrc = readSrc("features/buyer/screens/MenuScreen.js");
 assert.ok(menuSrc.includes("enterDealerFlow(") && !menuSrc.includes('"AgentNavigator"'));
 
 const appNavSrc = readSrc("shared/navigation/AppNavigator.js");
-assert.ok(appNavSrc.includes('<Stack.Screen name="DealerNavigator" component={GuardedDealerNavigator} />'));
+assert.ok(appNavSrc.includes('name="DealerNavigator"'));
+assert.ok(appNavSrc.includes("DEALER_ENABLED ? GuardedDealerNavigator : DealerUnavailableScreen"));
+assert.ok(appNavSrc.includes('name="DealerPurchasedLocations"'));
+assert.ok(appNavSrc.includes("DEALER_ENABLED ? GuardedDealerPurchasedLocations : DealerUnavailableScreen"));
 assert.ok(appNavSrc.includes('<Stack.Screen name="AgentNavigator" component={GuardedDealerNavigator} />'));
 
 console.log("login-routing.test.mjs: all assertions passed");

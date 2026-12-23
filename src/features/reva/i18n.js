@@ -8,7 +8,7 @@ export const COPY = {
   en: {
     welcome: (name, role) =>
       `Hi! 👋 I'm ${name}, your Restamp property assistant. How can I help you as a ${String(role || "buyer").toLowerCase()}?`,
-    tagline: "Your smart 0% brokerage assistant · Agaram 2.5B",
+    tagline: "Your smart property assistant · Agaram 2.5B",
     open: "Ask Reva AI",
     close: "Close chat",
     status: "online",

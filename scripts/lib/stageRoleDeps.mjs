@@ -67,7 +67,13 @@ export function stageRoleDeps(dir, { buyerModeFile = "buyerMode.js" } = {}) {
   put("propertyLocationCore.js", read("shared/utils/propertyLocationCore.js"));
   // owner.js / buyer listings.js import the pure RERA helpers.
   put("reraCore.js", read("shared/utils/reraCore.js"));
-  put("loginRouting.js", read("features/auth/loginRouting.js"));
+  put(
+    "loginRouting.js",
+    read("features/auth/loginRouting.js").replace(
+      /from "[^"]*constants\/features(\.js)?"/g,
+      'from "./features.js"'
+    )
+  );
   put("roleSwitchCore.js", read("shared/api/roleSwitchCore.js"));
   put("buyerModeCore.js", read("features/buyer/api/buyerModeCore.js"));
   put(
@@ -83,6 +89,7 @@ export function stageRoleDeps(dir, { buyerModeFile = "buyerMode.js" } = {}) {
       .replace(/from "\.\/client(\.js)?"/g, 'from "./client.js"')
       .replace(/from "\.\/roleSwitchCore(\.js)?"/g, 'from "./roleSwitchCore.js"')
       .replace(/from "[^"]*\/loginRouting(\.js)?"/g, 'from "./loginRouting.js"')
+      .replace(/from "[^"]*constants\/features(\.js)?"/g, 'from "./features.js"')
       .replace(/from "[^"]*\/buyerMode(\.js)?"/g, `from "./${buyerModeFile}"`)
   );
 }

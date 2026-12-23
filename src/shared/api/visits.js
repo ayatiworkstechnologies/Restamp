@@ -187,6 +187,10 @@ export function toUiVisit(row) {
     propertyType: listing.property_type || null,
     propertyLocality: listing.locality || "",
     propertyCity: listing.city || "",
+    postedAs:
+      String(listing.posted_as || "").trim().toUpperCase() === "MEDIATOR"
+        ? "MEDIATOR"
+        : "OWNER",
     // Names (null when the backend has no chosen/public name). The *Label
     // values are the honest fallbacks screens render.
     buyerName,

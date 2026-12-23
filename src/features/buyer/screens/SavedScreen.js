@@ -52,6 +52,8 @@ import { useAuth } from "../../auth/context/AuthContext.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import PropertyDetailModal from "../components/PropertyDetailModal.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
+import { PostedAsBadge } from "../../../shared/components/PostedAsBadge.js";
+import { contactRoleLabel } from "../../../shared/utils/propertyClassification.js";
 import {
   VISIT_ACTION_STATUS,
   fetchBuyerVisit,
@@ -631,7 +633,7 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
         if (e && (e.status === 403 || e.kind === "denied")) {
           Alert.alert(
             "Buyer Mode Required",
-            "Your account is currently in Owner/Dealer mode. Switch back to Buyer mode and try again.",
+            "Your account is currently in Owner mode. Switch back to Buyer mode and try again.",
             [{ text: "OK" }]
           );
           return;
@@ -907,6 +909,7 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
 
                       {/* 2. Editorial Typography Below Image */}
                       <View style={styles.cardContent}>
+                        <PostedAsBadge postedAs={property.postedAs} compact style={{ marginBottom: 6 }} />
                         {/* Title & Rating */}
                         <View style={styles.titleRow}>
                           <Text style={styles.propertyTitle} numberOfLines={1}>
@@ -1045,6 +1048,7 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
 
                       {/* 2. Editorial Typography Below Image */}
                       <View style={styles.cardContent}>
+                        <PostedAsBadge postedAs={property.postedAs} compact style={{ marginBottom: 6 }} />
                         {/* Title & Rating */}
                         <View style={styles.titleRow}>
                           <Text style={styles.propertyTitle} numberOfLines={1}>
@@ -1200,6 +1204,11 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
                           <Text style={styles.callPropertyTitle} numberOfLines={1}>
                             {item.property.title}
                           </Text>
+                          <PostedAsBadge
+                            postedAs={item.property.postedAs}
+                            compact
+                            style={{ marginTop: 3, marginBottom: 3 }}
+                          />
                           <Text style={styles.callPropertyPrice} numberOfLines={1}>
                             {[item.property.price, item.property.location].filter(Boolean).join(" • ")}
                           </Text>
@@ -1337,6 +1346,11 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
                           <Text style={styles.msgPropertyTitle} numberOfLines={1}>
                             {item.propertyTitle}
                           </Text>
+                          <PostedAsBadge
+                            postedAs={item.postedAs}
+                            compact
+                            style={{ marginTop: 3, marginBottom: 3 }}
+                          />
                           <Text style={styles.msgPropertyLoc} numberOfLines={1}>
                             {[item.propertyPrice, item.propertyLocation].filter(Boolean).join(" • ")}
                           </Text>
@@ -1358,7 +1372,7 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
                             thread.messages.map((m) => (
                               <View key={m.id} style={styles.msgBubble}>
                                 <Text style={styles.msgBubbleText}>{m.body}</Text>
-                                <Text style={styles.threadTime}>{enquirySenderLabel(m.sender)} · {m.timestamp}</Text>
+                                <Text style={styles.threadTime}>{enquirySenderLabel(m.sender, item.postedAs)} · {m.timestamp}</Text>
                               </View>
                             ))
                           ) : null}
@@ -1499,7 +1513,7 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
                         <View style={styles.visitPersonRow}>
                           <User size={15} color="#2563EB" style={{ marginRight: 6 }} />
                           <Text style={styles.visitPersonName} numberOfLines={1}>{item.ownerLabel}</Text>
-                          <Text style={styles.visitPersonRole}> • Owner</Text>
+                          <Text style={styles.visitPersonRole}> • {contactRoleLabel(item.postedAs)}</Text>
                         </View>
 
                         {(() => {
@@ -1516,6 +1530,7 @@ export default function SavedScreen({ navigation, route, browseRoute = "Home", h
 
                       {/* Visit Body: Property & Location */}
                       <View style={styles.visitBody}>
+                        <PostedAsBadge postedAs={item.postedAs} compact style={{ marginBottom: 6 }} />
                         <View style={styles.bodyField}>
                           <Text style={styles.fieldLabel}>Property:</Text>
                           <Text style={styles.fieldValueBold}>

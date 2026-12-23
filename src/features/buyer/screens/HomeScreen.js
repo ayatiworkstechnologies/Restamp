@@ -45,7 +45,7 @@ import { RoleBadge } from "../../../shared/components/AppBrandHeader.js";
 import TYPOGRAPHY from "../../../shared/constants/typography.js";
 import {
   PROPERTY_TYPES,
-  CHENNAI_LOCALITIES,
+  FEATURED_INDIA_LOCATIONS,
   NEWLY_LAUNCHED_PROJECTS,
   DEMAND_DATA,
 } from "../data/properties.js";
@@ -59,9 +59,12 @@ import { freshAddParams } from "../../owner/api/owner.js";
 import PropertyDetailModal from "../components/PropertyDetailModal.js";
 import CategoryFilledIcon from "../components/CategoryFilledIcon.js";
 import SearchPropertyModal from "../components/SearchPropertyModal.js";
+import LocationCaptureModal from "../../location/LocationCaptureModal.js";
+import { formatShortUserLocation } from "../../../shared/api/userLocation.js";
 import { apiGet, describeLoadError } from "../../../shared/api/client.js";
 import { toUiProperty } from "../../../shared/api/mappers.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
+import { PostedAsBadge } from "../../../shared/components/PostedAsBadge.js";
 import { useNotificationBadge } from "../../../shared/data/useNotifications.js";
 
 const { width } = Dimensions.get("window");
@@ -78,17 +81,6 @@ const SHOW_DEMAND_IN_CHENNAI = false;
 const POST_PROPERTY_BANNER_HEIGHT = 152;
 
 const DEAL_TYPES = ["Buy", "Resale", "Rent", "Lease"];
-
-const LOCALITY_LIST = [
-  "Anna Nagar",
-  "OMR",
-  "Velachery",
-  "ECR",
-  "T. Nagar",
-  "Tambaram",
-  "Adyar",
-  "Guindy",
-];
 
 const BUDGET_OPTIONS = [
   "All Budgets",
@@ -245,9 +237,14 @@ export default function HomeScreen({ navigation, route }) {
   const [isMaxDropdownOpen, setIsMaxDropdownOpen] = useState(false);
   const [constructionStatus, setConstructionStatus] = useState("All Status");
   const [modalBhk, setModalBhk] = useState("All BHK");
+  const [selectedState, setSelectedState] = useState("");
+  const [selectedDistrict, setSelectedDistrict] = useState("");
+  const [selectedCity, setSelectedCity] = useState("");
+  const [selectedPincode, setSelectedPincode] = useState("");
+  const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
 
   // Demand & Newly Launched States
-  const [demandRegion, setDemandRegion] = useState("Chennai South");
+  const [demandRegion, setDemandRegion] = useState("All India");
   const [revealedProjectPhone, setRevealedProjectPhone] = useState(null);
 
   const isRentDeal = dealType === "Rent" || dealType === "Lease";
@@ -316,7 +313,10 @@ export default function HomeScreen({ navigation, route }) {
           house: ["house", "home", "villa", "home / villa"],
           plot: ["plot"],
           villa: ["house", "home", "villa", "home / villa"],
-          apartment: ["apartment", "builder floor", "studio apartment"],
+          apartment: ["apartment"],
+          "builder-floor": ["builder floor"],
+          "studio-apartment": ["studio apartment"],
+          land: ["land", "agricultural land"],
           commercial: ["commercial"],
         }[selectedType] || [selectedType];
         const itemType = (item.type || "").toLowerCase();
@@ -500,14 +500,21 @@ export default function HomeScreen({ navigation, route }) {
             <RoleBadge role={modeRole || "buyer"} />
           </View>
 
-          {/* Right Side Header Actions: Login + Notification Bell. Owner mode
-              is reached from Menu > Owner Mode or "Post your property". */}
+          {/* Right Side Header Actions: Saved User Location + Login + Notification Bell */}
           <View style={styles.headerRightActions}>
-            {/* Small Login button (Change 3): logged-out only, hidden once
-                authenticated and while auth state is still resolving (no
-                flash). Opens the existing OTP flow; post-login reset lands
-                back on Home. Same pill language as Owner, plainer fill so
-                Owner stays visually primary. */}
+            {auth.isAuthenticated ? (
+              <TouchableOpacity
+                style={[styles.loginPill, { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: 145 }]}
+                activeOpacity={0.8}
+                onPress={() => setIsLocationModalOpen(true)}
+              >
+                <MapPin size={13} color={COLORS.primary} />
+                <Text style={styles.loginPillText} numberOfLines={1}>
+                  {formatShortUserLocation(auth.savedLocation) || "Set Location"}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
             {!auth.isLoading && !auth.isAuthenticated ? (
               <TouchableOpacity
                 style={styles.loginPill}
@@ -822,6 +829,7 @@ export default function HomeScreen({ navigation, route }) {
                 </View>
 
                 <View style={styles.cardBody}>
+                  <PostedAsBadge postedAs={property.postedAs} compact style={{ marginBottom: 4 }} />
                   <Text style={styles.propertyTitle} numberOfLines={1}>
                     {property.title}
                   </Text>
@@ -904,6 +912,7 @@ export default function HomeScreen({ navigation, route }) {
                 </View>
 
                 <View style={styles.recentBody}>
+                  <PostedAsBadge postedAs={property.postedAs} compact style={{ marginBottom: 4 }} />
                   <Text style={styles.recentTitle} numberOfLines={2}>
                     {property.title}
                   </Text>
@@ -1005,7 +1014,7 @@ export default function HomeScreen({ navigation, route }) {
                       <View style={styles.zeroBrokerageRow}>
                         <Tag size={14} color={COLORS.primary} style={{ marginRight: 6 }} />
                         <Text style={styles.zeroBrokerageText}>
-                          Get preferred options{"\n"}@zero brokerage
+                          Get preferred options{"\n"}@0% platform fee
                         </Text>
                       </View>
 
@@ -1121,15 +1130,17 @@ export default function HomeScreen({ navigation, route }) {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.locationList}
         >
-          {CHENNAI_LOCALITIES.map((loc) => (
+          {FEATURED_INDIA_LOCATIONS.map((loc) => (
             <TouchableOpacity
               key={loc.id}
               style={styles.locationCard}
               activeOpacity={0.85}
               onPress={() => {
-                // Open the existing listings page filtered to this locality.
+                // Open listings page filtered by state + district across India.
                 navigation.navigate("Search", {
-                  locality: loc.name,
+                  locality: "",
+                  state: loc.state,
+                  district: loc.district,
                   dealType,
                   openFilterModal: false,
                 });
@@ -1139,7 +1150,7 @@ export default function HomeScreen({ navigation, route }) {
               <View style={styles.locationOverlay} />
               <View style={styles.locationCardContent}>
                 <Text style={styles.locationCardName}>{loc.name}</Text>
-                <Text style={styles.locationCardCount}>Explore locality</Text>
+                <Text style={styles.locationCardCount}>{loc.state}</Text>
               </View>
             </TouchableOpacity>
           ))}
@@ -1160,6 +1171,10 @@ export default function HomeScreen({ navigation, route }) {
           setIsSearchModalOpen(false);
           setSelectedLocality(filters.locality);
           setLocalityInput(filters.locality);
+          setSelectedState(filters.state || "");
+          setSelectedDistrict(filters.district || "");
+          setSelectedCity(filters.city || "");
+          setSelectedPincode(filters.pincode || "");
           setModalType(filters.propertyType);
           setModalBhk(filters.bhk);
           setMinBudget(filters.budgetMin);
@@ -1170,6 +1185,10 @@ export default function HomeScreen({ navigation, route }) {
 
           navigation.navigate("Search", {
             locality: filters.locality,
+            state: filters.state || "",
+            district: filters.district || "",
+            city: filters.city || "",
+            pincode: filters.pincode || "",
             dealType: filters.dealType || dealType,
             propertyType: filters.propertyType,
             bhk: filters.bhk,
@@ -1181,12 +1200,29 @@ export default function HomeScreen({ navigation, route }) {
         }}
         dealType={dealType}
         initialLocality={selectedLocality}
+        initialState={selectedState}
+        initialDistrict={selectedDistrict}
+        initialCity={selectedCity}
+        initialPincode={selectedPincode}
         initialPropertyType={modalType}
         initialBhk={modalBhk}
         initialStatus={constructionStatus}
         initialMinBudget={minBudget}
         initialMaxBudget={maxBudget}
         initialBudgetPreset={modalBudget}
+      />
+
+      {/* ================= USER SAVED LOCATION MODAL ================= */}
+      <LocationCaptureModal
+        visible={isLocationModalOpen}
+        initialLocation={auth.savedLocation}
+        onClose={() => setIsLocationModalOpen(false)}
+        onSave={async (payload) => {
+          await auth.saveUserLocation(payload);
+        }}
+        onRemove={async () => {
+          await auth.removeUserLocation();
+        }}
       />
 
       {/* ================= PROPERTY DETAIL MODAL ================= */}

@@ -30,8 +30,8 @@ import {
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import { useListings } from "../api/useListings.js";
-import { parseSmartQuery } from "../../../shared/api/mappers.js";
-import { fetchDiscoveryOptions } from "../../../shared/api/locations.js";
+import { parseSmartQuery, STANDARD_PROPERTY_TYPES } from "../../../shared/api/mappers.js";
+import { fetchDiscoveryOptions, fetchIndianStates, searchDistricts } from "../../../shared/api/locations.js";
 import { fetchListingDetail } from "../api/listings.js";
 import {
   matchesStatusFilter,
@@ -45,17 +45,17 @@ import PropertySearchCard, { useViewNumber, ViewNumberSheet } from "../component
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
 const POPULAR_LOCALITIES = [
-  "Anna Nagar",
-  "OMR",
-  "Velachery",
-  "T. Nagar",
-  "Tambaram",
-  "Adyar",
-  "ECR",
-  "Guindy",
+  "Bengaluru",
+  "Mumbai",
+  "Hyderabad",
+  "Pune",
+  "Chennai",
+  "Delhi",
+  "Kochi",
+  "Jaipur",
 ];
 
-const TOP_CATEGORIES = ["Apartment", "Home / Villa", "Plot", "Commercial"];
+const TOP_CATEGORIES = STANDARD_PROPERTY_TYPES;
 
 const SORT_OPTIONS = [
   { id: "relevance", label: "Relevance" },
@@ -77,7 +77,16 @@ const BUDGET_OPTIONS = [
 
 const BHK_OPTIONS = ["All BHK", "1 BHK", "2 BHK", "3 BHK", "4+ BHK"];
 
-const PROPERTY_TYPES = ["All Types", "Home / Villa", "Plot", "Apartment", "Commercial"];
+const PROPERTY_TYPES = [
+  "All Types",
+  "Apartment",
+  "Home / Villa",
+  "Builder Floor",
+  "Plot",
+  "Land",
+  "Studio Apartment",
+  "Commercial",
+];
 
 const STATUS_OPTIONS = ["All Status", "Ready to move", "Under Construction", "New Launch"];
 
@@ -107,6 +116,8 @@ export default function SearchScreen({ navigation, route }) {
     localities: [],
     pincodes: [],
   });
+  const [indiaStates, setIndiaStates] = useState([]);
+  const [stateDistricts, setStateDistricts] = useState([]);
   const [dealTab, setDealTab] = useState(initialDeal);
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [selectedSort, setSelectedSort] = useState("relevance");
@@ -188,6 +199,33 @@ export default function SearchScreen({ navigation, route }) {
 
   useEffect(() => {
     let active = true;
+    fetchIndianStates().then((rows) => {
+      if (active && Array.isArray(rows)) setIndiaStates(rows);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!selectedState) {
+      setStateDistricts([]);
+      return;
+    }
+    let active = true;
+    const matched = indiaStates.find(
+      (s) => String(s.name || "").toLowerCase() === selectedState.trim().toLowerCase()
+    );
+    searchDistricts(matched?.id || null, "", { state: selectedState, limit: 250 })
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setStateDistricts(rows);
+      })
+      .catch(() => {
+        if (active) setStateDistricts([]);
+      });
+    return () => { active = false; };
+  }, [selectedState, indiaStates]);
+
+  useEffect(() => {
+    let active = true;
     fetchDiscoveryOptions({
       state: selectedState || undefined,
       district: selectedDistrict || undefined,
@@ -213,6 +251,18 @@ export default function SearchScreen({ navigation, route }) {
     }
     if (route?.params?.locality !== undefined) {
       setSearchQuery(route.params.locality);
+    }
+    if (route?.params?.state !== undefined) {
+      setSelectedState(route.params.state || "");
+    }
+    if (route?.params?.district !== undefined) {
+      setSelectedDistrict(route.params.district || "");
+    }
+    if (route?.params?.city !== undefined) {
+      setSelectedCity(route.params.city || "");
+    }
+    if (route?.params?.pincode !== undefined) {
+      setSelectedPincode(route.params.pincode || "");
     }
     if (route?.params?.dealType) {
       setDealTab(route.params.dealType);
@@ -523,6 +573,18 @@ export default function SearchScreen({ navigation, route }) {
             <ChevronDown size={14} color={selectedState ? COLORS.primary : "#64748B"} />
           </TouchableOpacity>
 
+          {/* District Dropdown Pill */}
+          <TouchableOpacity
+            style={[styles.filterDropdownPill, selectedDistrict && styles.filterDropdownPillActive]}
+            activeOpacity={0.8}
+            onPress={() => setActiveDropdown(activeDropdown === "district" ? null : "district")}
+          >
+            <Text style={[styles.filterDropdownText, selectedDistrict && styles.filterDropdownTextActive]}>
+              {selectedDistrict || "District"}
+            </Text>
+            <ChevronDown size={14} color={selectedDistrict ? COLORS.primary : "#64748B"} />
+          </TouchableOpacity>
+
           {/* Sort Dropdown Pill */}
           <TouchableOpacity
             style={[styles.filterDropdownPill, selectedSort !== "relevance" && styles.filterDropdownPillActive]}
@@ -656,7 +718,7 @@ export default function SearchScreen({ navigation, route }) {
             <MapPin size={42} color="#CBD5E1" />
             <Text style={styles.emptyTitle}>No matching properties found</Text>
             <Text style={styles.emptySubtitle}>
-              Try clearing your filters or searching for another locality like Anna Nagar, OMR, or Velachery.
+              Try clearing your filters or searching another state, district, property type, or keyword across India.
             </Text>
             <TouchableOpacity style={styles.clearFiltersBtn} onPress={handleClearAllFilters}>
               <Text style={styles.clearFiltersBtnText}>Reset Filters</Text>
@@ -777,7 +839,12 @@ export default function SearchScreen({ navigation, route }) {
                 </Text>
                 {!selectedState && <Check size={18} color={COLORS.primary} />}
               </TouchableOpacity>
-              {discoveryOpts.states.map((st) => (
+              {Array.from(
+                new Set([
+                  ...indiaStates.map((s) => s.name).filter(Boolean),
+                  ...(discoveryOpts.states || []),
+                ])
+              ).map((st) => (
                 <TouchableOpacity
                   key={st}
                   style={[styles.dropdownItem, selectedState === st && styles.dropdownItemActive]}
@@ -795,6 +862,79 @@ export default function SearchScreen({ navigation, route }) {
                 </TouchableOpacity>
               ))}
             </ScrollView>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* District Options Modal (scoped to selected State) */}
+      <Modal
+        visible={activeDropdown === "district"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActiveDropdown(null)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setActiveDropdown(null)}
+        >
+          <View style={styles.dropdownSheet}>
+            <View style={styles.dropdownHeader}>
+              <Text style={styles.dropdownTitle}>
+                {selectedState ? `Districts in ${selectedState}` : "Select District"}
+              </Text>
+              <TouchableOpacity onPress={() => setActiveDropdown(null)}>
+                <X size={20} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+            {!selectedState ? (
+              <View style={{ paddingVertical: 14 }}>
+                <Text style={{ fontSize: 13, color: "#475569", marginBottom: 12 }}>
+                  Select a State first to narrow results by District, or search across All India.
+                </Text>
+                <TouchableOpacity
+                  style={styles.applyBtn}
+                  onPress={() => setActiveDropdown("state")}
+                >
+                  <Text style={styles.applyBtnText}>Choose State</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false}>
+                <TouchableOpacity
+                  style={[styles.dropdownItem, !selectedDistrict && styles.dropdownItemActive]}
+                  onPress={() => {
+                    setSelectedDistrict("");
+                    setActiveDropdown(null);
+                  }}
+                >
+                  <Text style={[styles.dropdownItemText, !selectedDistrict && styles.dropdownItemTextActive]}>
+                    All Districts in {selectedState}
+                  </Text>
+                  {!selectedDistrict && <Check size={18} color={COLORS.primary} />}
+                </TouchableOpacity>
+                {Array.from(
+                  new Set([
+                    ...stateDistricts.map((d) => d.name).filter(Boolean),
+                    ...(discoveryOpts.districts || []),
+                  ])
+                ).map((dName) => (
+                  <TouchableOpacity
+                    key={dName}
+                    style={[styles.dropdownItem, selectedDistrict === dName && styles.dropdownItemActive]}
+                    onPress={() => {
+                      setSelectedDistrict(dName);
+                      setActiveDropdown(null);
+                    }}
+                  >
+                    <Text style={[styles.dropdownItemText, selectedDistrict === dName && styles.dropdownItemTextActive]}>
+                      {dName}
+                    </Text>
+                    {selectedDistrict === dName && <Check size={18} color={COLORS.primary} />}
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
           </View>
         </TouchableOpacity>
       </Modal>
@@ -1014,6 +1154,75 @@ export default function SearchScreen({ navigation, route }) {
                   </TouchableOpacity>
                 ))}
               </View>
+
+              {/* State & District */}
+              <Text style={styles.filterSectionTitle}>State</Text>
+              <View style={styles.filterPillsRowWrap}>
+                <TouchableOpacity
+                  style={[styles.modalChoicePill, !selectedState && styles.modalChoicePillActive]}
+                  onPress={() => {
+                    setSelectedState("");
+                    setSelectedDistrict("");
+                    setSelectedCity("");
+                  }}
+                >
+                  <Text style={[styles.modalChoicePillText, !selectedState && styles.modalChoicePillTextActive]}>
+                    All India
+                  </Text>
+                </TouchableOpacity>
+                {Array.from(
+                  new Set([
+                    ...indiaStates.map((s) => s.name).filter(Boolean),
+                    ...(discoveryOpts.states || []),
+                  ])
+                ).slice(0, 12).map((st) => (
+                  <TouchableOpacity
+                    key={st}
+                    style={[styles.modalChoicePill, selectedState === st && styles.modalChoicePillActive]}
+                    onPress={() => {
+                      setSelectedState(selectedState === st ? "" : st);
+                      setSelectedDistrict("");
+                      setSelectedCity("");
+                    }}
+                  >
+                    <Text style={[styles.modalChoicePillText, selectedState === st && styles.modalChoicePillTextActive]}>
+                      {st}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {selectedState ? (
+                <>
+                  <Text style={styles.filterSectionTitle}>District ({selectedState})</Text>
+                  <View style={styles.filterPillsRowWrap}>
+                    <TouchableOpacity
+                      style={[styles.modalChoicePill, !selectedDistrict && styles.modalChoicePillActive]}
+                      onPress={() => setSelectedDistrict("")}
+                    >
+                      <Text style={[styles.modalChoicePillText, !selectedDistrict && styles.modalChoicePillTextActive]}>
+                        All Districts
+                      </Text>
+                    </TouchableOpacity>
+                    {Array.from(
+                      new Set([
+                        ...stateDistricts.map((d) => d.name).filter(Boolean),
+                        ...(discoveryOpts.districts || []),
+                      ])
+                    ).slice(0, 12).map((dName) => (
+                      <TouchableOpacity
+                        key={dName}
+                        style={[styles.modalChoicePill, selectedDistrict === dName && styles.modalChoicePillActive]}
+                        onPress={() => setSelectedDistrict(selectedDistrict === dName ? "" : dName)}
+                      >
+                        <Text style={[styles.modalChoicePillText, selectedDistrict === dName && styles.modalChoicePillTextActive]}>
+                          {dName}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </>
+              ) : null}
 
               {/* Construction Status */}
               <Text style={styles.filterSectionTitle}>Construction Status</Text>

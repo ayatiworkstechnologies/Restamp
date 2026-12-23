@@ -5,6 +5,7 @@
  * Intentionally React-Native-free so regression tests can import and verify
  * every scenario directly in Node.
  */
+import { DEALER_ENABLED } from "../../../shared/constants/features.js";
 import {
   buildDashboardPurchasedSummary,
   formatDealerSubscriptionDate,
@@ -269,10 +270,12 @@ export function resolveProfilePlansAndCrossSell({
 
   const canEvaluateCrossSell = !isLoading && !hasError;
   const showExploreOwner = Boolean(canEvaluateCrossSell && dealer.isActive && !owner.isActive);
-  const showExploreDealer = Boolean(canEvaluateCrossSell && owner.isActive && !dealer.isActive);
+  const showExploreDealer = Boolean(DEALER_ENABLED && canEvaluateCrossSell && owner.isActive && !dealer.isActive);
 
   let cardOrder = [];
-  if (owner.isActive && dealer.isActive) {
+  if (!DEALER_ENABLED) {
+    cardOrder = ["owner"];
+  } else if (owner.isActive && dealer.isActive) {
     cardOrder = isDealerMode ? ["dealer", "owner"] : ["owner", "dealer"];
   } else if (dealer.isActive) {
     cardOrder = ["dealer"];

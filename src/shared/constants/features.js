@@ -6,7 +6,18 @@
 // contract is connected yet. While false, the agent routes are not
 // registered (AppNavigator), the Agent Plan tab and membership entry points
 // are hidden, and AgentContext actions are no-ops.
-export const AGENT_MODULE_ENABLED = true;
+// Central customer-facing gate for the Dealer (BROKER) role. When false,
+// Dealer is hidden from customer-facing UI, registration, plans, and routing,
+// while existing Dealer accounts, historical records, and shared Owner/Mediator
+// functionality remain preserved.
+export const DEALER_ENABLED = false;
+
+export const DEALER_UNAVAILABLE_MESSAGE =
+  "Dealer services are temporarily unavailable on Restamp. Your existing account and transaction history remain preserved.";
+
+// Legacy Agent engine follows DEALER_ENABLED so routes and background context
+// fetches remain gated while Dealer is paused.
+export const AGENT_MODULE_ENABLED = DEALER_ENABLED;
 
 // Agent ROLE hidden at the client's request (keep only Dealer). The agent
 // code, routes and backend stay in place, because the Dealer page runs on the

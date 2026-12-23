@@ -30,6 +30,7 @@ import {
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import TYPOGRAPHY from "../../../shared/constants/typography.js";
+import { DEALER_ENABLED } from "../../../shared/constants/features.js";
 import { useAuth } from "../context/AuthContext.js";
 import {
   requestEmailOtp,
@@ -60,6 +61,8 @@ import {
   routeTargetForRole,
 } from "../loginRouting.js";
 import RoleSelectionView from "../components/RoleSelectionView.js";
+import LocationCaptureView from "../../location/LocationCaptureView.js";
+import { isLocationOnboardingSkipped, markLocationOnboardingSkipped } from "../../../shared/api/userLocation.js";
 import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
 import RestampLoginLogo from "../../../shared/components/RestampLoginLogo.js";
 
@@ -174,15 +177,20 @@ export default function LoginScreen({ navigation }) {
     loginWithToken,
     completeOnboarding,
     refreshMe,
+    savedLocation,
+    saveUserLocation,
     consumePendingAction,
     clearPendingAction,
   } = useAuth();
+  const pendingPostLocationNavRef = useRef(null);
 
   // Multi-step flow:
   // 0 = Welcome / Landing (Design 3)
   // 1 = Phone Number input with Keypad (Design 2)
   // 2 = OTP Verification with Keypad (Design 1)
   // 3 = Profile Name completion
+  // 4 = Role Selection
+  // 5 = Location Capture onboarding (optional, skippable)
   // -1 = Welcome slides. Shown only when Login is the app's entry screen;
   // opened from inside the app (Login pill, protected action) it starts on
   // the mobile number step.
@@ -223,6 +231,7 @@ export default function LoginScreen({ navigation }) {
   // Timer for resend OTP
   const [timer, setTimer] = useState(30);
   const [canResend, setCanResend] = useState(false);
+  const pendingRegTokenRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const duplicatePhonePopupOpenRef = useRef(false);
 
@@ -401,7 +410,22 @@ export default function LoginScreen({ navigation }) {
         // Navigate to target experience even if mode sync falls back cleanly
       }
     }
-    navigateToRoleApp(targetRole, { isFirstEntry: false, entitledRoles: decision.roles });
+    const continueToApp = () =>
+      navigateToRoleApp(targetRole, { isFirstEntry: false, entitledRoles: decision.roles });
+
+    const hasSavedLocation = Boolean(userObj?.saved_location || savedLocation);
+    let skipped = false;
+    try {
+      skipped = await isLocationOnboardingSkipped(userObj?.id);
+    } catch {
+      skipped = false;
+    }
+    if (!hasSavedLocation && !skipped) {
+      pendingPostLocationNavRef.current = continueToApp;
+      setStep(5);
+      return;
+    }
+    continueToApp();
   };
 
   const otpErrorMessage = (e) => {
@@ -482,6 +506,19 @@ export default function LoginScreen({ navigation }) {
     setBusy(true);
     try {
       const tokenResp = await verifyEmailOtp(loginEmail, code);
+      if (tokenResp?.requires_registration && tokenResp?.registration_token) {
+        pendingRegTokenRef.current = tokenResp.registration_token;
+        setFullName("");
+        setEmail(tokenResp.verified_email || loginEmail || "");
+        setDetailsPhone("");
+        setDetailsPhoneTouched(false);
+        setStep(3);
+        if (Platform.OS === "web" && typeof window !== "undefined") {
+          clearAuthEntryFromBrowserHistory(window);
+        }
+        return true;
+      }
+      pendingRegTokenRef.current = null;
       const userObj = await loginWithToken(tokenResp.access_token, {
         phone: "",
         countryCode: selectedCountry.code,
@@ -642,21 +679,38 @@ export default function LoginScreen({ navigation }) {
         email: check.normalizedEmail || null,
         phone: check.formattedPhone || null,
         role: selectedRole,
+        registrationToken: pendingRegTokenRef.current || undefined,
       });
+      pendingRegTokenRef.current = null;
       try {
         clearPendingAction();
       } catch {
         // ignore
       }
       const entitled = Array.isArray(updatedMe?.available_roles) ? updatedMe.available_roles : [];
-      if (entitled.length === 0) {
-        navigateToRoleApp(selectedRole, { isFirstEntry: true, entitledRoles: [] });
-      } else {
-        navigateToRoleApp(updatedMe?.role || selectedRole, {
-          isFirstEntry: false,
-          entitledRoles: entitled,
-        });
+      const continueAfterOnboarding = () => {
+        if (entitled.length === 0) {
+          navigateToRoleApp(selectedRole, { isFirstEntry: true, entitledRoles: [] });
+        } else {
+          navigateToRoleApp(updatedMe?.role || selectedRole, {
+            isFirstEntry: false,
+            entitledRoles: entitled,
+          });
+        }
+      };
+      const hasSavedLoc = Boolean(updatedMe?.saved_location || savedLocation);
+      let skipped = false;
+      try {
+        skipped = await isLocationOnboardingSkipped(updatedMe?.id);
+      } catch {
+        skipped = false;
       }
+      if (!hasSavedLoc && !skipped) {
+        pendingPostLocationNavRef.current = continueAfterOnboarding;
+        setStep(5);
+        return;
+      }
+      continueAfterOnboarding();
     } catch (e) {
       const outcome = classifyCompleteRegistrationError(e);
       if (outcome.kind === "duplicate_phone") {
@@ -1065,7 +1119,7 @@ export default function LoginScreen({ navigation }) {
             >
               <Text style={styles.lgTitle}>What's your Details</Text>
               <Text style={styles.lgSub}>
-                This is how owners, buyers and dealers will see you.
+                This is how buyers and owners will see you.
               </Text>
 
               {activeLoginMethod === "email" ? (
@@ -1157,7 +1211,7 @@ export default function LoginScreen({ navigation }) {
                     </Text>
                   ) : (
                     <Text style={styles.lgHelper}>
-                      Required so buyers, owners and dealers can contact you.
+                      Required so buyers and owners can contact you.
                     </Text>
                   )}
                 </>
@@ -1202,10 +1256,12 @@ export default function LoginScreen({ navigation }) {
               {[
                 { key: "buyer", title: "Buyer", sub: "Find a property · free" },
                 { key: "owner", title: "Owner", sub: "List my property · needs Owner Plan" },
-                ...(AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE
+                ...(DEALER_ENABLED && AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE
                   ? [{ key: "agent", title: "Dealer", sub: "Broker properties · needs Dealer Plan, 1 area free" }]
                   : []),
-                { key: "dealer", title: "Dealer", sub: "Post and manage properties · needs Dealer Plan" },
+                ...(DEALER_ENABLED
+                  ? [{ key: "dealer", title: "Dealer", sub: "Post and manage properties · needs Dealer Plan" }]
+                  : []),
               ].map((r) => {
                 const on = intendedRole === r.key;
                 return (
@@ -1264,6 +1320,34 @@ export default function LoginScreen({ navigation }) {
             onContinue={handleRoleSelectSubmit}
             busy={busy}
             busyLabel="Opening..."
+          />
+        )}
+
+        {/* ======================================================== */}
+        {/* STEP 5: OPTIONAL USER LOCATION CAPTURE ONBOARDING        */}
+        {/* ======================================================== */}
+        {step === 5 && (
+          <LocationCaptureView
+            isOnboarding
+            initialLocation={savedLocation}
+            onSave={async (payload) => {
+              await saveUserLocation(payload);
+              const fn = pendingPostLocationNavRef.current;
+              pendingPostLocationNavRef.current = null;
+              if (typeof fn === "function") fn();
+              else navigateToRoleApp(user?.role || "BUYER");
+            }}
+            onSkip={async () => {
+              try {
+                await markLocationOnboardingSkipped(user?.id);
+              } catch {
+                // ignore storage failure
+              }
+              const fn = pendingPostLocationNavRef.current;
+              pendingPostLocationNavRef.current = null;
+              if (typeof fn === "function") fn();
+              else navigateToRoleApp(user?.role || "BUYER");
+            }}
           />
         )}
       </View>

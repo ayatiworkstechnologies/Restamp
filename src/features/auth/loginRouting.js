@@ -11,6 +11,8 @@
  *   - Role ordering in the backend array never affects behavior.
  */
 
+import { DEALER_ENABLED } from "../../shared/constants/features.js";
+
 export const CANONICAL_ROLE_ORDER = ["BUYER", "OWNER", "BROKER"];
 
 export function normalizeRoleCode(role) {
@@ -130,9 +132,12 @@ export function resolveSwitchAccountState(user) {
         ...(caps?.dealer === true ? ["BROKER"] : []),
       ];
   const hasExplicitSource = hasCapsSwitchable || Array.isArray(user?.available_roles) || Boolean(caps);
-  const availableRoles = normalizeAvailableRoles(seeded, hasExplicitSource ? null : currentRole, {
+  const rawAvailableRoles = normalizeAvailableRoles(seeded, hasExplicitSource ? null : currentRole, {
     allowEmpty: hasExplicitSource,
   });
+  const availableRoles = DEALER_ENABLED
+    ? rawAvailableRoles
+    : rawAvailableRoles.filter((r) => r !== "BROKER");
   const defaultRole =
     currentRole && availableRoles.includes(currentRole) ? currentRole : availableRoles[0] || null;
   return {
@@ -203,6 +208,16 @@ export function resolveRoleEntryDestination(role, visitedRoles = null, entitledR
       destination: "owner_dashboard",
       routeName: "OwnerNavigator",
       params: { screen: "Dashboard" },
+      isFirstEntry: false,
+    };
+  }
+  if (!DEALER_ENABLED) {
+    return {
+      role: "BROKER",
+      target: "dealer",
+      destination: "dealer_unavailable",
+      routeName: DEALER_CANONICAL_NAVIGATOR,
+      params: undefined,
       isFirstEntry: false,
     };
   }

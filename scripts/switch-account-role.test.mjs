@@ -78,18 +78,20 @@ check(
 
 const buyerDealer = resolveSwitchAccountState({ role: "BROKER", available_roles: ["BROKER", "BUYER"] });
 check(
-  "3. Buyer + Dealer account exposes ONLY BUYER & BROKER (never OWNER), highlights BROKER",
-  JSON.stringify(buyerDealer.availableRoles) === JSON.stringify(["BUYER", "BROKER"]) &&
+  "3. Buyer + Dealer account hides BROKER while DEALER_ENABLED is false and exposes ONLY BUYER (never OWNER)",
+  JSON.stringify(buyerDealer.availableRoles) === JSON.stringify(["BUYER"]) &&
     buyerDealer.currentRole === "BROKER" &&
-    buyerDealer.defaultRole === "BROKER"
+    buyerDealer.defaultRole === "BUYER" &&
+    buyerDealer.hasAlternatives === false
 );
 
 const ownerDealer = resolveSwitchAccountState({ role: "OWNER", available_roles: ["BROKER", "OWNER"] });
 check(
-  "4. Owner + Dealer account exposes ONLY OWNER & BROKER (no unpurchased BUYER)",
-  JSON.stringify(ownerDealer.availableRoles) === JSON.stringify(["OWNER", "BROKER"]) &&
+  "4. Owner + Dealer account hides BROKER while DEALER_ENABLED is false and exposes ONLY OWNER (no unpurchased BUYER)",
+  JSON.stringify(ownerDealer.availableRoles) === JSON.stringify(["OWNER"]) &&
     ownerDealer.currentRole === "OWNER" &&
-    ownerDealer.defaultRole === "OWNER"
+    ownerDealer.defaultRole === "OWNER" &&
+    ownerDealer.hasAlternatives === false
 );
 
 const allThree = resolveSwitchAccountState({
@@ -97,10 +99,11 @@ const allThree = resolveSwitchAccountState({
   available_roles: ["BROKER", "BUYER", "OWNER"],
 });
 check(
-  "5. Buyer + Owner + Dealer account exposes all three in canonical order with active role highlighted",
-  JSON.stringify(allThree.availableRoles) === JSON.stringify(["BUYER", "OWNER", "BROKER"]) &&
+  "5. Buyer + Owner + Dealer account exposes ONLY BUYER & OWNER in canonical order with active role highlighted",
+  JSON.stringify(allThree.availableRoles) === JSON.stringify(["BUYER", "OWNER"]) &&
     allThree.currentRole === "OWNER" &&
-    allThree.defaultRole === "OWNER"
+    allThree.defaultRole === "OWNER" &&
+    allThree.hasAlternatives === true
 );
 
 // 15. Single-role users cannot switch to unavailable roles
@@ -126,8 +129,8 @@ const expiredSubUser = resolveSwitchAccountState({
   capabilities: { poster_plan_status: "INACTIVE", owner: true, dealer: true },
 });
 check(
-  "16. Expired subscriptions preserve eligible roles in Switch Account",
-  JSON.stringify(expiredSubUser.availableRoles) === JSON.stringify(["BUYER", "OWNER", "BROKER"])
+  "16. Expired subscriptions preserve eligible BUYER & OWNER roles in Switch Account while hiding BROKER",
+  JSON.stringify(expiredSubUser.availableRoles) === JSON.stringify(["BUYER", "OWNER"])
 );
 
 // Same-role Continue is a graceful no-op (no POST, no stack reset)
@@ -422,7 +425,8 @@ check(
     userTouched: false,
   });
 
-  // Step E: Switch OWNER -> BROKER, reopen Switch Account -> must select BROKER
+  // Step E: Attempting OWNER -> BROKER while DEALER_ENABLED is false must be blocked without mutating active role
+  const roleBeforeDealerAttempt = owner2ScreenState.currentRole;
   const swDealer = await usersApi.switchAccountRole({
     navigation: fakeNav,
     auth,
@@ -430,25 +434,18 @@ check(
     currentRole: owner2ScreenState.currentRole,
     availableRoles: owner2ScreenState.availableRoles,
   });
-  const dealerScreenState = resolveSwitchAccountState(auth.user);
-  const dealerHighlight = reconcileSwitchAccountSelection({
-    prevSelected: "OWNER",
-    defaultRole: dealerScreenState.defaultRole,
-    availableRoles: dealerScreenState.availableRoles,
-    prevSyncedRole: "OWNER",
-    userTouched: false,
-  });
 
   check(
-    "19. Repeated sequence Buyer->Owner->Buyer->Owner->Dealer always updates Switch Account active selection immediately",
+    "19. Repeated sequence Buyer->Owner->Buyer->Owner updates Switch Account immediately and blocks BROKER while disabled",
     swOwner1.switched &&
       ownerHighlight === "OWNER" &&
       swBuyer1.switched &&
       buyerHighlight === "BUYER" &&
       swOwner2.switched &&
       owner2Highlight === "OWNER" &&
-      swDealer.switched &&
-      dealerHighlight === "BROKER"
+      swDealer.switched === false &&
+      swDealer.reason === "unavailable_role" &&
+      auth.user.role === roleBeforeDealerAttempt
   );
 
   // Step F: Failed switch preserves current active role & previous selection never fakes success

@@ -53,7 +53,32 @@ export function titleCaseType(t, subtype) {
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
 
-// Smart query parsing (deterministic, no AI): extracts structured filters
+export const STANDARD_PROPERTY_TYPES = [
+  "Apartment",
+  "Home / Villa",
+  "Builder Floor",
+  "Plot",
+  "Land",
+  "Studio Apartment",
+  "Commercial",
+];
+
+export function canonicalPropertyTypeLabel(t, subtype) {
+  const upper = String(t || "").trim().toUpperCase();
+  const sub = String(subtype || "").trim().toLowerCase();
+  if (upper === "HOUSE" || upper === "VILLA" || upper === "HOME" || upper === "HOME_VILLA") {
+    return "Home / Villa";
+  }
+  if (upper === "APARTMENT") {
+    if (sub.includes("builder floor")) return "Builder Floor";
+    if (sub.includes("studio")) return "Studio Apartment";
+    return "Apartment";
+  }
+  if (upper === "PLOT") return "Plot";
+  if (upper === "AGRICULTURAL_LAND" || upper === "LAND") return "Land";
+  if (upper === "COMMERCIAL") return "Commercial";
+  return titleCaseType(t, subtype);
+}
 // ONLY on confident patterns, leaving everything else as text for the
 // backend multi-term matcher. Rules:
 // - BHK: "<digit> bhk" (1-9) -> bedrooms. Nothing else is inferred.
@@ -215,9 +240,14 @@ export function toUiProperty(card) {
         : 0,
     description: card.description || undefined,
     type: pType,
+    propertyTypeLabel: card.property_type_label || canonicalPropertyTypeLabel(card.property_type, card.property_subtype),
     propertyTypeCode: card.property_type || undefined,
     propertySubtype: card.property_subtype || undefined,
     transactionType: card.transaction_type,
+    postedAs:
+      String(card.posted_as || "").trim().toUpperCase() === "MEDIATOR"
+        ? "MEDIATOR"
+        : "OWNER",
     backendId: card.listing_id,
     contactAccessible: card.contact_accessible ?? null,
     contactAccessReason: card.contact_access_reason ?? null,
@@ -251,22 +281,30 @@ export function buildListingParams(ui, page, pageSize) {
 
   const typeMap = {
     Apartment: "APARTMENT",
-    "Builder Floor": "APARTMENT",
-    "Studio Apartment": "APARTMENT",
+    Apartments: "APARTMENT",
+    Flat: "APARTMENT",
+    "Builder Floor": "BUILDER_FLOOR",
+    "Studio Apartment": "STUDIO_APARTMENT",
     "Home / Villa": "HOME_VILLA",
     Villa: "VILLA",
-    House: "HOUSE",
+    Villas: "HOME_VILLA",
+    House: "HOME_VILLA",
+    Home: "HOUSE",
+    "Independent House": "HOME_VILLA",
     Commercial: "COMMERCIAL",
     Plot: "PLOT",
+    Plots: "PLOT",
     Land: "AGRICULTURAL_LAND",
-    Home: "HOUSE",
     APARTMENT: "APARTMENT",
+    BUILDER_FLOOR: "BUILDER_FLOOR",
+    STUDIO_APARTMENT: "STUDIO_APARTMENT",
     VILLA: "VILLA",
     HOUSE: "HOUSE",
     HOME: "HOME",
     HOME_VILLA: "HOME_VILLA",
     COMMERCIAL: "COMMERCIAL",
     PLOT: "PLOT",
+    LAND: "AGRICULTURAL_LAND",
     AGRICULTURAL_LAND: "AGRICULTURAL_LAND",
   };
   const typeVal = ui.selectedType || ui.propertyType;

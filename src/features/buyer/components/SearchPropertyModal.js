@@ -16,21 +16,20 @@ import SafeImage from "../../../shared/components/SafeImage.js";
 import COLORS from "../../../shared/constants/colors.js";
 import TYPOGRAPHY from "../../../shared/constants/typography.js";
 import { apiGet } from "../../../shared/api/client.js";
-import { fetchDiscoveryOptions } from "../../../shared/api/locations.js";
-import { toUiProperty, buildListingParams, parseSmartQuery, normalizeLocalityAliases } from "../../../shared/api/mappers.js";
+import { fetchDiscoveryOptions, fetchIndianStates, searchDistricts, fetchSearchSuggestions } from "../../../shared/api/locations.js";
+import { toUiProperty, buildListingParams, parseSmartQuery, normalizeLocalityAliases, STANDARD_PROPERTY_TYPES } from "../../../shared/api/mappers.js";
 
-const LOCALITY_LIST = [
-  "Anna Nagar",
-  "OMR",
-  "Velachery",
-  "ECR",
-  "T. Nagar",
-  "Tambaram",
-  "Adyar",
-  "Guindy",
-];
-
-const PROPERTY_TYPE_OPTIONS = ["Home / Villa", "Plot", "Apartment", "Commercial"];
+const PROPERTY_TYPE_OPTIONS = STANDARD_PROPERTY_TYPES.length
+  ? [
+      "Apartment",
+      "Home / Villa",
+      "Builder Floor",
+      "Plot",
+      "Land",
+      "Studio Apartment",
+      "Commercial",
+    ]
+  : STANDARD_PROPERTY_TYPES;
 
 const CONSTRUCTION_STATUS_OPTIONS = [
   "All Status",
@@ -165,16 +164,51 @@ function SearchPropertyModal({
   const [isMinDropdownOpen, setIsMinDropdownOpen] = useState(false);
   const [isMaxDropdownOpen, setIsMaxDropdownOpen] = useState(false);
 
+  const [stateQuery, setStateQuery] = useState("");
+  const [districtQuery, setDistrictQuery] = useState("");
+  const [allStates, setAllStates] = useState([]);
+  const [stateDistricts, setStateDistricts] = useState([]);
+
   // Live suggestions from real backend records (debounced, req-guarded).
   // Matches the user's reference design with rounded thumbnail, specs, and price.
   const [liveSuggestions, setLiveSuggestions] = useState([]);
+  const [termSuggestions, setTermSuggestions] = useState([]);
   const [suggLoading, setSuggLoading] = useState(false);
   const suggReqId = useRef(0);
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    fetchIndianStates().then((rows) => {
+      if (active && Array.isArray(rows)) setAllStates(rows);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible || !selectedState) {
+      setStateDistricts([]);
+      return;
+    }
+    let active = true;
+    const matched = allStates.find(
+      (s) => String(s.name || "").toLowerCase() === selectedState.trim().toLowerCase()
+    );
+    searchDistricts(matched?.id || null, "", { state: selectedState, limit: 250 })
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setStateDistricts(rows);
+      })
+      .catch(() => {
+        if (active) setStateDistricts([]);
+      });
+    return () => { active = false; };
+  }, [visible, selectedState, allStates]);
 
   useEffect(() => {
     if (!visible) {
       suggReqId.current++;
       setLiveSuggestions([]);
+      setTermSuggestions([]);
       setSuggLoading(false);
       return undefined;
     }
@@ -183,6 +217,7 @@ function SearchPropertyModal({
     if (text.length === 0) {
       suggReqId.current++;
       setLiveSuggestions([]);
+      setTermSuggestions([]);
       setSuggLoading(false);
       return undefined;
     }
@@ -194,6 +229,9 @@ function SearchPropertyModal({
       const typeMap = {
         Apartment: "APARTMENT",
         "Home / Villa": "HOME_VILLA",
+        "Builder Floor": "BUILDER_FLOOR",
+        "Studio Apartment": "STUDIO_APARTMENT",
+        Land: "AGRICULTURAL_LAND",
         Villa: "VILLA",
         House: "HOUSE",
         Home: "HOUSE",
@@ -207,6 +245,27 @@ function SearchPropertyModal({
       if (selectedDistrict) params.district = selectedDistrict;
       if (selectedCity) params.city = selectedCity;
       if (/^[1-9]\d{5}$/.test((pincodeInput || "").trim())) params.pincode = pincodeInput.trim();
+
+      if (text.length >= 2) {
+        fetchSearchSuggestions({
+          q: text,
+          deal: dealMap[dealType],
+          state: selectedState || undefined,
+          district: selectedDistrict || undefined,
+          limit: 6,
+        })
+          .then((items) => {
+            if (suggReqId.current !== myReq) return;
+            setTermSuggestions(Array.isArray(items) ? items : []);
+          })
+          .catch(() => {
+            if (suggReqId.current !== myReq) return;
+            setTermSuggestions([]);
+          });
+      } else {
+        setTermSuggestions([]);
+      }
+
       apiGet("/buyer/listings", params).then(
         (data) => {
           if (suggReqId.current !== myReq) return;
@@ -402,6 +461,10 @@ function SearchPropertyModal({
         HOUSE: "Home / Villa",
         HOME: "Home / Villa",
         HOME_VILLA: "Home / Villa",
+        BUILDER_FLOOR: "Builder Floor",
+        STUDIO_APARTMENT: "Studio Apartment",
+        LAND: "Land",
+        AGRICULTURAL_LAND: "Land",
         COMMERCIAL: "Commercial",
         PLOT: "Plot",
       };
@@ -419,6 +482,8 @@ function SearchPropertyModal({
     setLocalityInput("");
     setSelectedState("");
     setSelectedDistrict("");
+    setStateQuery("");
+    setDistrictQuery("");
     setSelectedCity("");
     setPincodeInput("");
     setModalType("");
@@ -534,11 +599,54 @@ function SearchPropertyModal({
               )}
             </View>
 
-            {discoveryOpts.states.length > 0 ? (
-              <>
-                <Text style={styles.modalSubLabel}>State</Text>
-                <View style={styles.chipsWrap}>
-                  {discoveryOpts.states.map((st) => {
+            {/* State & District Autocomplete (All India default when unset) */}
+            <Text style={styles.modalSubLabel}>State (optional — All India if unselected)</Text>
+            <View style={[styles.modalInputRow, { marginBottom: 8 }]}>
+              <Search size={15} color="#94A3B8" style={{ marginRight: 8 }} />
+              <TextInput
+                style={styles.modalTextInput}
+                placeholder="Type state name (e.g. Tamil Nadu, Karnataka)..."
+                placeholderTextColor="#94A3B8"
+                value={selectedState || stateQuery}
+                underlineColorAndroid="transparent"
+                onChangeText={(text) => {
+                  setStateQuery(text);
+                  if (selectedState && text.toLowerCase() !== selectedState.toLowerCase()) {
+                    setSelectedState("");
+                    setSelectedDistrict("");
+                    setDistrictQuery("");
+                  }
+                }}
+              />
+              {(selectedState || stateQuery) ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedState("");
+                    setStateQuery("");
+                    setSelectedDistrict("");
+                    setDistrictQuery("");
+                    setSelectedCity("");
+                  }}
+                >
+                  <XCircle size={16} color="#94A3B8" />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            {(() => {
+              const stateNames = Array.from(
+                new Set([
+                  ...allStates.map((s) => s.name).filter(Boolean),
+                  ...(discoveryOpts.states || []),
+                ])
+              );
+              const qLower = (stateQuery || "").trim().toLowerCase();
+              const filteredStates = stateNames
+                .filter((st) => !qLower || st.toLowerCase().includes(qLower))
+                .slice(0, qLower ? 8 : 6);
+              if (filteredStates.length === 0) return null;
+              return (
+                <View style={[styles.chipsWrap, { marginBottom: 6 }]}>
+                  {filteredStates.map((st) => {
                     const active = selectedState.toLowerCase() === st.toLowerCase();
                     return (
                       <TouchableOpacity
@@ -546,7 +654,9 @@ function SearchPropertyModal({
                         style={[styles.localityChip, active && styles.localityChipSelected]}
                         onPress={() => {
                           setSelectedState(active ? "" : st);
+                          setStateQuery(active ? "" : st);
                           setSelectedDistrict("");
+                          setDistrictQuery("");
                           setSelectedCity("");
                         }}
                       >
@@ -557,42 +667,63 @@ function SearchPropertyModal({
                     );
                   })}
                 </View>
-              </>
-            ) : null}
+              );
+            })()}
 
-            {discoveryOpts.cities.length > 0 ? (
-              <>
-                <Text style={[styles.modalSubLabel, { marginTop: 10 }]}>City</Text>
-                <View style={styles.chipsWrap}>
-                  {discoveryOpts.cities.slice(0, 12).map((cName) => {
-                    const active = selectedCity.toLowerCase() === cName.toLowerCase();
-                    return (
-                      <TouchableOpacity
-                        key={cName}
-                        style={[styles.localityChip, active && styles.localityChipSelected]}
-                        onPress={() => setSelectedCity(active ? "" : cName)}
-                      >
-                        <Text style={[styles.localityChipText, active && styles.localityChipTextSelected]}>
-                          {active ? "✓ " : ""}{cName}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </>
-            ) : null}
-
-            {discoveryOpts.districts.length > 0 ? (
-              <>
-                <Text style={[styles.modalSubLabel, { marginTop: 10 }]}>District</Text>
-                <View style={styles.chipsWrap}>
-                  {discoveryOpts.districts.slice(0, 10).map((dName) => {
+            <Text style={[styles.modalSubLabel, { marginTop: 8 }]}>
+              District {selectedState ? `in ${selectedState}` : "(select a State first)"}
+            </Text>
+            <View style={[styles.modalInputRow, { marginBottom: 8 }]}>
+              <Search size={15} color="#94A3B8" style={{ marginRight: 8 }} />
+              <TextInput
+                style={styles.modalTextInput}
+                placeholder={selectedState ? `Type district in ${selectedState}...` : "Select a State to filter districts"}
+                placeholderTextColor="#94A3B8"
+                editable={Boolean(selectedState)}
+                value={selectedDistrict || districtQuery}
+                underlineColorAndroid="transparent"
+                onChangeText={(text) => {
+                  setDistrictQuery(text);
+                  if (selectedDistrict && text.toLowerCase() !== selectedDistrict.toLowerCase()) {
+                    setSelectedDistrict("");
+                  }
+                }}
+              />
+              {(selectedDistrict || districtQuery) ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedDistrict("");
+                    setDistrictQuery("");
+                  }}
+                >
+                  <XCircle size={16} color="#94A3B8" />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            {selectedState ? (() => {
+              const distNames = Array.from(
+                new Set([
+                  ...stateDistricts.map((d) => d.name).filter(Boolean),
+                  ...(discoveryOpts.districts || []),
+                ])
+              );
+              const dLower = (districtQuery || "").trim().toLowerCase();
+              const filteredDistricts = distNames
+                .filter((d) => !dLower || d.toLowerCase().includes(dLower))
+                .slice(0, dLower ? 10 : 8);
+              if (filteredDistricts.length === 0) return null;
+              return (
+                <View style={[styles.chipsWrap, { marginBottom: 6 }]}>
+                  {filteredDistricts.map((dName) => {
                     const active = selectedDistrict.toLowerCase() === dName.toLowerCase();
                     return (
                       <TouchableOpacity
                         key={dName}
                         style={[styles.localityChip, active && styles.localityChipSelected]}
-                        onPress={() => setSelectedDistrict(active ? "" : dName)}
+                        onPress={() => {
+                          setSelectedDistrict(active ? "" : dName);
+                          setDistrictQuery(active ? "" : dName);
+                        }}
                       >
                         <Text style={[styles.localityChipText, active && styles.localityChipTextSelected]}>
                           {active ? "✓ " : ""}{dName}
@@ -601,32 +732,80 @@ function SearchPropertyModal({
                     );
                   })}
                 </View>
+              );
+            })() : null}
+
+            {discoveryOpts.localities.length > 0 ? (
+              <>
+                <Text style={[styles.modalSubLabel, { marginTop: 10 }]}>Matching Localities</Text>
+                <View style={styles.chipsWrap}>
+                  {discoveryOpts.localities.filter((loc) =>
+                    loc.toLowerCase().replace(/[\s.]/g, "").includes(localityInput.toLowerCase().replace(/[\s.]/g, ""))
+                  ).slice(0, 12).map((loc) => {
+                    const isLocSelected = selectedLocality.toLowerCase() === loc.toLowerCase();
+                    return (
+                      <TouchableOpacity
+                        key={loc}
+                        style={[styles.localityChip, isLocSelected && styles.localityChipSelected]}
+                        onPress={() => {
+                          setSelectedLocality(loc);
+                          setLocalityInput(loc);
+                        }}
+                      >
+                        <Text style={[styles.localityChipText, isLocSelected && styles.localityChipTextSelected]}>
+                          {isLocSelected ? "✓ " : "+ "}{loc}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
               </>
             ) : null}
 
-            <Text style={[styles.modalSubLabel, { marginTop: 10 }]}>Popular Localities</Text>
-            <View style={styles.chipsWrap}>
-              {(discoveryOpts.localities.length > 0 ? discoveryOpts.localities : LOCALITY_LIST).filter((loc) =>
-                // Ignore spaces and dots so "annanagar" still shows "Anna Nagar".
-                loc.toLowerCase().replace(/[\s.]/g, "").includes(localityInput.toLowerCase().replace(/[\s.]/g, ""))
-              ).slice(0, 14).map((loc) => {
-                const isLocSelected = selectedLocality.toLowerCase() === loc.toLowerCase();
-                return (
-                  <TouchableOpacity
-                    key={loc}
-                    style={[styles.localityChip, isLocSelected && styles.localityChipSelected]}
-                    onPress={() => {
-                      setSelectedLocality(loc);
-                      setLocalityInput(loc);
-                    }}
-                  >
-                    <Text style={[styles.localityChipText, isLocSelected && styles.localityChipTextSelected]}>
-                      {isLocSelected ? "✓ " : "+ "}{loc}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+            {termSuggestions.length > 0 ? (
+              <View style={[styles.suggestionsListContainer, { marginBottom: 8 }]}>
+                <Text style={styles.suggestionsHeading}>Quick Suggestions</Text>
+                <View style={styles.chipsWrap}>
+                  {termSuggestions.map((item, idx) => (
+                    <TouchableOpacity
+                      key={`${item.kind || "s"}-${item.value || item.label}-${idx}`}
+                      style={styles.localityChip}
+                      onPress={() => {
+                        if (item.kind === "state") {
+                          setSelectedState(item.value || item.label);
+                          setStateQuery(item.value || item.label);
+                          setSelectedDistrict("");
+                          setDistrictQuery("");
+                        } else if (item.kind === "district") {
+                          if (item.state) {
+                            setSelectedState(item.state);
+                            setStateQuery(item.state);
+                          }
+                          setSelectedDistrict(item.value || item.label);
+                          setDistrictQuery(item.value || item.label);
+                        } else if (item.kind === "property_type") {
+                          const label = item.label || item.value;
+                          if (PROPERTY_TYPE_OPTIONS.includes(label)) {
+                            setModalType(label);
+                          } else {
+                            setLocalityInput(item.value || item.label);
+                            setSelectedLocality(item.value || item.label);
+                          }
+                        } else {
+                          const nextVal = item.value || item.label || "";
+                          setLocalityInput(nextVal);
+                          setSelectedLocality(nextVal);
+                        }
+                      }}
+                    >
+                      <Text style={styles.localityChipText}>
+                        {item.label}{item.subtitle ? ` (${item.subtitle})` : ""}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            ) : null}
 
             {/* Live matching properties / suggestions matching reference design */}
             {(suggLoading || liveSuggestions.length > 0) ? (

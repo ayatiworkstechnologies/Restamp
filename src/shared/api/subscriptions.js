@@ -49,6 +49,14 @@ export async function fetchCapabilities() {
   }
 }
 
+/** Server-authoritative free-plan activation for BUYER or OWNER. Never opens a payment gateway. */
+export async function activateFreePlan(role, planCode = null) {
+  return apiPost("/subscriptions/free/activate", {
+    role,
+    ...(planCode ? { plan_code: planCode } : {}),
+  });
+}
+
 /**
  * Activate `planCode` through the payment bypass. For OWNER / BROKER plans the
  * app mode is switched to that role first (the backend requires it; it refuses

@@ -51,6 +51,8 @@ import {
 } from "../../../shared/components/HugeIcon.js";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import COLORS from "../../../shared/constants/colors.js";
+import { MediatorDisclosureBanner, PostedAsBadge } from "../../../shared/components/PostedAsBadge.js";
+import { contactActionLabel, contactRoleLabel } from "../../../shared/utils/propertyClassification.js";
 import { getInitials } from "../../../shared/utils/initials.js";
 import TYPOGRAPHY from "../../../shared/constants/typography.js";
 import { fetchListingDetail, fetchSimilar } from "../api/listings.js";
@@ -95,25 +97,13 @@ import {
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const REC_CARD_WIDTH = 220;
 
-const CHENNAI_LOCALITY_OPTIONS = [
-  { name: "Anna Nagar", address: "2nd Avenue, Anna Nagar East, Chennai" },
-  {
-    name: "OMR IT Corridor",
-    address: "Rajiv Gandhi Salai, Sholinganallur, OMR, Chennai",
-  },
-  { name: "Velachery", address: "100 Feet Bypass Rd, Velachery, Chennai" },
-  { name: "T. Nagar", address: "GN Chetty Road, T. Nagar, Chennai" },
-  { name: "Tambaram", address: "Mudichur Road, Tambaram West, Chennai" },
-  { name: "Adyar", address: "Gandhi Nagar 3rd Main Rd, Adyar, Chennai" },
-  {
-    name: "ECR Beach Road",
-    address: "Casuarina Drive, Neelankarai, ECR, Chennai",
-  },
-  { name: "Guindy", address: "Race Course Road, Guindy, Chennai" },
-  { name: "Alwarpet", address: "TTK Road, Alwarpet, Chennai" },
-  { name: "Besant Nagar", address: "4th Main Road, Elliot's Beach, Chennai" },
-  { name: "Kilpauk", address: "Poonamallee High Road, Kilpauk, Chennai" },
-  { name: "Porur", address: "Mount Poonamallee Road, Porur, Chennai" },
+const POPULAR_LOCATION_OPTIONS = [
+  { name: "Indiranagar, Bengaluru", address: "100 Feet Road, Indiranagar, Bengaluru, Karnataka" },
+  { name: "Bandra West, Mumbai", address: "Pali Hill, Bandra West, Mumbai, Maharashtra" },
+  { name: "Jubilee Hills, Hyderabad", address: "Road No. 36, Jubilee Hills, Hyderabad, Telangana" },
+  { name: "Anna Nagar, Chennai", address: "2nd Avenue, Anna Nagar East, Chennai, Tamil Nadu" },
+  { name: "Koregaon Park, Pune", address: "North Main Road, Koregaon Park, Pune, Maharashtra" },
+  { name: "Kakkanad, Kochi", address: "Seaport Airport Road, Kakkanad, Ernakulam, Kerala" },
 ];
 
 const TABS = [
@@ -802,7 +792,7 @@ function PropertyDetailModal({
         if (e && (e.status === 403 || e.kind === "denied")) {
           Alert.alert(
             "Buyer Mode Required",
-            "Your account is currently in Owner/Dealer mode. Switch back to Buyer mode to call the owner.",
+            "Your account is currently in Owner mode. Switch back to Buyer mode to call the owner.",
             [{ text: "OK" }]
           );
           return;
@@ -1056,6 +1046,7 @@ function PropertyDetailModal({
 
             {/* 2. MAIN INFO CARD (Matching Image 2 + Adapted Details from Image 1) */}
             <View style={styles.mainInfoCard}>
+              <PostedAsBadge postedAs={property.postedAs} style={{ marginBottom: 8 }} />
               {/* Line 1: Title on Left, Rating on Right */}
               <View style={styles.titleRatingRow}>
                 <Text style={styles.propertyTitleText} numberOfLines={2}>
@@ -1126,6 +1117,8 @@ function PropertyDetailModal({
                   </View>
                 ) : null}
               </View>
+
+              <MediatorDisclosureBanner postedAs={property.postedAs} style={{ marginTop: 10 }} />
 
               {/* Line 5: Feature tags — none: listings carry no amenity data
                   yet, and sample chips would misdescribe the property. */}
@@ -1370,11 +1363,14 @@ function PropertyDetailModal({
                 )}
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <Text style={styles.ownerName} numberOfLines={1}>
-                    {ownerDisplayName || "Property Owner"}
+                    {ownerDisplayName ||
+                      (contactRoleLabel(property.postedAs) === "Mediator"
+                        ? "Property Mediator"
+                        : "Property Owner")}
                   </Text>
                   <View style={styles.ownerRolePill}>
                     <Text style={styles.ownerRole} numberOfLines={1}>
-                      {property.agent?.agency || "Owner"}
+                      {property.agent?.agency || contactRoleLabel(property.postedAs)}
                     </Text>
                   </View>
                 </View>
@@ -1655,9 +1651,12 @@ function PropertyDetailModal({
                 )}
               </View>
               <Text style={styles.callPopupName} numberOfLines={1}>
-                {ownerDisplayName || "Property Owner"}
+                {ownerDisplayName ||
+                  (contactRoleLabel(property.postedAs) === "Mediator"
+                    ? "Property Mediator"
+                    : "Property Owner")}
               </Text>
-              <Text style={styles.callPopupLabel}>Owner</Text>
+              <Text style={styles.callPopupLabel}>{contactRoleLabel(property.postedAs)}</Text>
               <Text style={styles.callPopupPhone}>{callSheet?.phone}</Text>
 
               <TouchableOpacity
@@ -1754,7 +1753,7 @@ function PropertyDetailModal({
                 style={styles.localitiesListScroll}
                 showsVerticalScrollIndicator={false}
               >
-                {CHENNAI_LOCALITY_OPTIONS.map((loc, idx) => {
+                {POPULAR_LOCATION_OPTIONS.map((loc, idx) => {
                   const isSelected = displayAddress
                     .toLowerCase()
                     .includes(loc.name.toLowerCase());

@@ -1,12 +1,12 @@
 import { buildApiUrl } from "../../../config/api.js";
 import { REQUEST_TIMEOUT_MS } from "../../../shared/api/client.js";
-import { AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
+import { AGENT_ROLE_VISIBLE, DEALER_ENABLED, DEALER_UNAVAILABLE_MESSAGE } from "../../../shared/constants/features.js";
 
 export const QUICK_ACTIONS = {
   en: {
     Buyer: [
-      { label: "🏠 Find a property", question: "How do I find and filter properties in Chennai?", dataKind: "listings" },
-      { label: "💰 0% Brokerage", question: "How does 0% brokerage work on Restamp?" },
+      { label: "🏠 Find a property", question: "How do I find and filter properties across India?", dataKind: "listings" },
+      { label: "💰 0% Brokerage?", question: "How does 0% brokerage work on Restamp for Owner and Mediator listings?" },
       { label: "📅 Schedule visit", question: "How can I book a site visit with an owner?", dataKind: "visits" },
       { label: "📞 Contact owner", question: "I want to contact a property owner", dataKind: "contactPrompt" },
       { label: "⭐ Saved properties", question: "Where do I find my shortlisted properties?", dataKind: "saved" },
@@ -18,7 +18,7 @@ export const QUICK_ACTIONS = {
       { label: "🛡️ Verification", question: "How does property verification work?" },
     ],
     Agent: [
-      { label: "🏘️ Locality leads", question: "How do Chennai locality packages work for dealers?" },
+      { label: "🏘️ Locality leads", question: "How do locality packages work for dealers?" },
       { label: "📈 Dealer dashboard", question: "What features are included in the Dealer Dashboard?" },
       { label: "💼 Partner pricing", question: "What are the Dealer Starter, Pro and Elite plans?" },
       { label: "❓ General help", question: "What can Reva AI assist me with?" },
@@ -49,16 +49,22 @@ export const QUICK_ACTIONS = {
 
 const KNOWLEDGE_BASE_EN = [
   {
-    keywords: ["find", "search", "explore", "filter", "apartment", "villa", "plot", "house", "rent", "buy", "locality", "omr", "anna nagar", "velachery", "chennai"],
+    keywords: ["find", "search", "explore", "filter", "apartment", "villa", "plot", "house", "rent", "buy", "locality", "state", "district", "india"],
     reply:
-      "Restamp lets you browse verified residential and commercial properties across Chennai with 0% brokerage. You can filter by deal type (Buy, Rent, Lease), property type (Apartment, Independent House, Villa, Plot, Office), and prime localities like Anna Nagar, OMR, Velachery, and Adyar.",
+      "Restamp lets you browse verified residential and commercial properties across India with 0% Restamp platform commission. Filter by deal type (Buy, Resale, Rent, Lease), property type, state/district, and see whether each listing is POSTED BY OWNER or POSTED BY MEDIATOR.",
     action: { label: "Explore Properties", route: "Search" },
   },
   {
     keywords: ["brokerage", "commission", "zero brokerage", "0%"],
     reply:
-      "Restamp is a direct 100% zero-brokerage platform. Buyers and tenants connect directly with authentic property owners without middlemen or brokerage fees.",
-    action: { label: "Browse Direct Listings", route: "Search" },
+      "Restamp charges 0% platform commission on deals. Listings marked POSTED BY OWNER are direct owner listings with no brokerage, while listings marked POSTED BY MEDIATOR are posted on behalf of the owner—always confirm any independent mediator brokerage terms directly.",
+    action: { label: "Explore Properties", route: "Search" },
+  },
+  {
+    keywords: ["mediator", "posted by owner", "posted by mediator", "posted_as", "on behalf"],
+    reply:
+      "Every property on Restamp displays whether it is POSTED BY OWNER (listed by the actual property owner) or POSTED BY MEDIATOR (listed by someone on behalf of the owner). For Mediator listings, please confirm any applicable brokerage terms directly.",
+    action: { label: "Explore Properties", route: "Search" },
   },
   {
     keywords: ["list", "post", "sell", "publish", "add property", "new listing", "owner listing"],
@@ -69,7 +75,7 @@ const KNOWLEDGE_BASE_EN = [
   {
     keywords: ["plan", "pricing", "subscription", "starter", "plus", "gold", "premium", "cost", "charge", "fee"],
     reply:
-      "Restamp Owner (Seller) Plans:\n• Super ₹999 — 3 posts, 45 days\n• Premium ₹1,799 — 5 posts, 60 days\n• Elite ₹2,499 — 20 posts, 90 days, RM + Social Media\n• Special ₹3,499 — 50 posts, 90 days, RM + Social Media\n• Business ₹49,999 — 250 posts, 90 days, RM + Social Media\n• Unlimited Business ₹99,999 — unlimited posts, 180 days, RM + Social Media\nDealer: ₹200 per pincode (30 days) or ₹300 per pincode (60 days).\nBuyer: 0–3 leads free (15 days), 4–10 leads ₹1,499 (30 days), 11–30 leads ₹2,499 (60 days), unlimited ₹4,999 (90 days).",
+      "Restamp Owner (Seller) Plans:\n• Super ₹999 — 3 posts, 45 days\n• Premium ₹1,799 — 5 posts, 60 days\n• Elite ₹2,499 — 20 posts, 90 days, RM + Social Media\n• Special ₹3,499 — 50 posts, 90 days, RM + Social Media\n• Business ₹49,999 — 250 posts, 90 days, RM + Social Media\n• Unlimited Business ₹99,999 — unlimited posts, 180 days, RM + Social Media\nBuyer: 0–3 leads free (15 days), 4–10 leads ₹1,499 (30 days), 11–30 leads ₹2,499 (60 days), unlimited ₹4,999 (90 days).",
     action: { label: "View Owner Plans", route: "OwnerPlans" },
   },
   {
@@ -91,10 +97,11 @@ const KNOWLEDGE_BASE_EN = [
     action: { label: "Owner Dashboard", route: "OwnerDashboard" },
   },
   {
-    keywords: ["agent", "broker", "partner", "localities", "elite", "dealer plan"],
-    reply:
-      "Restamp Dealer Partner plans empower local brokers with direct buyer leads mapped to chosen Chennai localities (5, 10, or 15 areas), plus a dedicated Dealer Dashboard.",
-    action: { label: "Dealer Plans", route: "AgentPlans" },
+    keywords: ["agent", "broker", "partner", "localities", "elite", "dealer plan", "dealer"],
+    reply: DEALER_ENABLED
+      ? "Restamp Dealer Partner plans empower local brokers with direct buyer leads mapped to chosen Chennai localities (5, 10, or 15 areas), plus a dedicated Dealer Dashboard."
+      : DEALER_UNAVAILABLE_MESSAGE,
+    action: DEALER_ENABLED ? { label: "Dealer Plans", route: "AgentPlans" } : null,
   },
   {
     keywords: ["verify", "verification", "authentic", "trust", "safety"],
@@ -108,14 +115,14 @@ const KNOWLEDGE_BASE_TA = [
   {
     keywords: ["தேட", "சொத்து", "வடிகட்டி", "வீடு", "வாடகை", "வாங்க", "சென்னை", "அண்ணா நகர்", "வேளச்சேரி", "omr"],
     reply:
-      "Restamp மூலம் சென்னையில் உள்ள சரிபார்க்கப்பட்ட வீடுகள், அடுக்குமாடி குடியிருப்புகள் மற்றும் வீட்டுமனைகளை 0% தரகில் தேடலாம். வாங்க, வாடகைக்கு எடுக்க அல்லது குத்தகைக்கு பெற வடிகட்டிகளைப் பயன்படுத்தலாம்.",
+      "Restamp மூலம் இந்தியா முழுவதும் உள்ள சரிபார்க்கப்பட்ட வீடுகள், அடுக்குமாடி குடியிருப்புகள் மற்றும் வீட்டுமனைகளை 0% தளக் கமிஷனில் தேடலாம். ஒவ்வொரு சொத்திலும் Owner அல்லது Mediator அடையாளம் தெளிவாகக் காட்டப்படும்.",
     action: { label: "சொத்துகளைக் காண்க", route: "Search" },
   },
   {
-    keywords: ["தரகு", "கமிஷன்", "0%", "இடைத்தரகர்"],
+    keywords: ["தரகு", "கமிஷன்", "0%", "இடைத்தரகர்", "மத்தியஸ்தர்", "mediator", "owner"],
     reply:
-      "Restamp 100% நேரடி தரகு இல்லாத தளம். வாங்குபவர்களும் வாடகைதாரர்களும் இடைத்தரகர்கள் இல்லாமல் நேரடியாக உரிமையாளர்களுடன் தொடர்பு கொள்ளலாம்.",
-    action: { label: "நேரடி சொத்துகள்", route: "Search" },
+      "Restamp தளக் கட்டணம் 0% ஆகும். 'POSTED BY OWNER' சொத்துகள் நேரடி உரிமையாளர்களால் இடப்படுபவை; 'POSTED BY MEDIATOR' சொத்துகள் உரிமையாளர் சார்பாக மத்தியஸ்தரால் இடப்படுபவை—மத்தியஸ்தர் தரகு விவரங்களை நேரடியாக உறுதிப்படுத்தவும்.",
+    action: { label: "சொத்துகளைக் காண்க", route: "Search" },
   },
   {
     keywords: ["பதிவு", "விற்ப", "சேர்க்க", "சொத்து சேர்க்க"],
@@ -126,7 +133,7 @@ const KNOWLEDGE_BASE_TA = [
   {
     keywords: ["திட்டம்", "விலை", "ஸ்டார்ட்டர்", "பிளஸ்", "கோல்ட்", "பிரீமியம்", "கட்டணம்"],
     reply:
-      "Restamp உரிமையாளர் திட்டங்கள்:\n• Super ₹999 — 3 சொத்து பதிவுகள், 45 நாட்கள்\n• Premium ₹1,799 — 5 சொத்து பதிவுகள், 60 நாட்கள்\n• Elite ₹2,499 — 20 சொத்து பதிவுகள், 90 நாட்கள், தனி உதவியாளர் + சமூக ஊடக விளம்பரம்\n• Special ₹3,499 — 50 சொத்து பதிவுகள், 90 நாட்கள், தனி உதவியாளர் + சமூக ஊடக விளம்பரம்\n• Business ₹49,999 — 250 சொத்து பதிவுகள், 90 நாட்கள், தனி உதவியாளர் + சமூக ஊடக விளம்பரம்\n• Unlimited Business ₹99,999 — வரம்பற்ற பதிவுகள், 180 நாட்கள், தனி உதவியாளர் + சமூக ஊடக விளம்பரம்\nDealer: ஒவ்வொரு pincode-க்கும் ₹200 (30 நாட்கள்) அல்லது ₹300 (60 நாட்கள்).",
+      "Restamp உரிமையாளர் திட்டங்கள்:\n• Super ₹999 — 3 சொத்து பதிவுகள், 45 நாட்கள்\n• Premium ₹1,799 — 5 சொத்து பதிவுகள், 60 நாட்கள்\n• Elite ₹2,499 — 20 சொத்து பதிவுகள், 90 நாட்கள், தனி உதவியாளர் + சமூக ஊடக விளம்பரம்\n• Special ₹3,499 — 50 சொத்து பதிவுகள், 90 நாட்கள், தனி உதவியாளர் + சமூக ஊடக விளம்பரம்\n• Business ₹49,999 — 250 சொத்து பதிவுகள், 90 நாட்கள், தனி உதவியாளர் + சமூக ஊடக விளம்பரம்\n• Unlimited Business ₹99,999 — வரம்பற்ற பதிவுகள், 180 நாட்கள், தனி உதவியாளர் + சமூக ஊடக விளம்பரம்.",
     action: { label: "திட்டங்களைக் காண்க", route: "OwnerPlans" },
   },
   {
@@ -191,6 +198,14 @@ export function getLocalAiReply(question, role = "Buyer", language = "en") {
       };
     }
     if (role === "Agent") {
+      if (!DEALER_ENABLED) {
+        return {
+          text: DEALER_UNAVAILABLE_MESSAGE,
+          action: null,
+          language: "ta",
+          demo: true,
+        };
+      }
       return {
         text: "சென்னை பகுதி முகவர் திட்டங்கள் மற்றும் வாடிக்கையாளர் தொடர்புகளை நிர்வகிக்க நான் உதவ முடியும். எவ்வாறு உதவலாம்?",
         action: { label: "முகவர் திட்டங்கள்", route: "AgentPlans" },
@@ -216,6 +231,14 @@ export function getLocalAiReply(question, role = "Buyer", language = "en") {
   }
 
   if (role === "Agent") {
+    if (!DEALER_ENABLED) {
+      return {
+        text: DEALER_UNAVAILABLE_MESSAGE,
+        action: null,
+        language: "en",
+        demo: true,
+      };
+    }
     return {
       text: "I can assist you with dealer locality packages, buyer leads, and the dealer dashboard. How can I help your real estate business today?",
       action: { label: "Dealer Locality Select", route: "AgentPlans" },
@@ -225,8 +248,8 @@ export function getLocalAiReply(question, role = "Buyer", language = "en") {
   }
 
   return {
-    text: "I'm Reva AI, your personal Restamp property assistant. I can help you search properties in Chennai, understand 0% brokerage, schedule site visits, or post a property. Ask me anything!",
-    action: { label: "Explore Chennai Homes", route: "Search" },
+    text: "I'm Reva AI, your personal Restamp property assistant. I can help you search properties across India, understand Owner vs Mediator listings and 0% platform fee, schedule site visits, or post a property. Ask me anything!",
+    action: { label: "Explore India Homes", route: "Search" },
     language: "en",
     demo: true,
   };

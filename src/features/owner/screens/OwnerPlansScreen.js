@@ -22,7 +22,7 @@ import { usePublishedOwnerPlans } from "../hooks/usePublishedOwnerPlans.js";
 
 export default function OwnerPlansScreen({ navigation }) {
   const [propertyCategory, setPropertyCategory] = useState("residential");
-  const { setSelectedPlanForCheckout } = useOwner();
+  const { setSelectedPlanForCheckout, subscription, hasOwnerPlan } = useOwner();
   const auth = useAuth();
   const {
     plans: currentPlans,
@@ -102,31 +102,72 @@ export default function OwnerPlansScreen({ navigation }) {
             </Text>
           </View>
         ) : (
-          currentPlans.map((plan) => (
-            <PlanCard
-              key={plan.id}
-              name={plan.name}
-              titlePrefix={plan.titlePrefix}
-              titlePrefixColor={plan.titlePrefixColor}
-              titleColor={plan.titleColor}
-              price={plan.price}
-              priceSub1={plan.priceSub1}
-              priceSub2={plan.priceSub2}
-              isPopular={plan.isPopular}
-              features={plan.features}
-              buttonText={plan.buttonText || "Choose Plan"}
-              onPress={() => handleSelectPlan(plan)}
-            />
-          ))
+          currentPlans.map((plan) => {
+            const isCurrentOwnerPlan =
+              Boolean(hasOwnerPlan && subscription?.active) &&
+              ((plan.code && subscription?.code === plan.code) ||
+                (plan.id &&
+                  (subscription?.code === plan.id ||
+                    subscription?.id === plan.id)));
+            return (
+              <PlanCard
+                key={plan.id}
+                name={plan.name}
+                titlePrefix={plan.titlePrefix}
+                titlePrefixColor={plan.titlePrefixColor}
+                titleColor={plan.titleColor}
+                price={plan.price}
+                priceSub1={plan.priceSub1}
+                priceSub2={plan.priceSub2}
+                isPopular={plan.isPopular}
+                currentLabel={isCurrentOwnerPlan ? "Current" : undefined}
+                features={plan.features}
+                buttonText={
+                  isCurrentOwnerPlan
+                    ? "Current Plan"
+                    : plan.buttonText || "Choose Plan"
+                }
+                disabled={isCurrentOwnerPlan}
+                onPress={() => handleSelectPlan(plan)}
+              />
+            );
+          })
         )}
 
         {/* Assurance Box */}
         <View style={styles.assuranceBox}>
           <ShieldCheck size={16} color="#16A34A" style={{ marginRight: 8 }} />
           <Text style={styles.assuranceText}>
-            Plan prices are indicative; no payment or refund flow is available.
+            No payment is required to activate the Free Plan. Paid plans activate after verified CCAvenue payment.
           </Text>
         </View>
+
+        <TouchableOpacity
+          style={{
+            marginTop: 12,
+            height: 46,
+            borderRadius: 23,
+            backgroundColor: "#F1F5F9",
+            borderWidth: 1,
+            borderColor: "#E2E8F0",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+          onPress={() => {
+            const rootNav = navigation?.getParent?.() || navigation;
+            try {
+              rootNav.navigate("OwnerNavigator", { screen: "Dashboard" });
+            } catch {
+              navigation.navigate("OwnerNavigator", { screen: "Dashboard" });
+            }
+          }}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+        >
+          <Text style={{ fontSize: 14, fontWeight: "600", color: "#334155" }}>
+            Skip for Now
+          </Text>
+        </TouchableOpacity>
 
         <View style={{ height: 40 }} />
       </ScrollView>

@@ -58,13 +58,16 @@ import DeleteAccountModal from "../../../shared/components/DeleteAccountModal.js
 import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
 import { useEmailStatus } from "../../../shared/data/useEmailStatus.js";
 import { emailHeaderText } from "../../../shared/data/emailCore.js";
+import LocationCaptureModal from "../../location/LocationCaptureModal.js";
+import { formatShortUserLocation } from "../../../shared/api/userLocation.js";
 
 export default function ProfileScreen({ navigation }) {
   const nav = useNavigation() || navigation;
   const { wishlist, wishlistSynced, refreshWishlist } = useWishlist();
   const { subscription } = useOwner();
   const { agentPlan, hasActivePlan, selectedLocalities } = useAgent();
-  const { user: authUser, logout, refreshMe } = useAuth();
+  const { user: authUser, logout, refreshMe, savedLocation, saveUserLocation, removeUserLocation } = useAuth();
+  const [showLocationModal, setShowLocationModal] = useState(false);
   const { status: emailStatus } = useEmailStatus();
   const authForOwnerEntry = { user: authUser, refreshMe };
   const [switchingOwner, setSwitchingOwner] = useState(false);
@@ -426,19 +429,19 @@ export default function ProfileScreen({ navigation }) {
 
           <TouchableOpacity
             style={styles.menuRow}
-            onPress={() =>
-              Alert.alert(
-                "Saved Address",
-                "Registered residential address in Chennai."
-              )
-            }
+            onPress={() => setShowLocationModal(true)}
             activeOpacity={0.7}
           >
             <View style={styles.menuLeft}>
               <MapPin size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>Saved Address</Text>
+              <Text style={styles.menuLabel}>Saved Location</Text>
             </View>
-            <ChevronRight size={16} color="#94A3B8" />
+            <View style={styles.badgeRow}>
+              <Text style={{ fontSize: 12, color: "#64748B", maxWidth: 140 }} numberOfLines={1}>
+                {formatShortUserLocation(savedLocation) || "Set Location"}
+              </Text>
+              <ChevronRight size={16} color="#94A3B8" />
+            </View>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -714,6 +717,18 @@ export default function ProfileScreen({ navigation }) {
         onManageEmail={() => {
           setShowDeleteAccountModal(false);
           navigation.navigate("EmailSettings");
+        }}
+      />
+
+      <LocationCaptureModal
+        visible={showLocationModal}
+        initialLocation={savedLocation}
+        onClose={() => setShowLocationModal(false)}
+        onSave={async (payload) => {
+          await saveUserLocation(payload);
+        }}
+        onRemove={async () => {
+          await removeUserLocation();
         }}
       />
     </SafeAreaView>

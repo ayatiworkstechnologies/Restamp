@@ -210,7 +210,7 @@ export default function AccountScreen() {
               onPress={() =>
                 Alert.alert(
                   "RESTAMP Prime",
-                  "Prime Tier Member: Priority access to new project launches and zero brokerage benefits."
+                  "Prime Tier Member: Priority access to new project launches and 0% Restamp platform fee benefits."
                 )
               }
             >

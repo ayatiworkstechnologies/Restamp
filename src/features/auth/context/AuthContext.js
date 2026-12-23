@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState, useMemo } from "react";
 import {
+  completeEmailRegistration,
   completeRegistration,
   fetchMe,
   logoutServerSession,
@@ -42,6 +43,15 @@ import {
   deactivatePushForLogout,
   preparePushLogout,
 } from "../../../shared/data/pushStore.js";
+import {
+  clearCachedUserLocation,
+  clearLocationOnboardingSkipped,
+  deleteMyLocation,
+  getMyLocation,
+  loadCachedUserLocation,
+  saveCachedUserLocation,
+  saveMyLocation,
+} from "../../../shared/api/userLocation.js";
 
 const AuthContext = createContext();
 
@@ -112,6 +122,7 @@ function toUser(me, local) {
     verified:
       (me.providers || []).includes("phone") || (me.providers || []).includes("email"),
     capabilities: me.capabilities || null,
+    savedLocation: me.saved_location || null,
   };
 }
 
@@ -119,6 +130,7 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const userRef = useRef(null);
   userRef.current = user;
+  const [savedLocation, setSavedLocation] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   // Bumped on every login and every logout. Account-scoped stores watch it so
   // a previous account's cached data can never survive into the next session.
@@ -208,6 +220,8 @@ export function AuthProvider({ children }) {
       if (!getAuthTokenSync()) return;
       setAuthToken(null);
       setUser(null);
+      setSavedLocation(null);
+      clearCachedUserLocation().catch(() => {});
       clearAuthSession().catch(() => {});
       // The expired session's notification rows must not linger.
       clearNotificationSession();
@@ -315,6 +329,11 @@ export function AuthProvider({ children }) {
       noteServerRole(me && me.role);
       await hydrateVisitedRolesForUser(u, { fetchHistory: true });
       setUser(u);
+      const nextLoc = u.savedLocation || (await loadCachedUserLocation(u.id).catch(() => null));
+      setSavedLocation(nextLoc || null);
+      if (u.savedLocation) {
+        saveCachedUserLocation(u.savedLocation).catch(() => {});
+      }
       // New session: account-scoped stores drop the previous account's data.
       setSessionVersion((v) => v + 1);
       return u;
@@ -360,15 +379,36 @@ export function AuthProvider({ children }) {
   }, []);
 
   // Saves initial onboarding profile + single starting role atomically.
-  const completeOnboarding = useCallback(async ({ firstName, lastName, email, phone, role }) => {
+  const completeOnboarding = useCallback(async ({ firstName, lastName, email, phone, role, registrationToken }) => {
     const combined = `${(firstName || "").trim()} ${(lastName || "").trim()}`.trim();
     if (!combined) throw new Error("Name cannot be empty");
-    const updatedMe = await completeRegistration({
-      displayName: combined,
-      email: email && String(email).trim() ? String(email).trim() : null,
-      phone: phone && String(phone).trim() ? String(phone).trim() : null,
-      role,
-    });
+    let updatedMe;
+    if (registrationToken) {
+      const resp = await completeEmailRegistration({
+        registrationToken,
+        displayName: combined,
+        phone: phone && String(phone).trim() ? String(phone).trim() : "",
+        role,
+      });
+      const tok = resp?.token;
+      updatedMe = resp?.user;
+      if (!tok?.access_token || !updatedMe) {
+        throw new Error("Could not complete registration. Please try again.");
+      }
+      await loginWithToken(tok.access_token, {
+        phone: updatedMe.phone || phone || "",
+        countryCode: userRef.current?.countryCode || "+91",
+        refreshToken: tok.refresh_token ?? null,
+        expiresIn: tok.expires_in ?? null,
+      });
+    } else {
+      updatedMe = await completeRegistration({
+        displayName: combined,
+        email: email && String(email).trim() ? String(email).trim() : null,
+        phone: phone && String(phone).trim() ? String(phone).trim() : null,
+        role,
+      });
+    }
     const prev = userRef.current;
     noteServerRole(updatedMe && updatedMe.role);
     const nextUser = toUser(updatedMe, {
@@ -388,7 +428,7 @@ export function AuthProvider({ children }) {
       },
     }).catch(() => {});
     return nextUser;
-  }, []);
+  }, [loginWithToken]);
 
   const setLocalProfileName = useCallback((firstName, lastName) => {
     setUser((prev) => {
@@ -418,6 +458,11 @@ export function AuthProvider({ children }) {
     mergedUser.name =
       `${mergedUser.firstName} ${mergedUser.lastName}`.trim() || serverUser.name;
     setUser(mergedUser);
+    if ("saved_location" in (me || {})) {
+      const nextLoc = me.saved_location || null;
+      setSavedLocation(nextLoc);
+      saveCachedUserLocation(nextLoc).catch(() => {});
+    }
     updateAuthSessionMeta({
       user: mergedUser,
       role: me?.role ?? mergedUser.role,
@@ -448,6 +493,9 @@ export function AuthProvider({ children }) {
     // Credentials first: from here on the session is genuinely unauthenticated.
     setAuthToken(null);
     setUser(null);
+    setSavedLocation(null);
+    clearCachedUserLocation().catch(() => {});
+    clearLocationOnboardingSkipped().catch(() => {});
     // Notification rows and unread counts belong to the account that just
     // left; clearing synchronously also invalidates its in-flight requests.
     clearNotificationSession();
@@ -489,6 +537,9 @@ export function AuthProvider({ children }) {
   const completeDeletedAccountSession = useCallback(async () => {
     setAuthToken(null);
     setUser(null);
+    setSavedLocation(null);
+    clearCachedUserLocation().catch(() => {});
+    clearLocationOnboardingSkipped().catch(() => {});
     clearNotificationSession();
     clearPushSession();
     invalidateBuyerMode();
@@ -510,6 +561,60 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const saveUserLocation = useCallback(async (payload) => {
+    const saved = await saveMyLocation(payload);
+    setSavedLocation(saved);
+    setUser((prev) => (prev ? { ...prev, savedLocation: saved } : prev));
+    await saveCachedUserLocation(saved).catch(() => {});
+    return saved;
+  }, []);
+
+  const removeUserLocation = useCallback(async () => {
+    await deleteMyLocation();
+    setSavedLocation(null);
+    setUser((prev) => (prev ? { ...prev, savedLocation: null } : prev));
+    await clearCachedUserLocation().catch(() => {});
+  }, []);
+
+  const refreshUserLocation = useCallback(async () => {
+    if (!getAuthTokenSync()) return null;
+    const loc = await getMyLocation();
+    setSavedLocation(loc || null);
+    setUser((prev) => (prev ? { ...prev, savedLocation: loc || null } : prev));
+    await saveCachedUserLocation(loc || null).catch(() => {});
+    return loc || null;
+  }, []);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setSavedLocation(null);
+      return undefined;
+    }
+    if (user.savedLocation) {
+      setSavedLocation(user.savedLocation);
+      saveCachedUserLocation(user.savedLocation).catch(() => {});
+      return undefined;
+    }
+    let cancelled = false;
+    loadCachedUserLocation(user.id)
+      .then((cached) => {
+        if (!cancelled && cached) setSavedLocation(cached);
+      })
+      .catch(() => {});
+    if (getAuthTokenSync()) {
+      getMyLocation()
+        .then((loc) => {
+          if (cancelled) return;
+          setSavedLocation(loc || null);
+          saveCachedUserLocation(loc || null).catch(() => {});
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.savedLocation]);
+
   const setPendingAction = useCallback((fn) => {
     continuationStore.set(fn);
   }, []);
@@ -525,6 +630,7 @@ export function AuthProvider({ children }) {
   const value = useMemo(
     () => ({
       user,
+      savedLocation,
       isAuthenticated: !!user,
       isLoading,
       sessionVersion,
@@ -536,13 +642,16 @@ export function AuthProvider({ children }) {
       completeOnboarding,
       setLocalProfileName,
       refreshMe,
+      saveUserLocation,
+      removeUserLocation,
+      refreshUserLocation,
       logout,
       completeDeletedAccountSession,
       setPendingAction,
       consumePendingAction,
       clearPendingAction,
     }),
-    [user, isLoading, sessionVersion, visitedRoles, markRoleVisited, loginWithToken, saveProfileName, saveProfileEmail, completeOnboarding, setLocalProfileName, refreshMe, logout, completeDeletedAccountSession, setPendingAction, consumePendingAction, clearPendingAction]
+    [user, savedLocation, isLoading, sessionVersion, visitedRoles, markRoleVisited, loginWithToken, saveProfileName, saveProfileEmail, completeOnboarding, setLocalProfileName, refreshMe, saveUserLocation, removeUserLocation, refreshUserLocation, logout, completeDeletedAccountSession, setPendingAction, consumePendingAction, clearPendingAction]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

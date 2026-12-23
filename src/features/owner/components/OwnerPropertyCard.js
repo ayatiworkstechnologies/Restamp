@@ -25,6 +25,7 @@ import {
 import COLORS from "../../../shared/constants/colors.js";
 import StatusBadge from "./StatusBadge.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
+import { PostedAsBadge } from "../../../shared/components/PostedAsBadge.js";
 import { formatBhkChip } from "../api/owner.js";
 
 function OwnerPropertyCard({
@@ -99,6 +100,13 @@ function OwnerPropertyCard({
 
       {/* Card Content */}
       <View style={styles.body}>
+        {(!isDraft || property.postedAs) && (
+          <PostedAsBadge
+            postedAs={property.postedAs || "OWNER"}
+            compact
+            style={{ marginBottom: 6 }}
+          />
+        )}
         <TouchableOpacity
           activeOpacity={0.95}
           onPress={() => onViewProperty?.(property)}

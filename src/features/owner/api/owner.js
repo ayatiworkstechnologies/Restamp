@@ -551,7 +551,13 @@ export function buildPayload(property) {
         .map((p) => ({ url: p.url, category: p.category || null }))
     : undefined;
 
+  const posted_as =
+    String(property.postedAs ?? property.posted_as ?? "OWNER").trim().toUpperCase() === "MEDIATOR"
+      ? "MEDIATOR"
+      : "OWNER";
+
   return {
+    posted_as,
     title,
     transaction_type,
     property_type,
@@ -680,7 +686,7 @@ export async function createOwnerListing(property) {
  * oversized files are rejected locally with a readable message instead of
  * a wasted upload).
  */
-export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 1 * 1024 * 1024; // 1 MB per photo (20 photos max = 20 MB combined)
 
 const EXT_TO_MIME = {
   ".jpg": "image/jpeg",
@@ -731,7 +737,7 @@ function inferExtFromUri(uri) {
 export function normalizeUploadFile({ name, type, size, uri } = {}) {
   const cleanName = typeof name === "string" && name.trim() !== "" ? name : null;
   if (typeof size === "number" && Number.isFinite(size) && size > MAX_UPLOAD_BYTES) {
-    throw new Error("Image exceeds the 10 MB limit.");
+    throw new Error("Each photo must be 1 MB or smaller.");
   }
   const rawDeclared = typeof type === "string" && type.trim() !== "" ? type.split(";")[0].trim().toLowerCase() : "";
   const declared = rawDeclared === "image/jpg" || rawDeclared === "image/pjpeg" ? "image/jpeg" : rawDeclared;
@@ -743,6 +749,9 @@ export function normalizeUploadFile({ name, type, size, uri } = {}) {
   }
   const extMime = EXT_TO_MIME[ext];
   if (!extMime) {
+    if (ext === ".jfif" || ext === ".heic" || ext === ".heif") {
+      throw new Error(`Unsupported image format (${ext}). Please convert and choose a JPG, PNG, or WebP photo.`);
+    }
     throw new Error(
       ext
         ? `Unsupported image format (${ext}). Please choose a JPG, PNG, or WebP photo.`
@@ -750,7 +759,11 @@ export function normalizeUploadFile({ name, type, size, uri } = {}) {
     );
   }
   if (declared === "image/heic" || declared === "image/heif") {
-    throw new Error(`Unsupported image format (.${declared.split("/")[1]}). Please choose a JPG, PNG, or WebP photo.`);
+    throw new Error(`Unsupported image format (.${declared.split("/")[1]}). Please convert and choose a JPG, PNG, or WebP photo.`);
+  }
+  // Reject unsupported non-image MIME values instead of silently masking them.
+  if (declared && declared !== "image/jpeg" && declared !== "image/png" && declared !== "image/webp") {
+    throw new Error(`Unsupported image format (${declared}). Please choose a JPG, PNG, or WebP photo.`);
   }
   // Consistent pair wins; missing MIME derives from extension; conflicting
   // MIME normalizes to the extension (bytes untouched either way).
@@ -794,7 +807,7 @@ export async function toUploadableFile({ uri, name, type }) {
     throw new Error("The selected photo is empty. Please choose another photo.");
   }
   if (blob.size > MAX_UPLOAD_BYTES) {
-    throw new Error("Image exceeds the 10 MB limit.");
+    throw new Error("Each photo must be 1 MB or smaller.");
   }
   return new File([blob], name, { type: type || blob.type || "image/jpeg" });
 }
@@ -833,7 +846,7 @@ function safeUploadFilenameForLog(name) {
  */
 export async function uploadListingPhoto(
   listingId,
-  { uri, name, type, size, category, clientUploadId, verifyUri, retryDiagnostics = false }
+  { uri, name, type, size, category, clientUploadId, replaceMediaId, verifyUri, retryDiagnostics = false }
 ) {
   const endpoint = `/owner/listings/${listingId}/photos`;
   let effectiveUri = uri;
@@ -855,6 +868,9 @@ export async function uploadListingPhoto(
     // Stable per-photo key: a retry after a lost response returns the photo
     // already stored (replayed) instead of saving it twice.
     if (key) form.append("client_upload_id", key);
+    if (replaceMediaId && Number.isInteger(replaceMediaId) && replaceMediaId > 0) {
+      form.append("replace_media_id", String(replaceMediaId));
+    }
     return form;
   };
 
@@ -1760,10 +1776,19 @@ export function sumOwnerMetrics(properties) {
  * order, index 0 = cover); local device files are excluded here and
  * uploaded afterwards via uploadListingPhoto.
  */
-export function buildUpdatePayload(property) {
+export function buildUpdatePayload(property, options = {}) {
   const payload = buildPayload(property);
+  // posted_as is immutable once created and must never be sent in PATCH
+  delete payload.posted_as;
   if (payload.transaction_type === "RESALE" || payload.transaction_type === "BUY") {
     payload.rent_terms = null;
+  }
+  // When new local photos still need uploading, omit media end-state from the
+  // initial PATCH so existing DB photos are NEVER deleted before new uploads succeed.
+  if (options?.omitMediaEndState) {
+    delete payload.images;
+    delete payload.photos;
+    delete payload.photos_expected;
   }
   return payload;
 }
@@ -1862,6 +1887,10 @@ export function toEditForm(detail) {
   const photos = Array.isArray(detail.photos) ? detail.photos : [];
   return {
     editingListingId: detail.listing_id,
+    postedAs:
+      String(detail.posted_as || "").trim().toUpperCase() === "MEDIATOR"
+        ? "MEDIATOR"
+        : "OWNER",
     lookingTo,
     category,
     propertyType,
@@ -1955,6 +1984,10 @@ export function toOwnerProperty(apiListing) {
   return {
     id: String(apiListing.listing_id),
     listing_id: apiListing.listing_id,
+    postedAs:
+      String(apiListing.posted_as || "").trim().toUpperCase() === "MEDIATOR"
+        ? "MEDIATOR"
+        : "OWNER",
     title: apiListing.title,
     purpose: apiListing.transaction_type,
     category: apiListing.property_type === "COMMERCIAL" ? "Commercial" : "Residential",

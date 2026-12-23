@@ -16,6 +16,7 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
+  Alert,
   StyleSheet,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -31,6 +32,7 @@ import {
   formatPlanPrice,
 } from "../../../shared/api/buyerPlans.js";
 import { fetchContactCredits } from "../../../shared/api/contact.js";
+import { activateFreePlan } from "../../../shared/api/subscriptions.js";
 
 // `embedded`: rendered as the Buyer tab inside the Plans menu (MenuScreen),
 // without its own safe area or header.
@@ -47,6 +49,7 @@ export default function BuyerPlansScreen({ navigation, route, embedded = false }
   const [mine, setMine] = useState(null);
   const [credits, setCredits] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [activatingFree, setActivatingFree] = useState(false);
   const [loadError, setLoadError] = useState(null);
 
   const load = useCallback(async () => {
@@ -80,12 +83,42 @@ export default function BuyerPlansScreen({ navigation, route, embedded = false }
   const leadsText = (p) =>
     p.lead_limit == null ? "Unlimited owner contacts" : `${p.lead_limit} owner contact credits (no expiry)`;
 
+  const goBuyerHome = () => {
+    const rootNav = navigation?.getParent?.() || navigation;
+    try {
+      rootNav.navigate("MainTabs");
+    } catch {
+      navigation.navigate("MainTabs");
+    }
+  };
+
   const handleSelectPlan = (p) => {
-    if (!p || p.is_free) return;
+    if (!p) return;
+    if (p.is_free) {
+      if (activatingFree) return;
+      requireAuth(async () => {
+        setActivatingFree(true);
+        try {
+          await activateFreePlan("BUYER", p.code);
+          await auth?.refreshMe?.().catch?.(() => {});
+          goBuyerHome();
+        } catch (err) {
+          Alert.alert(
+            "Free Plan Unavailable",
+            err?.message || "Could not activate the free Buyer plan right now."
+          );
+        } finally {
+          setActivatingFree(false);
+        }
+      });
+      return;
+    }
     requireAuth(() => {
       const featureList =
-        p.lead_limit == null
-          ? [p.leads_label, leadsText(p), `${p.duration_days} days validity`]
+        Array.isArray(p.features) && p.features.length > 0
+          ? p.features
+          : p.lead_limit == null
+          ? [p.leads_label, leadsText(p), p.duration_days ? `${p.duration_days} days validity` : "No expiry"]
           : [p.leads_label, leadsText(p), "Adds cleanly to existing free credits"];
       const planPayload = {
         id: p.code,
@@ -165,23 +198,43 @@ export default function BuyerPlansScreen({ navigation, route, embedded = false }
           plans.map((p) => {
             const isCurrent = mine?.plan_code === p.code;
             const featureList =
-              p.lead_limit == null
-                ? [p.leads_label, leadsText(p), `${p.duration_days} days validity`]
+              Array.isArray(p.features) && p.features.length > 0
+                ? p.features
+                : p.lead_limit == null
+                ? [p.leads_label, leadsText(p), p.duration_days ? `${p.duration_days} days validity` : "No expiry"]
                 : [p.leads_label, leadsText(p), "Adds cleanly to existing free credits"];
             return (
               <PlanCard
                 key={p.code}
                 name={p.name}
                 price={formatPlanPrice(p.price_paise)}
+                isPopular={Boolean(p.recommended)}
                 currentLabel={isCurrent ? "Current" : undefined}
                 features={featureList}
-                buttonText={p.is_free ? "Free plan" : "Choose Plan"}
-                disabled={p.is_free}
+                buttonText={
+                  isCurrent
+                    ? "Current Plan"
+                    : p.is_free
+                    ? activatingFree
+                      ? "Activating..."
+                      : "Activate Free Plan"
+                    : "Choose Plan"
+                }
+                disabled={isCurrent || (p.is_free && activatingFree)}
                 onPress={() => handleSelectPlan(p)}
               />
             );
           })
         )}
+
+        <TouchableOpacity
+          style={styles.skipBtn}
+          onPress={goBuyerHome}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+        >
+          <Text style={styles.skipBtnText}>Skip for Now</Text>
+        </TouchableOpacity>
       </ScrollView>
     </Shell>
   );
@@ -215,4 +268,15 @@ const styles = StyleSheet.create({
   errorText: { fontSize: 14, color: COLORS.textSecondary, textAlign: "center" },
   retryText: { fontSize: 14, fontWeight: "600", color: COLORS.primary, marginTop: 10 },
   payError: { fontSize: 14, color: COLORS.danger, textAlign: "center", marginTop: 8 },
+  skipBtn: {
+    marginTop: 12,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: "#F1F5F9",
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  skipBtnText: { fontSize: 14, fontWeight: "600", color: "#334155" },
 });

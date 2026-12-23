@@ -33,6 +33,8 @@ import { useWishlist } from "../context/WishlistContext.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import PropertyDetailModal from "../components/PropertyDetailModal.js";
+import { PostedAsBadge } from "../../../shared/components/PostedAsBadge.js";
+import { contactRoleLabel } from "../../../shared/utils/propertyClassification.js";
 import { fetchMyEnquiries } from "../api/enquiries.js";
 import { getAuthTokenSync } from "../../../shared/api/client.js";
 import { recordCallTap } from "../api/calls.js";
@@ -61,6 +63,10 @@ function toRow(e) {
     avatar: undefined,
     propertyTitle: e.listing ? e.listing.title : "",
     propertyPrice: e.listing ? formatPaise(e.listing.price_paise, e.listing.price_period) : "",
+    postedAs:
+      e.listing && String(e.listing.posted_as || "").trim().toUpperCase() === "MEDIATOR"
+        ? "MEDIATOR"
+        : "OWNER",
     propertyLocation: "",
     propertyImage: undefined,
     // Latest message on the thread (buyer's or the owner's reply); the
@@ -366,13 +372,14 @@ export default function EnquiriesScreen({ navigation, route }) {
                   )}
 
                   <View style={styles.infoCol}>
+                    <PostedAsBadge postedAs={item.postedAs} compact style={{ marginBottom: 4 }} />
                     <Text style={styles.contactName} numberOfLines={1}>
                       {item.agentName || item.propertyTitle || "Enquiry"}
                     </Text>
                     <Text style={styles.contactSub} numberOfLines={1}>
                       {item.category === "Site Visits"
                         ? "New Enquiry"
-                        : "Verified Buyer"}{" "}
+                        : `Enquiry to ${contactRoleLabel(item.postedAs)}`}{" "}
                       • {item.propertyPrice}
                     </Text>
                   </View>

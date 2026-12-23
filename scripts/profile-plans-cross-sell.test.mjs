@@ -112,11 +112,12 @@ const ownerOnly = profilePlans.resolveProfilePlansAndCrossSell({
   isDealerMode: false,
   nowMs: NOW_MS,
 });
-check("2. Owner-only user sees Dealer Plan suggestion and suppresses Owner suggestion",
+check("2. Owner-only user suppresses Dealer Plan cross-sell while DEALER_ENABLED is false",
   ownerOnly.hasActiveOwner === true &&
   ownerOnly.hasActiveDealer === false &&
-  ownerOnly.showExploreDealer === true &&
-  ownerOnly.showExploreOwner === false,
+  ownerOnly.showExploreDealer === false &&
+  ownerOnly.showExploreOwner === false &&
+  JSON.stringify(ownerOnly.cardOrder) === JSON.stringify(["owner"]),
   ownerOnly);
 
 const bothPlans = profilePlans.resolveProfilePlansAndCrossSell({
@@ -126,13 +127,12 @@ const bothPlans = profilePlans.resolveProfilePlansAndCrossSell({
   isDealerMode: true,
   nowMs: NOW_MS,
 });
-check("3. User with both active Owner and Dealer plans sees neither cross-sell suggestion and shows both cards",
+check("3. User with both active Owner and Dealer plans sees neither cross-sell suggestion and shows only owner card while DEALER_ENABLED is false",
   bothPlans.hasBothPlans === true &&
   bothPlans.showExploreOwner === false &&
   bothPlans.showExploreDealer === false &&
-  bothPlans.cardOrder.length === 2 &&
-  bothPlans.cardOrder[0] === "dealer" &&
-  bothPlans.cardOrder[1] === "owner",
+  bothPlans.cardOrder.length === 1 &&
+  bothPlans.cardOrder[0] === "owner",
   bothPlans);
 
 const neitherPlan = profilePlans.resolveProfilePlansAndCrossSell({
@@ -156,11 +156,12 @@ const expiredDealerPlusActiveOwner = profilePlans.resolveProfilePlansAndCrossSel
   isDealerMode: false,
   nowMs: NOW_MS,
 });
-check("5. Expired Dealer Plan does not count as active and does NOT suppress Dealer suggestion",
+check("5. Expired Dealer Plan does not count as active and Dealer cross-sell stays hidden while DEALER_ENABLED is false",
   expiredDealerPlusActiveOwner.hasActiveDealer === false &&
   expiredDealerPlusActiveOwner.dealer.isExpired === true &&
-  expiredDealerPlusActiveOwner.showExploreDealer === true &&
-  expiredDealerPlusActiveOwner.showExploreOwner === false,
+  expiredDealerPlusActiveOwner.showExploreDealer === false &&
+  expiredDealerPlusActiveOwner.showExploreOwner === false &&
+  JSON.stringify(expiredDealerPlusActiveOwner.cardOrder) === JSON.stringify(["owner"]),
   expiredDealerPlusActiveOwner);
 
 const expiredOwnerPlusActiveDealer = profilePlans.resolveProfilePlansAndCrossSell({

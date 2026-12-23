@@ -1,7 +1,7 @@
 import { readFileSync, mkdtempSync, copyFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stageRoleDeps, applyRoleImports, stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { isRenderableImageUri, isLocalImageUri, isRemoteImageUri } from "../src/shared/utils/imageUri.js";
 import { groupGalleryPhotos, UNCATEGORIZED_GROUP } from "../src/features/buyer/utils/galleryPhotos.js";
@@ -23,7 +23,7 @@ writeFileSync(
     .replace(/from "[^"]*propertyLocationCore(\.js)?"/g, 'from "./propertyLocationCore.js"')
 );
 applyRoleImports(tmp, ["listings.js"]);
-const { fetchListingDetail } = await import(path.join(tmp, "listings.js"));
+const { fetchListingDetail } = await import(pathToFileURL(path.join(tmp, "listings.js")).href);
 
 let failures = 0;
 function check(name, cond, extra) {

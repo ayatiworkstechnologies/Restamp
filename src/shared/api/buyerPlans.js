@@ -5,10 +5,10 @@
  * (`POST /subscriptions/bypass`, with per-checkout `idempotency_key` to prevent
  * duplicate credit grants), and never invokes Razorpay or external payment gateways.
  */
-import { apiGet, apiGetAuth } from "./client.js";
+import { apiGetAuth } from "./client.js";
 import { withBuyerMode } from "../../features/buyer/api/buyerMode.js";
 import { fetchContactCredits } from "./contact.js";
-import { activatePlan } from "./subscriptions.js";
+import { activatePlan, fetchPublicPlansStrict } from "./subscriptions.js";
 
 export const BUYER_PLANS_ROUTE = "BuyerPlans";
 
@@ -21,8 +21,28 @@ export function isBuyerPlanRequired(e) {
 }
 
 export async function fetchBuyerPlans() {
-  const data = await apiGet("/buyer/plans");
-  return Array.isArray(data?.items) ? data.items : [];
+  const items = await fetchPublicPlansStrict("BUYER");
+  return items.map((p) => {
+    const rawLimit = p?.lead_limit;
+    const leadLimit = rawLimit == null || Number(rawLimit) < 0 ? null : Number(rawLimit);
+    const pricePaise = Number(p?.price_paise || 0);
+    return {
+      code: p.code,
+      name: p.name,
+      price_paise: pricePaise,
+      mrp_paise: p?.mrp_paise ?? null,
+      duration_days: p?.duration_days ?? null,
+      lead_limit: leadLimit,
+      credits: leadLimit,
+      leads_label:
+        p?.description ||
+        (leadLimit == null ? "Unlimited leads" : `Up to ${leadLimit} leads`),
+      features: Array.isArray(p?.features) ? p.features : [],
+      recommended: Boolean(p?.recommended),
+      badge: p?.badge || null,
+      is_free: pricePaise === 0 || Boolean(p?.is_free),
+    };
+  });
 }
 
 export async function fetchMyBuyerPlan() {

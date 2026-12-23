@@ -127,7 +127,7 @@ export function contactRevealErrorCopy(error) {
     return {
       kind: "denied",
       title: "Buyer Mode Required",
-      message: "Your account is currently in Owner/Agent mode. Switch back to Buyer mode to see the owner's number.",
+      message: "Your account is currently in Owner mode. Switch back to Buyer mode to see the owner's number.",
     };
   }
   if (status === 401 || kind === "login") {

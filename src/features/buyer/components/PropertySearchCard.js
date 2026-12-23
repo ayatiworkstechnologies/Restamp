@@ -14,6 +14,8 @@ import {
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
+import { MediatorDisclosureBanner, PostedAsBadge } from "../../../shared/components/PostedAsBadge.js";
+import { contactActionLabel, contactRoleLabel, formatPostedByBadge } from "../../../shared/utils/propertyClassification.js";
 import { getRevealedContact, revealContact } from "../../../shared/api/contact.js";
 import { OWNER_NAME_FALLBACK, contactRevealErrorCopy, ownerDialUrl, ownerNameFor, ownerWhatsAppUrl } from "../utils/ownerContact.js";
 import { isBuyerPlanRequired, BUYER_PLANS_ROUTE } from "../../../shared/api/buyerPlans.js";
@@ -112,6 +114,7 @@ export default function PropertySearchCard({
 
     {/* Card Details Body (Matching Image 2 + Adapted Details from Image 1) */}
     <View style={styles.cardBody}>
+      <PostedAsBadge postedAs={property.postedAs} compact style={{ marginBottom: 6 }} />
       {/* Row 1: Title on Left, Rating on Right (only when the backend sends a real rating) */}
       <View style={styles.titleRatingRow}>
         <Text style={styles.propertyTitle} numberOfLines={1}>
@@ -213,16 +216,14 @@ export default function PropertySearchCard({
             </View>
           </View>
           <View style={styles.builderInfoBox}>
-            {property.agent?.agency ? (
-              <Text style={styles.agencyNameText} numberOfLines={1}>
-                {property.agent.agency}
-              </Text>
-            ) : null}
+            <Text style={styles.agencyNameText} numberOfLines={1}>
+              {property.agent?.agency || contactRoleLabel(property.postedAs)}
+            </Text>
             <Text style={styles.agentSubText} numberOfLines={1}>
               {ownerNameFor(
                 property,
                 typeof property.backendId === "number" ? getRevealedContact(property.backendId) : null
-              ) || OWNER_NAME_FALLBACK}
+              ) || contactRoleLabel(property.postedAs)}
             </Text>
           </View>
         </View>
@@ -457,8 +458,12 @@ export function ViewNumberSheet({ state }) {
           {/* Header Row */}
           <View style={styles.sheetHeaderRow}>
             <View>
-              <Text style={styles.sheetTitle}>Contact Seller / Dealer</Text>
-              <Text style={styles.sheetSubtitle}>Verified Real Estate Partner</Text>
+              <Text style={styles.sheetTitle}>
+                {contactActionLabel(state.contact?.postedAs || state.property?.postedAs)}
+              </Text>
+              <Text style={styles.sheetSubtitle}>
+                {formatPostedByBadge(state.contact?.postedAs || state.property?.postedAs)}
+              </Text>
             </View>
             <TouchableOpacity
               style={styles.sheetCloseBtn}
@@ -468,6 +473,12 @@ export function ViewNumberSheet({ state }) {
               <X size={18} color="#64748B" />
             </TouchableOpacity>
           </View>
+
+          {/* Header Row end; Mediator disclosure if applicable */}
+          <MediatorDisclosureBanner
+            postedAs={state.contact?.postedAs || state.property?.postedAs}
+            style={{ marginBottom: 10 }}
+          />
 
           {/* Agent Profile Box (honest: no invented agent identity) */}
           <View style={styles.sheetAgentProfileCard}>
@@ -486,16 +497,18 @@ export function ViewNumberSheet({ state }) {
             </View>
 
             <View style={styles.sheetAgentInfo}>
-              {/* The listing owner's real (public-safe) name from the reveal
-                  or the listing detail; the fallback only when none is known. */}
+              {/* The listing's real (public-safe) name from the reveal
+                  or the listing detail; classification-accurate fallback when absent. */}
               <Text style={styles.contactAgentName}>
-                {state.ownerName || OWNER_NAME_FALLBACK}
+                {state.ownerName ||
+                  (contactRoleLabel(state.contact?.postedAs || state.property?.postedAs) === "Mediator"
+                    ? "Property Mediator"
+                    : OWNER_NAME_FALLBACK)}
               </Text>
-              {state.property?.agent?.agency ? (
-                <Text style={styles.contactAgencyName}>
-                  {state.property.agent.agency}
-                </Text>
-              ) : null}
+              <Text style={styles.contactAgencyName}>
+                {state.property?.agent?.agency ||
+                  contactRoleLabel(state.contact?.postedAs || state.property?.postedAs)}
+              </Text>
               <Text style={styles.sheetPropertyContext} numberOfLines={1}>
                 Ref: <Text style={styles.sheetPropertyTitleHighlight}>{state.property?.title}</Text> ({state.property?.price})
               </Text>
@@ -541,7 +554,7 @@ export function ViewNumberSheet({ state }) {
 
           {state.revealState === "login" ? (
             <Text style={styles.sheetAvailabilityNote}>
-              Sign in to request the seller's contact number.
+              {`Sign in to view the ${contactRoleLabel(state.property?.postedAs).toLowerCase()}'s contact number.`}
             </Text>
           ) : state.revealState === "revealed" && state.contact?.ownListing ? (
             <Text style={styles.sheetAvailabilityNote}>

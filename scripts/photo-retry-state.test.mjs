@@ -10,7 +10,7 @@ import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
@@ -28,7 +28,7 @@ writeFileSync(
 );
 applyRoleImports(tmp, ["owner.js"]);
 const { isLocalPhotoUri, syncIdSetWithPhotos, pendingLocalPhotos, normalizeUploadFile, MAX_UPLOAD_BYTES, toUploadableFile } = await import(
-  join(tmp, "owner.js")
+  pathToFileURL(join(tmp, "owner.js")).href
 );
 
 let failures = 0;
@@ -144,9 +144,9 @@ normThrows("N7 .heic rejected", { name: "IMG_0001.HEIC", type: "image/heic" }, "
 normThrows("N7b .heic missing MIME rejected", { name: "IMG_0001.heic" }, ".heic");
 normThrows("N8 .exe rejected", { name: "evil.exe", type: "image/jpeg" }, ".exe");
 normThrows("N8b missing extension rejected", { type: "image/jpeg" }, "extension");
-// 9. oversize rejected locally when size known.
-normThrows("N9 >10MB rejected", { name: "big.jpg", type: "image/jpeg", size: MAX_UPLOAD_BYTES + 1 }, "10 MB");
-normOk("N9b exactly 10MB passes", { name: "big.jpg", type: "image/jpeg", size: MAX_UPLOAD_BYTES },
+// 9. oversize (>1 MB) rejected locally when size known.
+normThrows("N9 >1MB rejected", { name: "big.jpg", type: "image/jpeg", size: MAX_UPLOAD_BYTES + 1 }, "1 MB");
+normOk("N9b exactly 1MB passes", { name: "big.jpg", type: "image/jpeg", size: MAX_UPLOAD_BYTES },
   { name: "big.jpg", type: "image/jpeg" });
 // 10-12. valid pairs unchanged.
 normOk("N10 valid JPEG", { name: "a.jpeg", type: "image/jpeg" },

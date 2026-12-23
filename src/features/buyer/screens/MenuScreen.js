@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -36,12 +36,12 @@ import COLORS from "../../../shared/constants/colors.js";
 import PlanCard from "../../../shared/components/PlanCard.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import { enterDealerFlow, enterOwnerFlow } from "../../../shared/api/users.js";
-import { isPosterTypeConflict, posterTypeConflictMessage } from "../../../shared/api/subscriptions.js";
+import { activateFreePlan, isPosterTypeConflict, posterTypeConflictMessage } from "../../../shared/api/subscriptions.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import { useOwner } from "../../owner/context/OwnerContext.js";
 import { useAgent } from "../../dealerArea/context/DealerAreaContext.js";
 import { planAllowance } from "../../dealerArea/utils/dealerAreaCore.js";
-import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
+import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE, DEALER_ENABLED } from "../../../shared/constants/features.js";
 import { usePublishedOwnerPlans } from "../../owner/hooks/usePublishedOwnerPlans.js";
 import { formatActiveOwnerPlanMessage } from "../../../shared/api/ownerPlans.js";
 import ConfirmationModal from "../../owner/components/ConfirmationModal.js";
@@ -52,11 +52,11 @@ import BuyerPlansScreen from "./BuyerPlansScreen.js";
 const VERTICAL_TABS = [
   { id: "buyer", label: "Buyer Plan", icon: User },
   { id: "owner", label: "Owner Plan", icon: Crown },
-  { id: "dealer", label: "Dealer Plan", icon: Building2 },
-  ...(AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE ? [{ id: "agent", label: "Dealer Plan", icon: Briefcase }] : []),
+  ...(DEALER_ENABLED ? [{ id: "dealer", label: "Dealer Plan", icon: Building2 }] : []),
+  ...(DEALER_ENABLED && AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE ? [{ id: "agent", label: "Dealer Plan", icon: Briefcase }] : []),
 ];
 
-/* 3 Agent Plans — 5 / 10 / 15 Chennai localities. Names, prices and limits
+/* 3 Agent Plans — 5 / 10 / 15 localities across India. Names, prices and limits
    match the tiers on AgentLocationSelectScreen so the flow stays consistent. */
 const AGENT_PLANS = [
   {
@@ -72,7 +72,7 @@ const AGENT_PLANS = [
     buttonText: "Choose Plan",
     locationLimit: 5,
     features: [
-      "Choose 5 Chennai localities",
+      "Choose 5 service localities",
       "Buyer enquiries from your areas",
       "Dealer dashboard, leads & visits",
     ],
@@ -90,7 +90,7 @@ const AGENT_PLANS = [
     buttonText: "Choose Plan",
     locationLimit: 10,
     features: [
-      "Choose 10 Chennai localities",
+      "Choose 10 service localities",
       "Buyer enquiries from your areas",
       "Dealer dashboard, leads & visits",
     ],
@@ -108,7 +108,7 @@ const AGENT_PLANS = [
     buttonText: "Choose Plan",
     locationLimit: 15,
     features: [
-      "Choose 15 Chennai localities",
+      "Choose 15 service localities",
       "Buyer enquiries from your areas",
       "Dealer dashboard, leads & visits",
     ],
@@ -193,8 +193,11 @@ export default function MenuScreen({ navigation, route }) {
     remainingOwnerCredits,
     hasDealerPlan,
     dealerSubscription,
+    refreshPlans,
   } = useOwner();
   const [ownerSwitching, setOwnerSwitching] = useState(false);
+  const [activatingFreeOwner, setActivatingFreeOwner] = useState(false);
+  const activatingFreeOwnerRef = useRef(false);
   const [activePlanModalVisible, setActivePlanModalVisible] = useState(false);
   const { setFabBottomFloor } = useReva();
   const [dealerStickyState, setDealerStickyState] = useState(null);
@@ -211,6 +214,40 @@ export default function MenuScreen({ navigation, route }) {
     } finally {
       setOwnerSwitching(false);
     }
+  };
+
+  // Free Owner plan: activate server-side first, refresh state, then switch role & open dashboard.
+  const handleActivateOwnerFree = (plan) => {
+    if (activatingFreeOwnerRef.current) return;
+    const planCode = plan?.code || plan?.id || null;
+    if (!planCode) {
+      Alert.alert(
+        "Free Plan Unavailable",
+        "Could not identify the selected Free Plan. Please refresh and try again."
+      );
+      return;
+    }
+    requireAuth(async () => {
+      if (activatingFreeOwnerRef.current) return;
+      activatingFreeOwnerRef.current = true;
+      setActivatingFreeOwner(true);
+      try {
+        await activateFreePlan("OWNER", planCode);
+        refreshPlans?.();
+        await auth?.refreshMe?.().catch?.(() => {});
+        await enterOwnerFlow(navigation, auth, "Dashboard");
+      } catch (err) {
+        const msg =
+          err?.data?.detail?.message ||
+          err?.data?.message ||
+          err?.message ||
+          "Could not activate the Free Plan right now.";
+        Alert.alert("Free Plan Unavailable", msg);
+      } finally {
+        activatingFreeOwnerRef.current = false;
+        setActivatingFreeOwner(false);
+      }
+    });
   };
 
   const { hasActivePlan, agentPlan, selectedLocalities: agentLocalities, isPlanExpired } = useAgent();
@@ -296,9 +333,9 @@ export default function MenuScreen({ navigation, route }) {
           ? plan.priceNumeric
           : parseInt(String(plan.price).replace(/[^0-9]/g, ""), 10) || 0;
 
-      // Free plan: no payment, straight to the Owner Dashboard.
-      if (priceNumeric === 0) {
-        handleOpenOwnerDashboard();
+          // Free plan: activate server-side first, refresh state, then switch role & open dashboard.
+      if (Boolean(plan.isFree) || priceNumeric === 0) {
+        handleActivateOwnerFree(plan);
         return;
       }
 
@@ -685,27 +722,52 @@ export default function MenuScreen({ navigation, route }) {
                   </Text>
                 </View>
               ) : (
-                currentPlans.map((plan) => (
-                  <PlanCard
-                    key={plan.id}
-                    name={plan.name}
-                    titlePrefix={plan.titlePrefix}
-                    titlePrefixColor={plan.titlePrefixColor}
-                    titleColor={plan.titleColor}
-                    price={plan.price}
-                    priceSub1={plan.priceSub1}
-                    priceSub2={plan.priceSub2}
-                    isPopular={plan.isPopular}
-                    features={plan.features}
-                    buttonText={plan.buttonText || "Get started"}
-                    onPress={() =>
-                      handleSelectPlan(
-                        plan,
-                        isAgentTab ? "Agent" : isDealerTab ? "Dealer" : "Owner",
-                      )
-                    }
-                  />
-                ))
+                currentPlans.map((plan) => {
+                  const isFreeOwnerCard =
+                    !isAgentTab &&
+                    !isDealerTab &&
+                    (Boolean(plan.isFree) || plan.priceNumeric === 0);
+                  const isCurrentOwnerPlan =
+                    !isAgentTab &&
+                    !isDealerTab &&
+                    Boolean(hasOwnerPlan && subscription?.active) &&
+                    ((plan.code && subscription?.code === plan.code) ||
+                      (plan.id &&
+                        (subscription?.code === plan.id ||
+                          subscription?.id === plan.id)));
+                  return (
+                    <PlanCard
+                      key={plan.id}
+                      name={plan.name}
+                      titlePrefix={plan.titlePrefix}
+                      titlePrefixColor={plan.titlePrefixColor}
+                      titleColor={plan.titleColor}
+                      price={plan.price}
+                      priceSub1={plan.priceSub1}
+                      priceSub2={plan.priceSub2}
+                      isPopular={plan.isPopular}
+                      currentLabel={isCurrentOwnerPlan ? "Current" : undefined}
+                      features={plan.features}
+                      buttonText={
+                        isCurrentOwnerPlan
+                          ? "Current Plan"
+                          : isFreeOwnerCard && activatingFreeOwner
+                          ? "Activating..."
+                          : plan.buttonText || "Get started"
+                      }
+                      disabled={
+                        isCurrentOwnerPlan ||
+                        (isFreeOwnerCard && activatingFreeOwner)
+                      }
+                      onPress={() =>
+                        handleSelectPlan(
+                          plan,
+                          isAgentTab ? "Agent" : isDealerTab ? "Dealer" : "Owner",
+                        )
+                      }
+                    />
+                  );
+                })
               )}
             </View>
           )}
@@ -715,10 +777,10 @@ export default function MenuScreen({ navigation, route }) {
             <View>
               <View style={styles.paneHeader}>
                 <Text style={styles.paneMainTitle}>
-                  Locality Prices
+                  Location Rates
                 </Text>
                 <Text style={styles.paneSubtitle}>
-                  Pick a Chennai locality and search its live listings
+                  Pick a city or locality and search its live listings
                 </Text>
               </View>
 
@@ -743,12 +805,12 @@ export default function MenuScreen({ navigation, route }) {
                     style={styles.flightLocalityChipsRow}
                   >
                     {[
-                      "OMR",
-                      "Anna Nagar",
-                      "Adyar",
-                      "Velachery",
-                      "ECR",
-                      "Porur",
+                      "Bengaluru",
+                      "Mumbai",
+                      "Hyderabad",
+                      "Chennai",
+                      "Pune",
+                      "Kochi",
                     ].map((loc) => (
                       <TouchableOpacity
                         key={loc}
@@ -825,15 +887,15 @@ export default function MenuScreen({ navigation, route }) {
             </View>
           )}
 
-          {/* ================= PANE 4: CHENNAI INSIGHTS ================= */}
+          {/* ================= PANE 4: MARKET INSIGHTS ================= */}
           {activeVerticalTab === "insights" && (
             <View>
               <View style={styles.paneHeader}>
                 <Text style={styles.paneMainTitle}>
-                  Chennai Market Insights
+                  India Market Insights
                 </Text>
                 <Text style={styles.paneSubtitle}>
-                  Search live listings across Chennai localities
+                  Search live listings across India
                 </Text>
               </View>
 
@@ -844,7 +906,7 @@ export default function MenuScreen({ navigation, route }) {
                   Market insights are not available yet.
                 </Text>
                 <Text style={styles.insightDescText}>
-                  Verified market data for Chennai localities will appear here
+                  Verified market data for locations across India will appear here
                   once it is available. You can still browse live listings.
                 </Text>
                 <TouchableOpacity

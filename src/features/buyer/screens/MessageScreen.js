@@ -35,7 +35,7 @@ export default function MessageScreen() {
   const [activeChat, setActiveChat] = useState(null);
   const [inputMessage, setInputMessage] = useState("");
 
-  const filters = ["All", "Agents", "Owners", "Support", "Unread"];
+  const filters = ["All", "Owners", "Support", "Unread"];
 
   const filteredChats = chats.filter((chat) => {
     const matchesSearch =
@@ -111,7 +111,7 @@ export default function MessageScreen() {
           <Search size={16} color={COLORS.textSecondary} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search dealers, owners or messages..."
+            placeholder="Search owners or messages..."
             placeholderTextColor={COLORS.muted}
             value={searchQuery}
             onChangeText={setSearchQuery}

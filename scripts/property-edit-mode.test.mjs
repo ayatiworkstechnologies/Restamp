@@ -18,7 +18,7 @@ import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
@@ -43,7 +43,7 @@ const {
   CHENNAI_PINCODE_MIN, CHENNAI_PINCODE_MAX, CHENNAI_PINCODE_ERROR,
   isValidOwnerEmail, normalizeOwnerEmail, OWNER_EMAIL_ERROR,
   freshAddParams,
-} = await import(join(tmp, "owner.js"));
+} = await import(pathToFileURL(join(tmp, "owner.js")).href);
 
 let failures = 0;
 function check(name, cond, extra) {

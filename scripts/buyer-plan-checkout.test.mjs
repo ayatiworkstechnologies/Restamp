@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // 1. Buyer plans screen uses Owner confirmation screen (NO Razorpay/payment gateway) and shows upgrade prompt
 const buyerPlansScreenSrc = fs.readFileSync(
@@ -34,11 +35,15 @@ const confirmSrc = fs.readFileSync(
   path.join(root, "src/features/owner/screens/OwnerPlanConfirmScreen.js"),
   "utf8"
 );
-assert.ok(confirmSrc.includes('plan.kind === "buyer"'));
+assert.ok(confirmSrc.includes('plan?.kind === "buyer"') || confirmSrc.includes('plan.kind === "buyer"'));
 assert.ok(confirmSrc.includes("Credits Received"));
 assert.ok(confirmSrc.includes("ownerPurchaseBlocked"));
 assert.ok(confirmSrc.includes("canPurchaseOwnerPlan"));
-assert.ok(confirmSrc.includes('primaryLabel={ownerPurchaseBlocked ? "Posting Credits Remaining" : "Proceed to Payment"}'));
+assert.ok(confirmSrc.includes("ownerPurchaseBlocked"));
+assert.ok(confirmSrc.includes('"Posting Credits Remaining"'));
+assert.ok(confirmSrc.includes('"Activate Free Plan"'));
+assert.ok(confirmSrc.includes('"Proceed to Payment"'));
+assert.ok(confirmSrc.includes('"Skip for Now"'));
 assert.ok(confirmSrc.includes("onPrimary={handleProceedToPayment}"));
 assert.ok(confirmSrc.includes("createCCAvenueCheckout("));
 assert.ok(confirmSrc.includes('navigation.navigate("CCAvenueCheckout"'));

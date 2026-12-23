@@ -51,8 +51,11 @@ const formatStamp = (d) =>
  * sender "OWNER") read "Owner"; the buyer's own messages — including opening
  * messages stored before senders were recorded — read "You".
  */
-export function enquirySenderLabel(sender) {
-  return String(sender || "").toUpperCase() === "OWNER" ? "Owner" : "You";
+export function enquirySenderLabel(sender, postedAs = "OWNER") {
+  if (String(sender || "").toUpperCase() === "OWNER") {
+    return String(postedAs || "").trim().toUpperCase() === "MEDIATOR" ? "Mediator" : "Owner";
+  }
+  return "You";
 }
 
 /**
@@ -75,6 +78,10 @@ export function toUiEnquiry(row) {
     propertyTitle: listing ? listing.title : "",
     propertyPrice: listing && listing.price_display ? listing.price_display : "",
     propertyLocation: listing ? [listing.locality, listing.city].filter(Boolean).join(", ") : "",
+    postedAs:
+      listing && String(listing.posted_as || "").trim().toUpperCase() === "MEDIATOR"
+        ? "MEDIATOR"
+        : "OWNER",
     lastMessage: row.last_message || row.message || "",
     messageCount: typeof row.message_count === "number" ? row.message_count : 0,
     lastMessageAt: lastAt ? lastAt.toISOString() : null,

@@ -39,8 +39,8 @@ function describeError(err) {
     return { label: "This is your listing", retry: false, own: true };
   }
   if (status === 404) {
-    // Listing not verified/available, or owner has no phone on record.
-    return { label: "Owner hasn't shared a number", retry: false };
+    // Listing not verified/available, or contact phone missing on listing.
+    return { label: "Contact number not available", retry: false };
   }
   if (status === 403 || (err && (err.kind === "denied" || err.kind === "role-unconfirmed"))) {
     return { label: "Switch to Buyer mode · Retry", retry: true };

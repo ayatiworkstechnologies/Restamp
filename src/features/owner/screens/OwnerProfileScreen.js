@@ -50,6 +50,8 @@ import EditProfileModal from "../../../shared/components/EditProfileModal.js";
 import DeleteAccountModal from "../../../shared/components/DeleteAccountModal.js";
 import { useEmailStatus } from "../../../shared/data/useEmailStatus.js";
 import { emailHeaderText } from "../../../shared/data/emailCore.js";
+import LocationCaptureModal from "../../location/LocationCaptureModal.js";
+import { formatShortUserLocation } from "../../../shared/api/userLocation.js";
 
 export default function OwnerProfileScreen({ navigation, route }) {
   const isDealerMode = route?.params?.mode === "dealer";
@@ -105,6 +107,7 @@ export default function OwnerProfileScreen({ navigation, route }) {
   const openDealerDetails = () =>
     navigation.navigate("DealerPurchasedLocations");
   const { plans: publishedOwnerPlans } = usePublishedOwnerPlans();
+  const [showLocationModal, setShowLocationModal] = useState(false);
   const handleManagePlan = () => (isDealerMode ? openDealerPlans() : openOwnerPlans());
   // Renew: an exhausted/expired plan goes straight to checkout for the same
   // plan; with posting credits still remaining, explain the restriction first.
@@ -144,7 +147,7 @@ export default function OwnerProfileScreen({ navigation, route }) {
       },
     });
   };
-  const { logout } = useAuth();
+  const { logout, savedLocation, saveUserLocation, removeUserLocation } = useAuth();
   // Server email state for the header (same hook as the buyer profile).
   const { status: emailStatus } = useEmailStatus();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
@@ -513,6 +516,23 @@ export default function OwnerProfileScreen({ navigation, route }) {
 
           <TouchableOpacity
             style={styles.menuRow}
+            onPress={() => setShowLocationModal(true)}
+            activeOpacity={0.7}
+          >
+            <View style={styles.menuLeft}>
+              <MapPin size={18} color="#334155" style={styles.menuIcon} />
+              <Text style={styles.menuLabel}>Saved Location</Text>
+            </View>
+            <View style={styles.badgeRow}>
+              <Text style={styles.langText} numberOfLines={1}>
+                {formatShortUserLocation(savedLocation) || "Set Location"}
+              </Text>
+              <ChevronRight size={16} color="#94A3B8" />
+            </View>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuRow}
             onPress={() => navigation.navigate("Notifications")}
             activeOpacity={0.7}
           >
@@ -657,6 +677,18 @@ export default function OwnerProfileScreen({ navigation, route }) {
         onManageEmail={() => {
           setShowDeleteAccountModal(false);
           navigation.navigate("EmailSettings");
+        }}
+      />
+
+      <LocationCaptureModal
+        visible={showLocationModal}
+        initialLocation={savedLocation}
+        onClose={() => setShowLocationModal(false)}
+        onSave={async (payload) => {
+          await saveUserLocation(payload);
+        }}
+        onRemove={async () => {
+          await removeUserLocation();
         }}
       />
     </SafeAreaView>

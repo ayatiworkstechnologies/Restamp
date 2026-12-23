@@ -10,7 +10,7 @@ export const ACCOUNT_DELETION_DELETED_ITEMS = [
   "Profile details (name, email address, mobile number, and linked Google sign-in — both email and mobile number are released immediately)",
   "Active sessions, refresh tokens, and push notification device tokens",
   "Property drafts, saved/viewed lists, and unpublished/active listings with photos & coordinates",
-  "Active subscriptions and Dealer PIN/area access (immediately cancelled/revoked)",
+  "Active subscriptions and access entitlements (immediately cancelled/revoked)",
 ];
 
 export const ACCOUNT_DELETION_RETAINED_ITEMS = [

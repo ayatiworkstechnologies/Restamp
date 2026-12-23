@@ -26,6 +26,7 @@ import ActiveMembershipsScreen from "../../features/buyer/screens/ActiveMembersh
 import OwnerNavigator from "../../features/owner/navigation/OwnerNavigator.js";
 import DealerNavigator from "../../features/dealer/navigation/DealerNavigator.js";
 import DealerPurchasedLocationsScreen from "../../features/dealer/screens/DealerPurchasedLocationsScreen.js";
+import DealerUnavailableScreen from "../../features/dealer/screens/DealerUnavailableScreen.js";
 import PaymentHistoryScreen from "../../features/owner/screens/PaymentHistoryScreen.js";
 import OwnerPlanConfirmScreen from "../../features/owner/screens/OwnerPlanConfirmScreen.js";
 import OwnerPaymentSuccessScreen from "../../features/owner/screens/OwnerPaymentSuccessScreen.js";
@@ -44,7 +45,7 @@ import AgentLeadDetailScreen from "../../features/dealerArea/screens/DealerAreaL
 import AgentEarningsScreen from "../../features/dealerArea/screens/DealerAreaEarningsScreen.js";
 import LoginScreen from "../../features/auth/screens/LoginScreen.js";
 import SwitchAccountScreen from "../../features/auth/screens/SwitchAccountScreen.js";
-import { AGENT_MODULE_ENABLED } from "../constants/features.js";
+import { AGENT_MODULE_ENABLED, DEALER_ENABLED } from "../constants/features.js";
 import { navigationRef } from "./navRef.js";
 import { useNotificationSessionSync } from "../data/useNotifications.js";
 import { usePushNotificationSync } from "../data/usePushNotifications.js";
@@ -383,8 +384,14 @@ export default function AppNavigator() {
         <Stack.Screen name="CCAvenueCheckout" component={GuardedCCAvenueCheckout} />
         <Stack.Screen name="CCAvenueResult" component={GuardedCCAvenueResult} />
         <Stack.Screen name="OwnerNavigator" component={GuardedOwnerNavigator} />
-        <Stack.Screen name="DealerNavigator" component={GuardedDealerNavigator} />
-        <Stack.Screen name="DealerPurchasedLocations" component={GuardedDealerPurchasedLocations} />
+        <Stack.Screen
+          name="DealerNavigator"
+          component={DEALER_ENABLED ? GuardedDealerNavigator : DealerUnavailableScreen}
+        />
+        <Stack.Screen
+          name="DealerPurchasedLocations"
+          component={DEALER_ENABLED ? GuardedDealerPurchasedLocations : DealerUnavailableScreen}
+        />
         <Stack.Screen name="OwnerPublishSuccess" component={GuardedOwnerPublishSuccess} />
         <Stack.Screen name="OwnerLeadDetail" component={GuardedOwnerLeadDetail} />
         <Stack.Screen name="OwnerPropertyLeads" component={GuardedOwnerPropertyLeads} />

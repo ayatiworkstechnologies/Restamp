@@ -143,7 +143,7 @@ export default function ActiveMembershipsScreen({ navigation }) {
                   <View style={styles.metaItem}>
                     <ShieldCheck size={13} color="#16A34A" style={{ marginRight: 4 }} />
                     <Text style={styles.metaItemText}>
-                      0% Brokerage • Direct Inquiries Active
+                      0% Restamp Platform Fee • Inquiries Active
                     </Text>
                   </View>
                   <Text style={styles.metaItemRef}>
@@ -238,9 +238,9 @@ export default function ActiveMembershipsScreen({ navigation }) {
                 </Text>
               </View>
               <View style={styles.ticketDetailRow}>
-                <Text style={styles.ticketDetailLabel}>Brokerage:</Text>
+                <Text style={styles.ticketDetailLabel}>Platform Fee:</Text>
                 <Text style={[styles.ticketDetailValue, { color: "#16A34A" }]}>
-                  0% Zero Commission
+                  0% Restamp Commission
                 </Text>
               </View>
               <View style={styles.ticketDetailRow}>
@@ -280,7 +280,7 @@ export default function ActiveMembershipsScreen({ navigation }) {
                 <Crown size={16} color="#D97706" style={{ marginRight: 10 }} />
                 <View>
                   <Text style={styles.addOtherTitle}>Add Owner Membership</Text>
-                  <Text style={styles.addOtherSub}>Post your properties with 0% brokerage</Text>
+                  <Text style={styles.addOtherSub}>Post properties with 0% Restamp commission</Text>
                 </View>
               </View>
               <ArrowRight size={16} color="#D97706" />

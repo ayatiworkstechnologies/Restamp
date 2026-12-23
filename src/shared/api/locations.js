@@ -4,9 +4,26 @@
  */
 import { apiGet } from "./client.js";
 
+let cachedStates = null;
+const cachedDistrictsByState = new Map();
+
 export async function fetchIndianStates() {
+  if (cachedStates) return cachedStates;
   const data = await apiGet("/locations/states");
-  return Array.isArray(data?.items) ? data.items : [];
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (items.length > 0) cachedStates = items;
+  return items;
+}
+
+export async function fetchSearchSuggestions({ q, deal, state, district, limit = 8 } = {}) {
+  const cleaned = String(q || "").trim();
+  if (cleaned.length < 2) return [];
+  const params = { q: cleaned, limit };
+  if (deal) params.deal = deal;
+  if (state && String(state).trim()) params.state = String(state).trim();
+  if (district && String(district).trim()) params.district = String(district).trim();
+  const data = await apiGet("/buyer/search/suggestions", params);
+  return Array.isArray(data?.suggestions) ? data.suggestions : [];
 }
 
 export async function fetchDiscoveryOptions({ state, district, city } = {}) {
@@ -35,12 +52,23 @@ export async function searchIndianStates(q) {
   return Array.isArray(data?.items) ? data.items : [];
 }
 
-export async function searchDistricts(stateId, q) {
-  if (!stateId) return [];
-  const params = { state_id: stateId };
-  if (q && String(q).trim()) params.q = String(q).trim();
+export async function searchDistricts(stateId, q, { state, limit = 100 } = {}) {
+  if (!stateId && !(state && String(state).trim())) return [];
+  const cacheKey = stateId ? `id:${stateId}` : `name:${String(state).trim().toLowerCase()}`;
+  const qNorm = String(q || "").trim().toLowerCase();
+  if (!qNorm && cachedDistrictsByState.has(cacheKey)) {
+    return cachedDistrictsByState.get(cacheKey).slice(0, limit);
+  }
+  const params = { limit: qNorm ? limit : 200 };
+  if (stateId) params.state_id = stateId;
+  else if (state) params.state = String(state).trim();
+  if (qNorm) params.q = String(q).trim();
   const data = await apiGet("/locations/districts", params);
-  return Array.isArray(data?.items) ? data.items : [];
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (!qNorm && items.length > 0) {
+    cachedDistrictsByState.set(cacheKey, items);
+  }
+  return items.slice(0, limit);
 }
 
 export async function searchLocalities(districtId, q) {

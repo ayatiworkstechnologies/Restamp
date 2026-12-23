@@ -125,6 +125,8 @@ export function selectOwnerScopedProperties(localList, ownerUserId) {
  * @param {object} [opts]
  * @returns {{ mode: "buyer"|"owner"|"dealer"|"agent", route: string, initialState?: object }}
  */
+import { DEALER_ENABLED } from "../../shared/constants/features.js";
+
 export function resolveRestoredHomePlan(user, visitedRoles) {
   const role = String(user?.role || "").trim().toUpperCase();
   const hasExplicitRoles = Array.isArray(user?.available_roles);
@@ -133,6 +135,16 @@ export function resolveRestoredHomePlan(user, visitedRoles) {
   if (hasExplicitRoles && avail.length === 0) {
     const pending = String(user?.pending_role || role || "BUYER").trim().toUpperCase();
     if (pending === "BROKER" || pending === "DEALER") {
+      if (!DEALER_ENABLED) {
+        return {
+          mode: "dealer",
+          route: "DealerNavigator",
+          initialState: {
+            index: 0,
+            routes: [{ name: "DealerNavigator" }],
+          },
+        };
+      }
       return {
         mode: "dealer",
         route: "RolePlans",
@@ -163,6 +175,16 @@ export function resolveRestoredHomePlan(user, visitedRoles) {
   }
 
   if (role === "BROKER") {
+    if (!DEALER_ENABLED) {
+      return {
+        mode: "dealer",
+        route: "DealerNavigator",
+        initialState: {
+          index: 0,
+          routes: [{ name: "DealerNavigator" }],
+        },
+      };
+    }
     const isReturning = hasExplicitRoles
       ? avail.includes("BROKER")
       : visitedRoles === undefined || visitedRoles?.BROKER === true;

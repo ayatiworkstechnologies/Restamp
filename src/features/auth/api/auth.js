@@ -72,6 +72,20 @@ export async function completeRegistration({ displayName, email, phone, role }) 
   return apiPost("/auth/complete-registration", payload);
 }
 
+export async function completeEmailRegistration({
+  registrationToken,
+  displayName,
+  phone,
+  role,
+}) {
+  return apiPost("/auth/email/complete-registration", {
+    registration_token: registrationToken,
+    display_name: displayName,
+    phone,
+    role,
+  });
+}
+
 export async function requestAuthenticatedAccountDeletion({ channel = "EMAIL" } = {}) {
   return apiPost("/auth/delete-account/request", { channel });
 }

@@ -49,8 +49,15 @@ import {
   Info,
   Car,
   Clock,
+  Lock,
+  Users,
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
+import {
+  formatPostedByBadge,
+  POSTED_AS_OPTIONS,
+} from "../../../shared/utils/propertyClassification.js";
+import { PostedAsBadge } from "../../../shared/components/PostedAsBadge.js";
 import { useOwner } from "../context/OwnerContext.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import { createOwnerListing, updateOwnerListing, buildUpdatePayload, resolveEditingListingId, resolveAddPropertyMode, toEditForm, headerExitAction, isValidIndianPincode, INDIAN_PINCODE_ERROR, isValidOwnerEmail, OWNER_EMAIL_ERROR, freshAddParams, fetchOwnerListing, submitListing, isLocalPhotoUri, uploadListingPhoto, createDraft, updateDraft, fetchDraft, deleteDraft, syncIdSetWithPhotos, pendingLocalPhotos, MAX_AREA_SQFT, MAX_TOTAL_FLOORS, MAX_PRICE_RUPEES, parseOwnerNumeric, isValidOwnerPhone, orderPhotosWithCoverFirst, normalizeUploadFile, completeListingPhotos, isPhotosIncompleteError, photosExpectedFor, formatBhkChip } from "../api/owner.js";
@@ -284,6 +291,11 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const photoSeqRef = useRef(0);
+  // Persisted { id, url } results keyed by local photo.id across edit retries
+  // so previously uploaded photos are never lost before React state flushes.
+  const editUploadedByIdRef = useRef({});
+  const removedRemoteMediaIdsRef = useRef([]);
+  const replacedRemoteMediaIdsRef = useRef([]);
   // Server submit failure message shown inline on Review (never navigates away).
   const [submitError, setSubmitError] = useState(null);
   // Persistent server drafts (listing_drafts): exactly ONE authoritative
@@ -310,6 +322,9 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   const [uploadError, setUploadError] = useState(null);
 
   // Step 1: Basic Details
+  const [postedAs, setPostedAs] = useState(
+    route?.params?.editingProperty?.postedAs || ""
+  ); // "" | "OWNER" | "MEDIATOR"
   const [lookingTo, setLookingTo] = useState(
     route?.params?.editingProperty?.lookingTo ||
       (route?.params?.editingProperty?.purpose === "Sell" || route?.params?.editingProperty?.purpose === "Resale"
@@ -602,7 +617,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   // ---- Persistent server drafts (single authoritative system) ----
   // Snapshot key order is fixed so JSON comparison is a reliable dirty check.
   const collectFormSnapshot = () => ({
-    lookingTo, category, propertyType, bhk, phoneNumber, email,
+    postedAs, lookingTo, category, propertyType, bhk, phoneNumber, email,
     state: stateName, stateCode, city, district, locality, pincode, subLocality, apartmentSociety,
     houseNo, landmark, bedrooms, bathrooms, balconies, carpetArea,
     builtUpArea, superBuiltUpArea, totalFloors, floorOn, duplex,
@@ -621,7 +636,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   });
 
   const FORM_DEFAULTS = {
-    lookingTo: "Rent", category: "Residential", propertyType: "",
+    postedAs: "", lookingTo: "Rent", category: "Residential", propertyType: "",
     bhk: "", phoneNumber: "", email: "", state: "", stateCode: "", city: "",
     district: "", locality: "", pincode: "", subLocality: "",
     apartmentSociety: "", houseNo: "", landmark: "", bedrooms: "",
@@ -663,6 +678,10 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         // Drafts may hold no / partial / complete location; only a valid
         // coordinate pair is restored, anything else restores as "not set".
         merged.propertyLocation = normalizeLocation(d.propertyLocation);
+      } else if (key === "postedAs") {
+        const rawPostedAs = String(d.postedAs ?? d.posted_as ?? "").trim().toUpperCase();
+        merged.postedAs =
+          rawPostedAs === "OWNER" || rawPostedAs === "MEDIATOR" ? rawPostedAs : "";
       } else if (key === "propertyType") {
         const rawType = d.propertyType;
         if (rawType === "Home" || rawType === "Villa") {
@@ -678,6 +697,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   };
 
   const hydrateForm = (snapshot) => {
+    setPostedAs(snapshot.postedAs || "");
     setLookingTo(snapshot.lookingTo);
     setCategory(snapshot.category);
     setPropertyType(snapshot.propertyType);
@@ -768,6 +788,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   // Mirrors hydrateForm field-for-field; currentStep is left untouched so
   // resubmit-into-step flows (initialStep) keep working.
   const applyEditForm = (form) => {
+    setPostedAs(form.postedAs || "OWNER");
     setLookingTo(form.lookingTo);
     setCategory(form.category);
     setPropertyType(form.propertyType);
@@ -837,6 +858,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   // Build the Edit-dirty baseline in collectFormSnapshot() key order/shape
   // (photo entries client-metadata-stripped in identical key order).
   const editSnapshotOf = (form, step) => ({
+    postedAs: form.postedAs || "OWNER",
     lookingTo: form.lookingTo, category: form.category,
     propertyType: form.propertyType, bhk: form.bhk,
     phoneNumber: form.phoneNumber, email: form.email,
@@ -883,6 +905,9 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   // is ever wiped (this is why there is deliberately no blanket tabPress
   // reset, which could not tell a finished edit from one paused mid-way).
   const exitToProperties = () => {
+    editUploadedByIdRef.current = {};
+    removedRemoteMediaIdsRef.current = [];
+    replacedRemoteMediaIdsRef.current = [];
     navigation.setParams(freshAddParams());
     navigation.navigate("OwnerNavigator", { screen: "Properties" });
   };
@@ -891,6 +916,9 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   // draft/upload state so the bottom "+" or other New Property CTAs never
   // reopen an exited draft.
   const exitToDashboard = () => {
+    editUploadedByIdRef.current = {};
+    removedRemoteMediaIdsRef.current = [];
+    replacedRemoteMediaIdsRef.current = [];
     setDraftId(null);
     setLastSavedSnapshot(null);
     setPendingListingId(null);
@@ -925,7 +953,12 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   // save fully succeeded (caller navigates away); upload failures stay on
   // Review with retry state (same rule as Add).
   const handleUpdateProperty = async (serverId, newProperty, pin, coverPhotoObj) => {
-    const payload = buildUpdatePayload(newProperty);
+    // Check pending local uploads FIRST: when new photos still need uploading,
+    // omit media end-state from the initial PATCH so existing DB photos are
+    // NEVER deleted before every new upload has succeeded.
+    const uploads = orderedUploadsFor(pendingLocalPhotos(photosList, uploadedOkIds), coverPhotoObj);
+    const hasDeferredMedia = uploads.length > 0;
+    const payload = buildUpdatePayload(newProperty, { omitMediaEndState: hasDeferredMedia });
     const updated = await updateOwnerListing(serverId, payload);
     if (updated?.listing_id === undefined || updated?.listing_id === null) {
       throw new Error("Server did not return the updated listing.");
@@ -933,13 +966,16 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     // Upload newly picked device files (cover first), capturing server URLs
     // so the final order/cover PATCH below references real gallery rows.
     // Already-uploaded and remote photos are never re-uploaded.
-    const uploads = orderedUploadsFor(pendingLocalPhotos(photosList, uploadedOkIds), coverPhotoObj);
     let uploadedById = {};
     if (uploads.length > 0) {
       const { failures, uploadedById: uploaded } = await uploadPickedPhotos(serverId, uploads, {
         isRetry: Boolean(pendingListingId),
+        isEdit: true,
       });
       uploadedById = uploaded;
+      Object.entries(uploaded).forEach(([pid, res]) => {
+        if (res && res.url) editUploadedByIdRef.current[pid] = res;
+      });
       const failedIds = failures.map((f) => f.photo?.id).filter(Boolean);
       const okIds = uploads.map((p) => p.id).filter((id) => !failedIds.includes(id));
       setUploadedOkIds((prev) => Array.from(new Set([...prev, ...okIds])));
@@ -953,17 +989,27 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         return false;
       }
       // Final order/cover reconciliation now that every photo is server-side.
+      // Includes surviving remote photos, newly uploaded photos, and any
+      // photo uploaded in an earlier retry pass.
+      const persistedMap = { ...editUploadedByIdRef.current, ...uploadedById };
       const mergedList = photosList.map((p) =>
-        uploadedById[p.id] ? { ...p, url: uploadedById[p.id].url } : p
+        persistedMap[p.id] ? { ...p, url: persistedMap[p.id].url } : p
       );
       const endState = orderPhotosWithCoverFirst(mergedList, coverPhotoObj)
         .filter((p) => p && typeof p.url === "string" && p.url.startsWith("http"))
         .map((p) => ({ url: p.url, category: p.category || null }));
-      await updateOwnerListing(serverId, { photos: endState, photos_expected: endState.length || undefined });
+      if (endState.length !== mergedList.length && mergedList.some((p) => isLocalPhotoUri(p.url) && !persistedMap[p.id])) {
+        failUploadsStayOnReview(serverId, [{ photo: null, message: "Some photos could not be verified after upload." }]);
+        return false;
+      }
+      await updateOwnerListing(serverId, {
+        photos: endState,
+        images: endState.map((p) => p.url),
+        photos_expected: endState.length || undefined,
+      });
     }
-    // The PATCH above declared the gallery size (photos_expected): confirm
-    // it now so the listing is not left waiting on photos.
-    if (payload.photos_expected) {
+    // Confirm the declared gallery size so the listing is not left waiting on photos.
+    if (hasDeferredMedia || payload.photos_expected) {
       const confirmed = await confirmPhotosOrStay(serverId, { isRetry: Boolean(pendingListingId) });
       if (!confirmed) return false;
     }
@@ -985,7 +1031,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         "Your changes were saved. Set the property's exact map location, then save again to resubmit it for review."
       );
       setLocationPickerOpen(true);
-      return;
+      return false;
     }
     if (fresh && fresh.verification_status === "REJECTED") {
       try {
@@ -997,6 +1043,9 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         );
       }
     }
+    editUploadedByIdRef.current = {};
+    removedRemoteMediaIdsRef.current = [];
+    replacedRemoteMediaIdsRef.current = [];
     setPendingListingId(null);
     setFailedUploadIds([]);
     setUploadedOkIds([]);
@@ -1183,6 +1232,11 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
 
   const handleRemovePhoto = (id) => {
     const removed = photosList.find((p) => p.id === id);
+    if (removed && removed.mediaId && Number.isInteger(removed.mediaId) && removed.mediaId > 0) {
+      if (!removedRemoteMediaIdsRef.current.includes(removed.mediaId)) {
+        removedRemoteMediaIdsRef.current.push(removed.mediaId);
+      }
+    }
     if (removed && removed.url) {
       cleanupManagedPhotoUri(removed.url, { fs: getNativePhotoFs() });
     }
@@ -1232,6 +1286,9 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     const newErrors = {};
 
     if (step === 1) {
+      if (!isEditing && postedAs !== "OWNER" && postedAs !== "MEDIATOR") {
+        newErrors.postedAs = "Please select whether you are posting as Owner or Mediator";
+      }
       if (!isValidOwnerPhone(phoneNumber)) {
         newErrors.phoneNumber = "Please enter a valid 10-digit Indian mobile number (or +country code)";
       }
@@ -1400,11 +1457,17 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
   // so it lands on order_index 0). If any upload fails we stay on Review
   // with the real listing_id retained for retry — never a duplicate listing,
   // never fake success.
-  const uploadPickedPhotos = async (listingId, photos, { isRetry = false } = {}) => {
+  const uploadPickedPhotos = async (listingId, photos, { isRetry = false, isEdit = false } = {}) => {
     const failures = [];
     const uploadedById = {};
     const recoveredUriById = {};
     const nativeFs = getNativePhotoFs();
+    const replacedSet = new Set(replacedRemoteMediaIdsRef.current);
+    const availableReplaceIds = isEdit
+      ? removedRemoteMediaIdsRef.current.filter((rid) => !replacedSet.has(rid))
+      : [];
+    const survivingRemoteCount = photosList.filter((p) => p && p.mediaId && !isLocalPhotoUri(p.url)).length;
+    let serverPhotoCount = survivingRemoteCount + Object.keys(editUploadedByIdRef.current).length + availableReplaceIds.length;
     for (const photo of photos) {
       let uploadUri = photo.url;
       let uploadSize = photo.fileSize;
@@ -1459,6 +1522,10 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             uri: describePhotoUri(uploadUri),
           });
         }
+        const replaceMediaId =
+          isEdit && serverPhotoCount >= 20 && availableReplaceIds.length > 0
+            ? availableReplaceIds[0]
+            : null;
         // Local validation errors (unsupported format, oversize, missing file)
         // surface here with readable messages and count as upload failures.
         const saved = await uploadListingPhoto(listingId, {
@@ -1470,9 +1537,17 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
           // Same key on every retry: a retry after a lost response returns
           // the stored photo instead of saving a duplicate.
           clientUploadId: photo.id,
+          replaceMediaId,
           retryDiagnostics: isRetry,
         });
         if (saved && saved.url) {
+          if (replaceMediaId !== null) {
+            availableReplaceIds.shift();
+            replacedSet.add(replaceMediaId);
+            replacedRemoteMediaIdsRef.current.push(replaceMediaId);
+          } else {
+            serverPhotoCount += 1;
+          }
           uploadedById[photo.id] = saved;
           cleanupManagedPhotoUri(uploadUri, { fs: nativeFs });
         } else {
@@ -1719,7 +1794,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       try {
         normalizeUploadFile({ uri: p.url, name: p.fileName, type: p.mimeType, size: p.fileSize });
       } catch (photoErr) {
-        const msg = photoErr?.message || "Please choose valid JPG, PNG, or WebP photos under 10 MB.";
+        const msg = photoErr?.message || "Please choose valid JPG, PNG, or WebP photos (1 MB or smaller).";
         if (isRetryAttempt) retryLocalError("normalizeUploadFile", msg, { photoId: p.id });
         setErrors((prev) => ({ ...prev, photos: msg }));
         setSubmitError(msg);
@@ -1738,6 +1813,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
 
     const isSaleType = lookingTo === "Resale" || lookingTo === "New";
     const newProperty = {
+      postedAs: postedAs === "MEDIATOR" ? "MEDIATOR" : "OWNER",
       title: calculatedTitle,
       purpose: lookingTo === "Resale" ? "Resale" : lookingTo === "New" ? "New" : lookingTo,
       lookingTo,
@@ -1835,7 +1911,11 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       // no draft is deleted (drafts are Add-mode only).
       if (isEditing && editingListingId) {
         try {
-          await handleUpdateProperty(editingListingId, newProperty, pin, coverPhotoObj);
+          const updateOk = await handleUpdateProperty(editingListingId, newProperty, pin, coverPhotoObj);
+          if (!updateOk) {
+            // Stay on Review with retry state intact; never treat a failed upload/confirm as saved.
+            return;
+          }
         } catch (err) {
           console.warn("[OwnerAddProperty] Backend update failed:", err?.message);
           let message = "Could not save your changes. Please check your connection and try again.";
@@ -2169,6 +2249,67 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               Select whether you are listing a new property, rent, resale or lease and your property type.
             </Text>
 
+            {/* Section: Who are you posting this property as? */}
+            <Text style={styles.fieldHeading}>
+              Who are you posting this property as?{!isEditing ? " *" : ""}
+            </Text>
+            {isEditing ? (
+              <View style={styles.postedAsLockedBox}>
+                <PostedAsBadge postedAs={postedAs || "OWNER"} />
+                <View style={styles.postedAsLockedMeta}>
+                  <Lock size={13} color="#64748B" />
+                  <Text style={styles.postedAsLockedText}>Locked after creation</Text>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.postedAsGroup}>
+                {POSTED_AS_OPTIONS.map((opt) => {
+                  const selected = postedAs === opt.value;
+                  return (
+                    <TouchableOpacity
+                      key={opt.value}
+                      activeOpacity={0.85}
+                      style={[
+                        styles.postedAsCard,
+                        selected && styles.postedAsCardActive,
+                        !selected && errors.postedAs && styles.postedAsCardError,
+                      ]}
+                      onPress={() => {
+                        setPostedAs(opt.value);
+                        if (errors.postedAs) {
+                          setErrors((prev) => ({ ...prev, postedAs: undefined }));
+                        }
+                      }}
+                    >
+                      <View
+                        style={[
+                          styles.postedAsIconBox,
+                          selected
+                            ? styles.postedAsIconBoxActive
+                            : opt.value === "MEDIATOR"
+                            ? styles.postedAsIconBoxMediator
+                            : styles.postedAsIconBoxOwner,
+                        ]}
+                      >
+                        {opt.value === "MEDIATOR" ? (
+                          <Users size={18} color={selected ? "#FFFFFF" : "#B45309"} />
+                        ) : (
+                          <ShieldCheck size={18} color={selected ? "#FFFFFF" : "#047857"} />
+                        )}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.postedAsTitle}>{opt.title}</Text>
+                        <Text style={styles.postedAsDesc}>{opt.description}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+                {errors.postedAs && (
+                  <Text style={styles.errorInlineText}>{errors.postedAs}</Text>
+                )}
+              </View>
+            )}
+
             {/* Section: You're looking to? */}
             <Text style={styles.fieldHeading}>You're looking to?</Text>
             <View style={styles.underlineTabRow}>
@@ -2277,7 +2418,11 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
               placeholder="e.g. +91 98401 23456"
               keyboardType="phone-pad"
               error={errors.phoneNumber}
-              helperText="Verified buyers/tenants will reach you on this number."
+              helperText={
+                postedAs === "MEDIATOR"
+                  ? "Verified buyers/tenants will reach you on this property contact number."
+                  : "Verified buyers/tenants will reach you on this number."
+              }
             />
 
             <FormInput
@@ -3312,6 +3457,10 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             {/* SECTION 1: OVERVIEW */}
             <View style={styles.buyerCard}>
               <Text style={styles.buyerCardTitle}>Overview</Text>
+              <View style={styles.keyValueRow}>
+                <Text style={styles.keyText}>Posted As</Text>
+                <Text style={styles.valText}>{formatPostedByBadge(postedAs || "OWNER")}</Text>
+              </View>
               {lookingTo === "Resale" || lookingTo === "New" ? (
                 <>
                   <View style={styles.keyValueRow}>
@@ -4128,6 +4277,77 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFBEB",
     paddingVertical: 12,
     paddingHorizontal: 14,
+  },
+  postedAsGroup: {
+    gap: 10,
+    marginBottom: 14,
+  },
+  postedAsCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    backgroundColor: "#FFFFFF",
+    padding: 12,
+  },
+  postedAsCardActive: {
+    borderColor: COLORS.primary,
+    backgroundColor: "#EFF6FF",
+  },
+  postedAsCardError: {
+    borderColor: "#FCA5A5",
+  },
+  postedAsIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  postedAsIconBoxActive: {
+    backgroundColor: COLORS.primary,
+  },
+  postedAsIconBoxOwner: {
+    backgroundColor: "#ECFDF5",
+  },
+  postedAsIconBoxMediator: {
+    backgroundColor: "#FFFBEB",
+  },
+  postedAsTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  postedAsDesc: {
+    fontSize: 12,
+    color: "#475569",
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  postedAsLockedBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    backgroundColor: "#F8FAFC",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  postedAsLockedMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  postedAsLockedText: {
+    fontSize: 12,
+    color: "#64748B",
+    fontWeight: "500",
   },
   listingStatusInfoValue: {
     fontSize: 14,

@@ -176,9 +176,11 @@ export default function OwnerPropertiesScreen({ route, navigation, headerAccesso
       form.lookingTo ||
       (tx === "RENT" ? "Rent" : tx === "LEASE" ? "Lease" : tx === "RESALE" ? "Resale" : "New");
     const rent = Number(form.monthlyRent);
+    const rawPostedAs = String(form.postedAs ?? form.posted_as ?? "").trim().toUpperCase();
     return {
       id: `draft-${draft.id}`,
       draftId: draft.id,
+      postedAs: rawPostedAs === "OWNER" || rawPostedAs === "MEDIATOR" ? rawPostedAs : undefined,
       title: draft.title || "Untitled Draft",
       purpose,
       status: "draft",

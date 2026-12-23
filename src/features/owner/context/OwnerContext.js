@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState, useMemo, useRef } from "react";
+import { DEALER_ENABLED } from "../../../shared/constants/features.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import { shouldResetAccountScope, selectOwnerScopedProperties } from "../../auth/session.js";
 import {
@@ -8,12 +9,11 @@ import {
   fetchCapabilities,
 } from "../../../shared/api/ownerPlans.js";
 import { DEALER_PLANS_LIST } from "../../dealer/data/dealerPlans.js";
-import { OWNER_PLANS_LIST } from "../data/ownerPlans.js";
 import { isIsoExpired } from "../utils/profilePlans.js";
 
 // Server owner plan -> the subscription shape the Owner screens use.
 function subscriptionFromServer(server) {
-  const local = [...OWNER_PLANS_LIST, ...DEALER_PLANS_LIST].find(
+  const local = DEALER_PLANS_LIST.find(
     (p) => p.id === server.plan_id || p.code === server.plan_code
   );
   const serverPaise = server.total_price_paise ?? server.price_paise;
@@ -30,7 +30,7 @@ function subscriptionFromServer(server) {
     code: server.plan_code || server.plan_id,
     name: server.name,
     planName: server.name,
-    validity: `${server.duration_days} Days`,
+    validity: server.duration_days ? `${server.duration_days} Days` : "No expiry",
     daysRemaining,
     listingLimit: server.listing_limit == null ? Infinity : server.listing_limit,
     // Dealer plans: the chosen Sales Hub areas; trial = Sales Hub only.
@@ -222,27 +222,34 @@ export function OwnerProvider({ children }) {
         setOwnerPlanStatus("error");
       });
 
-    fetchBrokerPlanStrict()
-      .then((server) => {
-        if (!alive) return;
-        setDealerSubscription(server ? subscriptionFromServer(server) : null);
-        setDealerPlanStatus("ready");
-      })
-      .catch(() => {
-        if (!alive) return;
-        setDealerPlanStatus("error");
-      });
+    if (DEALER_ENABLED) {
+      fetchBrokerPlanStrict()
+        .then((server) => {
+          if (!alive) return;
+          setDealerSubscription(server ? subscriptionFromServer(server) : null);
+          setDealerPlanStatus("ready");
+        })
+        .catch(() => {
+          if (!alive) return;
+          setDealerPlanStatus("error");
+        });
 
-    fetchDealerPurchasedLocations()
-      .then((resp) => {
-        if (!alive) return;
-        setDealerPurchased(resp);
-        setDealerPurchasedStatus("ready");
-      })
-      .catch(() => {
-        if (!alive) return;
-        setDealerPurchasedStatus("error");
-      });
+      fetchDealerPurchasedLocations()
+        .then((resp) => {
+          if (!alive) return;
+          setDealerPurchased(resp);
+          setDealerPurchasedStatus("ready");
+        })
+        .catch(() => {
+          if (!alive) return;
+          setDealerPurchasedStatus("error");
+        });
+    } else {
+      setDealerSubscription(null);
+      setDealerPlanStatus("ready");
+      setDealerPurchased(null);
+      setDealerPurchasedStatus("ready");
+    }
 
     fetchCapabilities().then((caps) => {
       if (alive) setCapabilities(caps);

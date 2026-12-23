@@ -36,93 +36,76 @@ import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import PropertyDetailModal from "../components/PropertyDetailModal.js";
 import { useViewNumber, ViewNumberSheet } from "../components/PropertySearchCard.js";
 import SafeImage from "../../../shared/components/SafeImage.js";
+import { PostedAsBadge } from "../../../shared/components/PostedAsBadge.js";
 import { localityCountLabel } from "../utils/exploreLocality.js";
 
-// Descriptive neighborhood guide for Chennai localities (shown with the
+// Descriptive neighborhood guide across India (shown with the
 // "indicative, not live market data" note). No listing counts, prices,
 // growth or yield figures live here: the only number shown comes from the
-// backend (the selected locality's verified listing total).
+// backend (the selected location's verified listing total).
 const LOCALITY_DATA = [
   {
-    id: "loc-anna",
-    name: "Anna Nagar",
-    region: "Prime Central",
-    metro: "Green Line (3 Stations)",
-    vibe: "Upscale residential hub with wide avenues, premier schools, boutique dining, and rapid metro access.",
-    image: "https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?auto=format&fit=crop&w=600&q=80",
-    highlights: ["Shanthi Colony", "Tower Park", "2nd Avenue Hub"],
-  },
-  {
-    id: "loc-omr",
-    name: "OMR",
-    region: "IT Expressway",
-    metro: "Phase 2 Metro Corridor",
-    vibe: "Chennai's premier tech corridor hosting Fortune 500 tech parks, gated communities, and high rental yields.",
+    id: "loc-bengaluru",
+    name: "Bengaluru",
+    region: "Tech Corridors",
+    metro: "Namma Metro Network",
+    vibe: "India's Silicon Valley offering gated communities, independent homes, and thriving residential hubs.",
     image: "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=600&q=80",
-    highlights: ["TIDEL Park", "Sholinganallur", "Siruseri SIPCOT"],
+    highlights: ["Whitefield", "Indiranagar", "HSR Layout"],
   },
   {
-    id: "loc-ecr",
-    name: "ECR",
-    region: "Coastal Beachfront",
-    metro: "Scenic Highway & Sea-Link",
-    vibe: "Prestigious coastal stretch famous for luxury sea-facing villas, private beach resorts, and tranquil living.",
-    image: "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=600&q=80",
-    highlights: ["Neelankarai Beach", "Palavakkam", "Akkarai Enclaves"],
-  },
-  {
-    id: "loc-adyar",
-    name: "Adyar",
-    region: "Prime Central",
-    metro: "Corridor 3 Metro",
-    vibe: "Historic, heritage-rich luxury enclave bordered by the Adyar river and coastline, home to elite educational institutions.",
-    image: "https://images.unsplash.com/photo-1613977257363-707ba9348227?auto=format&fit=crop&w=600&q=80",
-    highlights: ["Gandhi Nagar", "Kasturibai Nagar", "Besant Ave"],
-  },
-  {
-    id: "loc-velachery",
-    name: "Velachery",
-    region: "IT Expressway",
-    metro: "MRTS & Inner Ring Metro",
-    vibe: "Vibrant residential and commercial hotspot connecting South Chennai with OMR, packed with malls and transit hubs.",
+    id: "loc-mumbai",
+    name: "Mumbai",
+    region: "Prime Metro",
+    metro: "Western & Harbour Lines",
+    vibe: "High-value sea-facing apartments, luxury residences, and commercial landmarks across Mumbai Metropolitan.",
     image: "https://images.unsplash.com/photo-1512917774080-9991f1c4c750?auto=format&fit=crop&w=600&q=80",
-    highlights: ["Phoenix Marketcity", "100ft Bypass Rd", "Vijayanagar"],
+    highlights: ["Bandra West", "Powai", "Worli"],
   },
   {
-    id: "loc-tnagar",
-    name: "T. Nagar",
-    region: "Prime Central",
-    metro: "Blue Line Metro",
-    vibe: "Chennai's retail heartbeat offering prime luxury flats, commercial headquarters, and central connectivity.",
+    id: "loc-hyderabad",
+    name: "Hyderabad",
+    region: "Tech Corridors",
+    metro: "Hyderabad Metro Rail",
+    vibe: "Fast-growing villa communities, spacious flats, and IT corridors across Western and Central Hyderabad.",
     image: "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=600&q=80",
-    highlights: ["GN Chetty Rd", "Panagal Park", "Pondy Bazaar"],
+    highlights: ["Gachibowli", "Jubilee Hills", "HITEC City"],
   },
   {
-    id: "loc-guindy",
-    name: "Guindy",
-    region: "Suburban Hubs",
-    metro: "Multi-Modal Blue Line",
-    vibe: "Strategic corporate nexus bridging the airport with central business hubs, surrounded by national parks.",
-    image: "https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=600&q=80",
-    highlights: ["Olympia Tech Park", "Race Course", "Kathipara Junction"],
+    id: "loc-chennai",
+    name: "Chennai",
+    region: "Coastal & South",
+    metro: "CMRL Metro Network",
+    vibe: "Upscale residential neighborhoods, coastal villas along ECR, and prime IT & commercial corridors.",
+    image: "https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?auto=format&fit=crop&w=600&q=80",
+    highlights: ["Anna Nagar", "OMR", "Adyar"],
   },
   {
-    id: "loc-tambaram",
-    name: "Tambaram",
-    region: "Suburban Hubs",
-    metro: "South Suburban Railway Hub",
-    vibe: "Thriving suburban hub offering high affordability, excellent schools, and rapid connectivity via GST Road.",
-    image: "https://images.unsplash.com/photo-1580587771525-78b9dba3b914?auto=format&fit=crop&w=600&q=80",
-    highlights: ["GST Corridor", "MEPZ IT SEZ", "Tambaram West"],
+    id: "loc-pune",
+    name: "Pune",
+    region: "Growth Hubs",
+    metro: "Pune Metro Corridors",
+    vibe: "Leafy residential enclaves, modern apartments, and integrated townships backed by IT & auto hubs.",
+    image: "https://images.unsplash.com/photo-1613977257363-707ba9348227?auto=format&fit=crop&w=600&q=80",
+    highlights: ["Hinjewadi", "Koregaon Park", "Baner"],
+  },
+  {
+    id: "loc-kochi",
+    name: "Kochi",
+    region: "Coastal & South",
+    metro: "Kochi Metro Rail",
+    vibe: "Waterfront apartments, tranquil villa plots, and commercial properties across Ernakulam and Kakkanad.",
+    image: "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=600&q=80",
+    highlights: ["Kakkanad", "Edappally", "Marine Drive"],
   },
 ];
 
 const REGION_TABS = [
   "All Localities",
-  "Prime Central",
-  "IT Expressway",
-  "Coastal Beachfront",
-  "Suburban Hubs",
+  "Prime Metro",
+  "Tech Corridors",
+  "Coastal & South",
+  "Growth Hubs",
 ];
 
 export default function ExploreScreen({ navigation }) {
@@ -204,7 +187,7 @@ export default function ExploreScreen({ navigation }) {
           <Search size={18} color="#64748B" />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search locality (e.g. Anna Nagar, OMR, ECR)..."
+            placeholder="Search city or locality across India (e.g. Bengaluru, Mumbai, Chennai)..."
             placeholderTextColor="#94A3B8"
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -423,6 +406,7 @@ export default function ExploreScreen({ navigation }) {
 
                 {/* 2. Editorial Typography Below Image */}
                 <View style={styles.cardContent}>
+                  <PostedAsBadge postedAs={property.postedAs} compact style={{ marginBottom: 6 }} />
                   {/* Title & Rating */}
                   <View style={styles.titleRow}>
                     <Text style={styles.propertyTitle} numberOfLines={1}>

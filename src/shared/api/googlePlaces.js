@@ -262,3 +262,51 @@ export async function reverseGeocode(latitude, longitude, { get = apiGetAuth } =
   // The pin is the truth: keep exactly the coordinates the owner chose.
   return { ...loc, latitude: Number(latitude), longitude: Number(longitude) };
 }
+
+/** Shared Places endpoints for any active authenticated user (Buyer, Owner, Dealer). */
+export async function autocompletePlacesShared(input, { sessionToken, get = apiGetAuth } = {}) {
+  const text = typeof input === "string" ? input.trim() : "";
+  if (text.length < 2) return [];
+  const params = { q: text.slice(0, 200) };
+  if (sessionToken) params.session_token = sessionToken;
+  let data;
+  try {
+    data = await get("/locations/places/autocomplete", params);
+  } catch (e) {
+    throw toPlacesError(e, "search");
+  }
+  const items = Array.isArray(data && data.items) ? data.items : [];
+  return items
+    .filter((p) => p && typeof p.place_id === "string" && p.place_id)
+    .map((p) => ({
+      placeId: p.place_id,
+      primaryText: p.primary_text || p.full_text || "",
+      secondaryText: p.secondary_text || "",
+      fullText: p.full_text || "",
+    }));
+}
+
+export async function fetchPlaceLocationShared(placeId, { sessionToken, get = apiGetAuth } = {}) {
+  if (typeof placeId !== "string" || !placeId) {
+    throw new PlacesError("failed", "Invalid place selected.");
+  }
+  const params = sessionToken ? { session_token: sessionToken } : {};
+  let data;
+  try {
+    data = await get(`/locations/places/${encodeURIComponent(placeId)}`, params);
+  } catch (e) {
+    throw toPlacesError(e, "search");
+  }
+  return toLocation(data);
+}
+
+export async function reverseGeocodeShared(latitude, longitude, { get = apiGetAuth } = {}) {
+  let data;
+  try {
+    data = await get("/locations/places/reverse-geocode", { latitude, longitude });
+  } catch (e) {
+    throw toPlacesError(e, "address");
+  }
+  const loc = toLocation(data);
+  return { ...loc, latitude: Number(latitude), longitude: Number(longitude) };
+}
