@@ -3,10 +3,11 @@
  * directly runnable under Node unit tests).
  *
  * Rules:
- * - First-time registration: requires name + single initial role (BUYER, OWNER, BROKER).
- *   Selecting a role identifies only the pending plan to purchase; it NEVER grants access.
+ * - First-time registration: requires full name + mandatory phone (email OTP flow).
+ *   Backend automatically grants both BUYER and OWNER roles and activates both
+ *   independent Free Plans with BUYER as the default active role.
  * - Returning users (isProfileComplete === true):
- *   - 0 available roles (unpaid pending onboarding) -> direct to pending role's plan/payment screen.
+ *   - 0 available roles (unpaid legacy pending onboarding) -> direct to pending role's plan/payment screen.
  *   - 1+ available roles -> direct to active (or first entitled) role's dashboard without role selection.
  *   - Role ordering in the backend array never affects behavior.
  */
@@ -293,7 +294,13 @@ export function buildRoleResetState(role, options = {}) {
  * - Same active role -> noop_same_role (no unnecessary POST or stack reset)
  * - Different eligible role -> switch with target navigator reset state
  */
-export function planRoleSwitchExecution({ selectedRole, currentRole, availableRoles, visitedRoles }) {
+export function planRoleSwitchExecution({
+  selectedRole,
+  currentRole,
+  availableRoles,
+  visitedRoles,
+  entitledRoles,
+}) {
   const target = normalizeRoleCode(selectedRole);
   const current = normalizeRoleCode(currentRole);
   const allowed = normalizeAvailableRoles(availableRoles, current);
@@ -303,13 +310,19 @@ export function planRoleSwitchExecution({ selectedRole, currentRole, availableRo
   if (current && target === current) {
     return { action: "noop_same_role", role: target };
   }
+  const hasEntitledCtx = Array.isArray(entitledRoles);
   const hasVisitedCtx = visitedRoles !== undefined;
+  const resetOpts = hasEntitledCtx
+    ? { entitledRoles, ...(hasVisitedCtx ? { visitedRoles } : {}) }
+    : hasVisitedCtx
+    ? { visitedRoles }
+    : undefined;
   return {
     action: "switch",
     role: target,
     target: routeTargetForRole(target),
     navigator: navigatorForRole(target),
-    resetState: buildRoleResetState(target, hasVisitedCtx ? { visitedRoles } : undefined),
+    resetState: buildRoleResetState(target, resetOpts),
   };
 }
 

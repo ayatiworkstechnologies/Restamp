@@ -62,7 +62,10 @@ export async function updateProfileName(displayName) {
 }
 
 export async function completeRegistration({ displayName, email, phone, role }) {
-  const payload = { display_name: displayName, role };
+  const payload = { display_name: displayName };
+  if (role) {
+    payload.role = role;
+  }
   if (email && String(email).trim()) {
     payload.email = String(email).trim();
   }
@@ -78,12 +81,15 @@ export async function completeEmailRegistration({
   phone,
   role,
 }) {
-  return apiPost("/auth/email/complete-registration", {
+  const payload = {
     registration_token: registrationToken,
     display_name: displayName,
     phone,
-    role,
-  });
+  };
+  if (role) {
+    payload.role = role;
+  }
+  return apiPost("/auth/email/complete-registration", payload);
 }
 
 export async function requestAuthenticatedAccountDeletion({ channel = "EMAIL" } = {}) {

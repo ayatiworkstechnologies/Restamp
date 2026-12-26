@@ -131,7 +131,7 @@ check("B2 the five remaining tabs are unchanged",
   saved.includes('const ACTIVITY_TABS = ["wishlist", "call", "messages", "visits", "viewed"];'));
 check("B3 browse buttons go to Home for buyers and to the caller's route for agents",
   /export default function SavedScreen\(\{ navigation, route, browseRoute = "Home"[,}]/.test(saved) &&
-  !saved.includes('navigation.navigate("Home")') && (saved.match(/navigation\.navigate\(browseRoute\)/g) || []).length === 4)
+  !saved.includes('navigation.navigate("Home")') && (saved.match(/navigation\.navigate\(browseRoute\)/g) || []).length === 5)
 check("B4 an old initialTab of \"agents\" falls back to the wishlist",
   saved.includes("ACTIVITY_TABS.includes(route?.params?.initialTab)"));
 

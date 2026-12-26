@@ -3,7 +3,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stageRoleDeps, applyRoleImports, stageApiClient } from "./lib/stageRoleDeps.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -27,9 +27,9 @@ writeFileSync(
 );
 applyRoleImports(tmp, ["owner.js"]);
 
-const client = await import(join(tmp, "client.js"));
-const owner = await import(join(tmp, "owner.js"));
-const storage = await import(join(tmp, "photoUploadStorage.js"));
+const client = await import(pathToFileURL(join(tmp, "client.js")).href);
+const owner = await import(pathToFileURL(join(tmp, "owner.js")).href);
+const storage = await import(pathToFileURL(join(tmp, "photoUploadStorage.js")).href);
 
 client.setAuthToken && client.setAuthToken("owner-token-123");
 owner.__setUploadRetryDelayMs && owner.__setUploadRetryDelayMs(0);
@@ -288,7 +288,7 @@ check(
 
 // 14. Automatic transient retry + 413/422 non-retryable + MIME/size checks + safe diagnostics
 {
-  // 14a. image/jpg normalizes to image/jpeg; HEIC rejected; >10MB rejected
+  // 14a. image/jpg normalizes to image/jpeg; HEIC rejected; >1 MB rejected (1 MB exact allowed)
   const jpgNorm = owner.normalizeUploadFile({ name: "photo.jpg", type: "image/jpg", size: 500000 });
   check("14a-1. image/jpg normalizes to image/jpeg", jpgNorm.type === "image/jpeg" && jpgNorm.name === "photo.jpg", jpgNorm);
 
@@ -300,13 +300,16 @@ check(
   }
   check("14a-2. HEIC image rejected cleanly", Boolean(heicErr && /HEIC|Unsupported/i.test(heicErr.message)));
 
+  const exact1Mb = owner.normalizeUploadFile({ name: "exact.jpg", type: "image/jpeg", size: 1024 * 1024 });
+  check("14a-3a. exact 1 MB image accepted locally", exact1Mb.type === "image/jpeg" && exact1Mb.name === "exact.jpg");
+
   let bigErr = null;
   try {
-    owner.normalizeUploadFile({ name: "huge.jpg", type: "image/jpeg", size: 11 * 1024 * 1024 });
+    owner.normalizeUploadFile({ name: "huge.jpg", type: "image/jpeg", size: 1024 * 1024 + 1 });
   } catch (e) {
     bigErr = e;
   }
-  check("14a-3. >10 MB image rejected locally", Boolean(bigErr && /10 MB/i.test(bigErr.message)));
+  check("14a-3. >1 MB image rejected locally", Boolean(bigErr && /1 MB/i.test(bigErr.message)));
 
   // 14b. Transient 503 recovers automatically using same client_upload_id
   const origFetch = globalThis.fetch;
@@ -362,7 +365,7 @@ check(
       uri: "file:///data/user/0/com.restamp.app/files/restamp-pending-photos/big-413.jpg",
       name: "big-413.jpg",
       type: "image/jpeg",
-      size: 5000000,
+      size: 500000,
       clientUploadId: "local-413-1",
     });
   } catch (e) {

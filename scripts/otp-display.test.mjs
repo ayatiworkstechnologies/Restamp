@@ -14,7 +14,7 @@ import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), "otp-display-test-"));
@@ -24,8 +24,8 @@ writeFileSync(
   readFileSync(join(ROOT, "..", "src", "features", "auth", "api", "auth.js"), "utf8")
     .replace(/from "[^"]*client(\.js)?"/g, 'from "./client.js"')
 );
-const client = await import(join(tmp, "client.js"));
-const auth = await import(join(tmp, "auth.js"));
+const client = await import(pathToFileURL(join(tmp, "client.js")).href);
+const auth = await import(pathToFileURL(join(tmp, "auth.js")).href);
 const loginSrc = readFileSync(join(ROOT, "..", "src", "features", "auth", "screens", "LoginScreen.js"), "utf8");
 
 let failures = 0;

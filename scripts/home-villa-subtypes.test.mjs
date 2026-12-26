@@ -1,7 +1,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stageRoleDeps, applyRoleImports, stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { PROPERTY_TYPES } from "../src/features/buyer/data/properties.js";
 
@@ -20,8 +20,8 @@ writeFileSync(
 );
 applyRoleImports(tmp, ["owner.js"]);
 
-const { buildPayload, toEditForm } = await import(path.join(tmp, "owner.js"));
-const { buildListingParams, toUiProperty, titleCaseType } = await import(path.join(tmp, "mappers.js"));
+const { buildPayload, toEditForm } = await import(pathToFileURL(path.join(tmp, "owner.js")).href);
+const { buildListingParams, toUiProperty, titleCaseType } = await import(pathToFileURL(path.join(tmp, "mappers.js")).href);
 
 let failures = 0;
 function check(name, cond, extra) {

@@ -149,8 +149,9 @@ export function AuthProvider({ children }) {
     }
     const localVisits = await loadRoleVisits(u.id).catch(() => ({}));
     const seeded = { ...localVisits };
-    if (u.capabilities?.has_owner_plan) seeded.OWNER = true;
-    if (u.capabilities?.has_dealer_plan) seeded.BROKER = true;
+    const avail = Array.isArray(u.available_roles) ? u.available_roles : [];
+    if (u.capabilities?.owner === true || avail.includes("OWNER")) seeded.OWNER = true;
+    if (u.capabilities?.dealer === true || avail.includes("BROKER")) seeded.BROKER = true;
     if (fetchHistory && getAuthTokenSync()) {
       try {
         const history = await apiGetAuth("/users/me/history");
@@ -378,7 +379,8 @@ export function AuthProvider({ children }) {
     return updatedMe.email || null;
   }, []);
 
-  // Saves initial onboarding profile + single starting role atomically.
+  // Completes onboarding profile. Backend grants BUYER + OWNER roles and
+  // activates both Free Plans automatically with BUYER as default active role.
   const completeOnboarding = useCallback(async ({ firstName, lastName, email, phone, role, registrationToken }) => {
     const combined = `${(firstName || "").trim()} ${(lastName || "").trim()}`.trim();
     if (!combined) throw new Error("Name cannot be empty");
@@ -388,7 +390,7 @@ export function AuthProvider({ children }) {
         registrationToken,
         displayName: combined,
         phone: phone && String(phone).trim() ? String(phone).trim() : "",
-        role,
+        ...(role ? { role } : {}),
       });
       const tok = resp?.token;
       updatedMe = resp?.user;
@@ -406,7 +408,7 @@ export function AuthProvider({ children }) {
         displayName: combined,
         email: email && String(email).trim() ? String(email).trim() : null,
         phone: phone && String(phone).trim() ? String(phone).trim() : null,
-        role,
+        ...(role ? { role } : {}),
       });
     }
     const prev = userRef.current;

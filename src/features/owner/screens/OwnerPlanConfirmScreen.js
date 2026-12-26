@@ -21,6 +21,7 @@ import COLORS from "../../../shared/constants/colors.js";
 import { useRequireAuth } from "../../auth/useRequireAuth.js";
 import { useAuth } from "../../auth/context/AuthContext.js";
 import { activateFreePlan } from "../../../shared/api/subscriptions.js";
+import { enterBuyerFlow, enterOwnerFlow } from "../../../shared/api/users.js";
 import { formatListingLimit } from "../data/ownerPlans.js";
 import { formatActiveOwnerPlanMessage } from "../../../shared/api/ownerPlans.js";
 import {
@@ -138,20 +139,11 @@ export default function OwnerPlanConfirmScreen({ route, navigation }) {
   };
 
   const navigateAfterSkipOrFree = () => {
-    const rootNav = navigation?.getParent?.() || navigation;
     if (isBuyer) {
-      try {
-        rootNav.navigate("MainTabs");
-      } catch {
-        navigation.navigate("MainTabs");
-      }
+      void enterBuyerFlow(navigation, auth);
       return;
     }
-    try {
-      rootNav.navigate("OwnerNavigator", { screen: "Dashboard" });
-    } catch {
-      navigation.navigate("OwnerNavigator", { screen: "Dashboard" });
-    }
+    void enterOwnerFlow(navigation, auth, "Dashboard");
   };
 
   const handleActivateFree = async () => {

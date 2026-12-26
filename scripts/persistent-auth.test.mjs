@@ -28,7 +28,11 @@ const rewriteClient = (text) => text.replace(/from "[^"]*client\.js"/g, 'from ".
 
 stageApiClient(tmp);
 copyFileSync(join(SRC, "features/auth/authPersistenceCore.js"), join(tmp, "authPersistenceCore.js"));
-copyFileSync(join(SRC, "features/auth/session.js"), join(tmp, "session.js"));
+put("features.js", src("shared/constants/features.js"));
+put(
+  "session.js",
+  src("features/auth/session.js").replace(/from "[^"]*constants\/features(\.js)?"/g, 'from "./features.js"')
+);
 put("authApi.js", rewriteClient(src("features/auth/api/auth.js")));
 put(
   "pushNavigation.js",
@@ -45,6 +49,7 @@ const client = await imp("client.js");
 client.__setGetRetryDelayMs(0);
 const persistCore = await imp("authPersistenceCore.js");
 const sessionMod = await imp("session.js");
+const { DEALER_ENABLED } = await imp("features.js");
 const authApi = await imp("authApi.js");
 const pushNav = await imp("pushNavigation.js");
 
@@ -226,7 +231,7 @@ function makeJwtWithExp(expSeconds) {
     capabilities: { poster_type: "BROKER", owner: true, dealer: true, poster_plan_status: "ACTIVE" },
   });
   check(
-    "R4 resolveRestoredHomePlan restores Buyer (MainTabs), Owner (OwnerNavigator Dashboard root), and Dealer (DealerNavigator) without cross-role hijack",
+    "R4 resolveRestoredHomePlan restores Buyer (MainTabs), Owner (OwnerNavigator Dashboard root), and Dealer (DealerNavigator / DealerUnavailable when disabled) without cross-role hijack",
     buyerPlan.route === "MainTabs" &&
       buyerPlan.initialState === undefined &&
       ownerPlan.route === "OwnerNavigator" &&
@@ -237,7 +242,9 @@ function makeJwtWithExp(expSeconds) {
       dealerPlan.route === "DealerNavigator" &&
       dealerPlan.initialState.index === 0 &&
       dealerPlan.initialState.routes[0].name === "DealerNavigator" &&
-      dealerPlan.initialState.routes[0].params.screen === "Dashboard" &&
+      (DEALER_ENABLED
+        ? dealerPlan.initialState.routes[0].params?.screen === "Dashboard"
+        : dealerPlan.initialState.routes[0].params === undefined) &&
       dealerWithOwnerPlan.route === "DealerNavigator" &&
       ownerWithDealerPlan.route === "OwnerNavigator"
   );

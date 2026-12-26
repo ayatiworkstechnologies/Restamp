@@ -20,7 +20,7 @@ import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
@@ -56,10 +56,10 @@ writeFileSync(
     .replace(/from "[^"]*visits(\.js)?"/g, 'from "../api/visits.js"')
 );
 
-const client = await import(join(tmp, "api", "client.js"));
-const buyerMode = await import(join(tmp, "api", "buyerMode.js"));
-const visits = await import(join(tmp, "api", "visits.js"));
-const ownerVisitUtils = await import(join(tmp, "utils", "ownerVisits.js"));
+const client = await import(pathToFileURL(join(tmp, "api", "client.js")).href);
+const buyerMode = await import(pathToFileURL(join(tmp, "api", "buyerMode.js")).href);
+const visits = await import(pathToFileURL(join(tmp, "api", "visits.js")).href);
+const ownerVisitUtils = await import(pathToFileURL(join(tmp, "utils", "ownerVisits.js")).href);
 
 const src = (rel) => readFileSync(join(SRC, rel), "utf8");
 const visitsScreenSrc = src("features/owner/screens/OwnerVisitsScreen.js");
@@ -137,7 +137,7 @@ const row = (extra = {}) => ({
 // --- 2. Status labels from visitStatus.js (incl. Rescheduled) ---------------------------
 {
   const requestedByBuyer = visits.toUiVisit(row({ status: "REQUESTED" }));
-  const { getVisitDisplay: d } = await import(join(tmp, "utils", "visitStatus.js"));
+  const { getVisitDisplay: d } = await import(pathToFileURL(join(tmp, "utils", "visitStatus.js")).href);
   check("V6 labels come from visitStatus.js for every open state", d(requestedByBuyer, "owner").label === "Requested by buyer" && d(visits.toUiVisit(row()), "owner").label === "Confirmed");
   const moved = visits.toUiVisit(row({ rescheduled_at: "2030-12-29T08:00:00Z" }));
   check("V7 open visit + rescheduled_at -> 'Rescheduled', server status preserved", d(moved, "owner").key === "rescheduled" && d(moved, "owner").label === "Rescheduled" && d(moved, "owner").serverStatus === "CONFIRMED");
@@ -199,7 +199,7 @@ check(
   })
 );
 {
-  const picker = (await import(join(tmp, "api", "visits.js"))).toVisitPayload;
+  const picker = (await import(pathToFileURL(join(tmp, "api", "visits.js")).href)).toVisitPayload;
   check(
     "R5 the modal's chosen slot converts to the same UTC instant (round-trip, new proposals)",
     picker({ date: "30 Dec 2030", time: "04:30 pm" }).scheduled_at === "2030-12-30T11:00:00.000Z"

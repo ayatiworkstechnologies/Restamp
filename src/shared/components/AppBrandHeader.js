@@ -18,6 +18,7 @@ import { useRequireAuth } from "../../features/auth/useRequireAuth.js";
 import { useNotificationBadge } from "../data/useNotifications.js";
 import { useReva } from "../../features/reva/context/RevaContext.js";
 import { resolveRoleBadgeKey } from "../../features/auth/loginRouting.js";
+import { DEALER_ENABLED, AGENT_MODULE_ENABLED } from "../constants/features.js";
 
 // Mode tag shown beside the logo so the user always knows which side they are on.
 const ROLE_BADGE = {
@@ -86,11 +87,17 @@ function AppBrandHeader({
   const { hasOwnerPlan } = useOwner();
   const { hasActivePlan: hasAgentPlan } = useAgent();
   const canSwapOwnerAgent =
-    !!auth?.user && hasOwnerPlan && hasAgentPlan && (currentRole === "owner" || currentRole === "agent");
+    DEALER_ENABLED &&
+    AGENT_MODULE_ENABLED &&
+    !!auth?.user &&
+    hasOwnerPlan &&
+    hasAgentPlan &&
+    (currentRole === "owner" || currentRole === "agent");
   const swapTarget = currentRole === "owner" ? "agent" : "owner";
 
   const handleOwnerAgentSwap = async () => {
     if (switchingRole) return;
+    if (swapTarget === "agent" && (!DEALER_ENABLED || !AGENT_MODULE_ENABLED)) return;
     setSwitchingRole(true);
     try {
       await ensureRole(auth, swapTarget === "agent" ? "BROKER" : "OWNER");
@@ -233,11 +240,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     justifyContent: "center",
     alignItems: "center",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
     position: "relative",
   },
   notificationDot: {

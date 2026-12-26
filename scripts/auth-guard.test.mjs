@@ -9,7 +9,7 @@
 import { mkdtempSync, copyFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const AUTH = join(ROOT, "..", "src", "features", "auth");
@@ -17,9 +17,9 @@ const tmp = mkdtempSync(join(tmpdir(), "auth-guard-test-"));
 for (const f of ["phone.js", "continuation.js", "requireAuth.js"]) {
   copyFileSync(join(AUTH, f), join(tmp, f));
 }
-const phone = await import(join(tmp, "phone.js"));
-const cont = await import(join(tmp, "continuation.js"));
-const guard = await import(join(tmp, "requireAuth.js"));
+const phone = await import(pathToFileURL(join(tmp, "phone.js")).href);
+const cont = await import(pathToFileURL(join(tmp, "continuation.js")).href);
+const guard = await import(pathToFileURL(join(tmp, "requireAuth.js")).href);
 
 function src(rel) {
   return readFileSync(join(ROOT, "..", rel), "utf8");

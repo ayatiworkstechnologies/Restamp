@@ -15,7 +15,7 @@ import {
   Check,
   X,
   Trash2,
-  Navigation,
+  Compass,
 } from "../../shared/components/HugeIcon.js";
 import COLORS from "../../shared/constants/colors.js";
 import { requestCurrentDeviceLocation } from "../../shared/utils/currentLocation.js";
@@ -337,7 +337,7 @@ export default function LocationCaptureView({
             {gpsLoading ? (
               <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
-              <Navigation size={18} color="#FFFFFF" />
+              <Compass size={18} color="#FFFFFF" />
             )}
             <Text style={styles.primaryBtnText}>
               {gpsLoading ? "Detecting location..." : "Use my current location"}
@@ -404,7 +404,7 @@ export default function LocationCaptureView({
                   {gpsLoading ? (
                     <ActivityIndicator size="small" color={COLORS.primary} />
                   ) : (
-                    <Navigation size={14} color={COLORS.primary} />
+                    <Compass size={14} color={COLORS.primary} />
                   )}
                   <Text style={styles.linkBlue}>Use my current location</Text>
                 </TouchableOpacity>

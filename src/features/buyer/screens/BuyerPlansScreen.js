@@ -95,12 +95,17 @@ export default function BuyerPlansScreen({ navigation, route, embedded = false }
   const handleSelectPlan = (p) => {
     if (!p) return;
     if (p.is_free) {
+      if (mine?.plan_code && mine.plan_code === p.code) {
+        goBuyerHome();
+        return;
+      }
       if (activatingFree) return;
       requireAuth(async () => {
         setActivatingFree(true);
         try {
           await activateFreePlan("BUYER", p.code);
           await auth?.refreshMe?.().catch?.(() => {});
+          await load().catch?.(() => {});
           goBuyerHome();
         } catch (err) {
           Alert.alert(

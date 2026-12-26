@@ -23,7 +23,7 @@ import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
@@ -45,9 +45,9 @@ for (const f of ["contact.js", "enquiries.js", "buyerMode.js"]) {
       .replace(/from "[^"]*buyerModeCore(\.js)?"/g, 'from "./buyerModeCore.js"')
   );
 }
-const { buildListingParams, parseSmartQuery } = await import(join(tmp, "mappers.js"));
-const { revealContactPhone } = await import(join(tmp, "contact.js"));
-const { createEnquiry } = await import(join(tmp, "enquiries.js"));
+const { buildListingParams, parseSmartQuery } = await import(pathToFileURL(join(tmp, "mappers.js")).href);
+const { revealContactPhone } = await import(pathToFileURL(join(tmp, "contact.js")).href);
+const { createEnquiry } = await import(pathToFileURL(join(tmp, "enquiries.js")).href);
 
 function src(rel) {
   return readFileSync(join(ROOT, "..", rel), "utf8");

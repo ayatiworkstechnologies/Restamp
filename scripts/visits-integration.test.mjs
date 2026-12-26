@@ -14,7 +14,7 @@ import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
@@ -41,8 +41,8 @@ for (const f of ["contact.js", "enquiries.js", "visits.js", "owner.js", "mappers
   );
 }
 applyRoleImports(tmp, ["owner.js", "visits.js"]);
-const visits = await import(join(tmp, "visits.js"));
-const owner = await import(join(tmp, "owner.js"));
+const visits = await import(pathToFileURL(join(tmp, "visits.js")).href);
+const owner = await import(pathToFileURL(join(tmp, "owner.js")).href);
 
 function src(rel) {
   return readFileSync(join(ROOT, "..", rel), "utf8");
@@ -250,10 +250,10 @@ function futureParts(daysAhead = 7) {
     ownerVisitsSrc.includes("fetchOwnerVisits") &&
       ownerVisitsSrc.includes("updateOwnerVisit") &&
       ownerVisitsSrc.includes("toUiVisit") &&
-      // Reached from Owner Profile → Site Visits (and the dashboard card),
+      // Reached from the Owner Dashboard "Site visits booked" card,
       // registered as the OwnerVisits stack page.
       src("src/shared/navigation/AppNavigator.js").includes('name="OwnerVisits" component={GuardedOwnerVisits}') &&
-      src("src/features/owner/screens/OwnerProfileScreen.js").includes('navigation.navigate("OwnerVisits")') &&
+      src("src/features/owner/screens/OwnerDashboardScreen.js").includes('navigation.navigate("OwnerVisits")') &&
       !ownerContextSrc.includes("visit_scheduled") &&
       !ownerContextSrc.includes("visitData: visitDetails")
   );

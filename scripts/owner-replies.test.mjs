@@ -21,7 +21,7 @@ import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
@@ -38,9 +38,9 @@ writeFileSync(join(tmp, "owner.js"), fixImports(readFileSync(join(SRC, "features
 writeFileSync(join(tmp, "enquiries.js"), fixImports(readFileSync(join(SRC, "features", "buyer", "api", "enquiries.js"), "utf8")));
 writeFileSync(join(tmp, "buyerMode.js"), "export const withBuyerMode = (fn) => fn();\n");
 applyRoleImports(tmp, ["owner.js"]);
-const owner = await import(join(tmp, "owner.js"));
-const enquiries = await import(join(tmp, "enquiries.js"));
-const client = await import(join(tmp, "client.js"));
+const owner = await import(pathToFileURL(join(tmp, "owner.js")).href);
+const enquiries = await import(pathToFileURL(join(tmp, "enquiries.js")).href);
+const client = await import(pathToFileURL(join(tmp, "client.js")).href);
 const {
   sendOwnerReply, mergeLeadMessage, applyOwnerReply, leadMessageSenderLabel,
   ownerReplyErrorMessage, OWNER_REPLY_MAX_LENGTH, toOwnerLead,
@@ -332,7 +332,7 @@ check(
 )
 check(
   "W8 the buyer thread labels messages from the sender, never a hard-coded 'You'",
-  savedSrc.includes("{enquirySenderLabel(m.sender)} · {m.timestamp}") && !savedSrc.includes("You · {m.timestamp}")
+  savedSrc.includes("{enquirySenderLabel(m.sender, item.postedAs)} · {m.timestamp}") && !savedSrc.includes("You · {m.timestamp}")
 );
 check(
   "W9 the Enquiries list preview uses the thread's latest message",

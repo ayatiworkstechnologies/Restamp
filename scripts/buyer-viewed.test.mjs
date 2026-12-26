@@ -16,7 +16,7 @@ import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
@@ -39,9 +39,9 @@ for (const [f, srcPath] of Object.entries(file_sources)) {
   );
 }
 applyRoleImports(tmp, ["visits.js"]);
-const client = await import(join(tmp, "client.js"));
-const buyerMode = await import(join(tmp, "buyerMode.js"));
-const { recordViewed, fetchViewed, toUiViewed } = await import(join(tmp, "viewed.js"));
+const client = await import(pathToFileURL(join(tmp, "client.js")).href);
+const buyerMode = await import(pathToFileURL(join(tmp, "buyerMode.js")).href);
+const { recordViewed, fetchViewed, toUiViewed } = await import(pathToFileURL(join(tmp, "viewed.js")).href);
 const savedSrc = readFileSync(join(SRC, "features", "buyer", "screens", "SavedScreen.js"), "utf8");
 const modalSrc = readFileSync(join(SRC, "features", "buyer", "components", "PropertyDetailModal.js"), "utf8");
 

@@ -20,6 +20,8 @@ export function usePublishedOwnerPlans() {
     };
   }, []);
 
+  const hasLoadedRef = useRef(false);
+
   const reload = useCallback(async ({ silent = false } = {}) => {
     if (!silent) {
       setLoading(true);
@@ -28,6 +30,7 @@ export function usePublishedOwnerPlans() {
     try {
       const next = await loadPublishedOwnerPlans();
       if (!mountedRef.current) return;
+      hasLoadedRef.current = true;
       setPlans(next);
     } catch (e) {
       if (!mountedRef.current) return;
@@ -42,8 +45,8 @@ export function usePublishedOwnerPlans() {
 
   useFocusEffect(
     useCallback(() => {
-      reload({ silent: plans.length > 0 });
-    }, [reload, plans.length])
+      reload({ silent: hasLoadedRef.current });
+    }, [reload])
   );
 
   return { plans, loading, error, reload };

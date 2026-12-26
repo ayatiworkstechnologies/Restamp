@@ -3,7 +3,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stageRoleDeps, applyRoleImports, stageApiClient } from "./lib/stageRoleDeps.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -30,9 +30,9 @@ writeFileSync(
 );
 applyRoleImports(tmp, ["owner.js"]);
 
-const owner = await import(join(tmp, "owner.js"));
-const mappers = await import(join(tmp, "mappers.js"));
-const places = await import(join(tmp, "googlePlaces.js"));
+const owner = await import(pathToFileURL(join(tmp, "owner.js")).href);
+const mappers = await import(pathToFileURL(join(tmp, "mappers.js")).href);
+const places = await import(pathToFileURL(join(tmp, "googlePlaces.js")).href);
 
 let failures = 0;
 function check(name, cond, extra) {

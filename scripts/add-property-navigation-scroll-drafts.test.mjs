@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -35,8 +35,8 @@ const {
   editListingParams,
   resolveAddPropertyMode,
   resolveEditingListingId,
-} = await import(join(tmp, "owner.js"));
-const { scrollScrollViewToTop } = await import(join(tmp, "addPropertyScroll.js"));
+} = await import(pathToFileURL(join(tmp, "owner.js")).href);
+const { scrollScrollViewToTop } = await import(pathToFileURL(join(tmp, "addPropertyScroll.js")).href);
 
 const readSrc = (rel) => readFileSync(join(SRC, rel), "utf8");
 const ownerNavSrc = readSrc("features/owner/navigation/OwnerNavigator.js");
@@ -91,7 +91,7 @@ check("2. Buyer Home, Menu, Reva, and enterOwnerFlow start create (never drafts)
 check("3. OwnerDashboard and OwnerProperties Add CTAs use freshAddParams", () => {
   assert.ok(dashboardSrc.includes('navigation.navigate("Add", freshAddParams())'));
   assert.ok(propertiesSrc.includes('onPress={() => navigation.navigate("Add", freshAddParams())}'));
-  assert.ok(propertiesSrc.includes('onButtonPress={() => navigation.navigate("Add", freshAddParams())}'));
+  assert.ok(propertiesSrc.includes('onAdd={() => navigation.navigate("Add", freshAddParams())}'));
 });
 
 // 4. Only Draft section uses draftResumeParams with exact draftId

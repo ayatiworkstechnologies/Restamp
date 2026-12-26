@@ -22,7 +22,7 @@ import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
@@ -37,8 +37,8 @@ writeFileSync(
     .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
 );
 applyRoleImports(tmp, ["owner.js"]);
-const owner = await import(join(tmp, "owner.js"));
-const client = await import(join(tmp, "client.js"));
+const owner = await import(pathToFileURL(join(tmp, "owner.js")).href);
+const client = await import(pathToFileURL(join(tmp, "client.js")).href);
 const { toOwnerLead, toOwnerProperty, fetchOwnerLead, fetchAllOwnerLeads, fetchLeadNotes, addLeadNote, updateOwnerLeadStatus, leadDateLabel, LEAD_DATE_UNAVAILABLE } = owner;
 
 const src = (rel) => readFileSync(join(SRC, rel), "utf8");

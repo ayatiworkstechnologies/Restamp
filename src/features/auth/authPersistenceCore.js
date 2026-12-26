@@ -60,12 +60,17 @@ function compactUserForStorage(user) {
           available_roles: Array.isArray(user.capabilities.available_roles)
             ? user.capabilities.available_roles
             : [],
+          switchable_roles: Array.isArray(user.capabilities.switchable_roles)
+            ? user.capabilities.switchable_roles
+            : [],
+          pending_role: user.capabilities.pending_role ?? null,
         }
       : null;
   return {
     id: user.id ?? null,
     display_name: user.display_name ?? "",
     role: user.role ?? null,
+    pending_role: user.pending_role ?? null,
     available_roles: Array.isArray(user.available_roles) ? user.available_roles : [],
     providers: Array.isArray(user.providers) ? user.providers : [],
     is_admin: !!user.is_admin,

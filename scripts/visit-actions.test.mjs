@@ -167,9 +167,10 @@ check("H2 the highlighted visit is pinned first; others keep server order",
   const modal = src("features/buyer/components/PropertyDetailModal.js");
   check("W2 D3: property detail finds the open visit across every page with the shared open set",
     modal.includes("fetchAllBuyerVisits()") && (modal.match(/isOpenVisitStatus\(v\.serverStatus\)/g) || []).length === 2 && !modal.includes("fetchBuyerVisits("));
+  const openVisitGuard = /if \(scheduledVisit\) \{\r?\n      setIsScheduleVisitOpen\(false\);\r?\n      return;\r?\n    \}/.exec(modal);
   check("W3 D3: an open visit blocks a new request before any POST",
-    modal.indexOf("if (scheduledVisit) {\n      setIsScheduleVisitOpen(false);\n      return;\n    }") > -1 &&
-      modal.indexOf("if (scheduledVisit) {\n      setIsScheduleVisitOpen(false);") < modal.indexOf("const request = createBuyerVisit({"));
+    Boolean(openVisitGuard) &&
+      openVisitGuard.index < modal.indexOf("const request = createBuyerVisit({"));
   check("W4 property detail's buyer action path has an in-flight guard and re-reads on refusal",
     modal.includes("if (visitActionInFlight.current) return;") && modal.includes("reloadScheduledVisit(visit.id);"));
   const saved = src("features/buyer/screens/SavedScreen.js");
@@ -186,9 +187,9 @@ check("H2 the highlighted visit is pinned first; others keep server order",
     all.every((t) => !t.includes("toScheduleModalInitial") && !t.includes("visitPatchBody") && !/["'`](Reschedule(?!d)|Propose New Time)/.test(t)));
   const jsFiles = (dir) => readdirSync(join(SRC, dir), { recursive: true }).filter((f) => String(f).endsWith(".js")).map((f) => join(dir, String(f)));
   const linkers = jsFiles(".").filter((f) => src(f).includes('navigate("OwnerVisits"'));
-  check("W7 D4: no new visit entry point (only Owner Dashboard, Owner Profile, notifications and push navigation)",
-    JSON.stringify(linkers.map((f) => f.split("/").pop()).sort()) ===
-      JSON.stringify(["NotificationScreen.js", "OwnerDashboardScreen.js", "OwnerProfileScreen.js", "pushNavigation.js"]), linkers);
+  check("W7 D4: no new visit entry point (only Owner Dashboard, notifications and push navigation)",
+    JSON.stringify(linkers.map((f) => f.split(/[\\/]/).pop()).sort()) ===
+      JSON.stringify(["NotificationScreen.js", "OwnerDashboardScreen.js", "pushNavigation.js"]), linkers);
 }
 
 if (failures) {

@@ -17,7 +17,7 @@ export default function PaymentInvoice({
   itemSub,
   amount,
   rows = [], // optional extra summary rows: [{ label, value }]
-  note = "Simulated payment — no real money was charged. This is not a tax invoice.",
+  note = "Payment receipt issued by RESTAMP.",
   style,
 }) {
   return (

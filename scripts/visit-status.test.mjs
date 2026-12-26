@@ -14,7 +14,7 @@ import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
@@ -45,11 +45,11 @@ copyFileSync(join(SRC, "shared", "constants", "colors.js"), join(tmp, "constants
 // visits.js imports ../constants/features.js (PARTNER_LABEL): stage the real module.
 copyFileSync(join(SRC, "shared", "constants", "features.js"), join(tmp, "constants", "features.js"));
 
-const client = await import(join(tmp, "api", "client.js"));
-const buyerMode = await import(join(tmp, "api", "buyerMode.js"));
-const visits = await import(join(tmp, "api", "visits.js"));
-const status = await import(join(tmp, "utils", "visitStatus.js"));
-const COLORS = (await import(join(tmp, "constants", "colors.js"))).default;
+const client = await import(pathToFileURL(join(tmp, "api", "client.js")).href);
+const buyerMode = await import(pathToFileURL(join(tmp, "api", "buyerMode.js")).href);
+const visits = await import(pathToFileURL(join(tmp, "api", "visits.js")).href);
+const status = await import(pathToFileURL(join(tmp, "utils", "visitStatus.js")).href);
+const COLORS = (await import(pathToFileURL(join(tmp, "constants", "colors.js")).href)).default;
 const badgeSrc = readFileSync(join(SRC, "features", "owner", "components", "StatusBadge.js"), "utf8");
 const modalSrc = readFileSync(join(SRC, "features", "buyer", "components", "ScheduleVisitModal.js"), "utf8");
 

@@ -251,11 +251,11 @@ export default function ViewNumberButton({
       activeOpacity={0.85}
     >
       {state === "loading" ? (
-        <ActivityIndicator size="small" color={COLORS.primary} />
+        <ActivityIndicator size="small" color="#FFFFFF" />
       ) : (
         <>
-          <Phone size={15} color={COLORS.primary} style={{ marginRight: 8 }} />
-          <Text style={[styles.text, { color: COLORS.primary }]}>View Number</Text>
+          <Phone size={15} color="#FFFFFF" style={{ marginRight: 8 }} />
+          <Text style={[styles.text, { color: "#FFFFFF" }]}>View Number</Text>
         </>
       )}
     </TouchableOpacity>
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     minHeight: 40,
   },
-  idle: { backgroundColor: COLORS.primaryLight, borderWidth: 1, borderColor: COLORS.primaryBorder },
+  idle: { backgroundColor: COLORS.primary, borderWidth: 1, borderColor: COLORS.primary },
   revealed: { backgroundColor: COLORS.successBg, borderWidth: 1, borderColor: "#BBF7D0" },
   warn: { backgroundColor: "#FFFBEB", borderWidth: 1, borderColor: "#FDE68A" },
   muted: { backgroundColor: "#F8FAFC", borderWidth: 1, borderColor: COLORS.border },

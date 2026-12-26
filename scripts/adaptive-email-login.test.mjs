@@ -15,7 +15,12 @@ const tmp = mkdtempSync(join(tmpdir(), "adaptive-login-test-"));
 stageApiClient(tmp);
 copyFileSync(join(SRC, "features/auth/phone.js"), join(tmp, "phone.js"));
 copyFileSync(join(SRC, "features/auth/loginIdentifier.js"), join(tmp, "loginIdentifier.js"));
-copyFileSync(join(SRC, "features/auth/session.js"), join(tmp, "session.js"));
+const put = (name, text) => writeFileSync(join(tmp, name), text);
+put("features.js", readSrc("shared/constants/features.js"));
+put(
+  "session.js",
+  readSrc("features/auth/session.js").replace(/from "[^"]*constants\/features(\.js)?"/g, 'from "./features.js"')
+);
 writeFileSync(
   join(tmp, "auth.js"),
   readSrc("features/auth/api/auth.js").replace(/from "[^"]*client\.js"/g, 'from "./client.js"')
@@ -242,7 +247,7 @@ check(
     !loginSrc.includes("Mobile number or email")
 );
 check("W2 LoginScreen blocks post-OTP Android back & guards completed session", loginSrc.includes("BackHandler.addEventListener") && loginSrc.includes("shouldBlockPostOtpBack") && loginSrc.includes("isAuthenticated && user?.isProfileComplete"));
-check("W3 Step 3 Details has verified email, mandatory phone, and duplicate-phone popup guard", loginSrc.includes("Verified") && loginSrc.includes("Required so buyers, owners and dealers can contact you.") && loginSrc.includes("classifyCompleteRegistrationError") && loginSrc.includes("duplicatePhonePopupOpenRef"));
+check("W3 Step 3 Details has verified email, mandatory phone, and duplicate-phone popup guard", loginSrc.includes("Verified") && loginSrc.includes("Required so buyers and owners can contact you.") && loginSrc.includes("classifyCompleteRegistrationError") && loginSrc.includes("duplicatePhonePopupOpenRef"));
 check("W4 AppNavigator prevents returning to Login after auth", navSrc.includes("handleNavStateChange") && navSrc.includes("gestureEnabled: !isAuthenticated"));
 check("W5 RoleSelectionView hides back button when onBack is null", roleViewSrc.includes('typeof onBack === "function"'));
 check("W6 AuthContext forwards phone in completeOnboarding", authCtxSrc.includes("phone: (updatedMe && updatedMe.phone) || phone || prev?.phone"));

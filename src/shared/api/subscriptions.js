@@ -1,18 +1,13 @@
 /**
- * Backend subscriptions (shared by Buyer, Owner, Dealer and Agent plans).
+ * Backend subscriptions (shared by Buyer and Owner plans; Dealer gated).
  *
- *   GET  /subscriptions/plans?role=   public plan catalogue (admin-managed)
- *   GET  /subscriptions/me            the caller's current plan per role
- *   POST /subscriptions/bypass        TEMPORARY payment bypass: activates a
- *                                     plan without payment (provider BYPASS).
- *                                     Poster plans (OWNER / BROKER) need the
- *                                     caller's current role to match.
- *   GET  /users/me/capabilities       poster type (Owner OR Dealer, never
- *                                     both), plan status, can_post
+ *   GET  /subscriptions/plans?role=     public plan catalogue (admin-managed)
+ *   GET  /subscriptions/me              the caller's current plan & usage per role
+ *   POST /subscriptions/free/activate   activates a ₹0 DB-configured Free Plan
+ *   GET  /users/me/capabilities         backend-authoritative capabilities & can_post
  *
- * The older simulated purchase endpoints (/buyer/plans/{code}/subscribe,
- * /broker/plans/{code}/subscribe) are refused outside development, so every
- * app purchase goes through the bypass, the same as the website.
+ * Paid purchases go strictly through CCAvenue server-verified checkout.
+ * Legacy bypass/simulated endpoints return HTTP 410 GONE on the backend.
  */
 import { apiGet, apiGetAuth, apiPost } from "./client.js";
 

@@ -783,15 +783,40 @@ export function normalizeUploadFile({ name, type, size, uri } = {}) {
  * rejects with 422 "Invalid request". So for browser-resolvable URIs
  * (blob:/data:, as produced by expo-image-picker on web), fetch the bytes
  * and append a real File. Native file:///content:// URIs keep the object
- * form. Throws a retryable offline error when bytes cannot be read, and a
+ * form, plus a bytes() method when `readBytes` is given: Expo's global fetch
+ * (SDK 58) cannot stream {uri} parts and throws "Unsupported FormDataPart
+ * implementation" before sending anything unless the part has bytes(). Throws a retryable offline error when bytes cannot be read, and a
  * readable error when the resolved blob is empty/oversized.
  */
-export async function toUploadableFile({ uri, name, type }) {
+export async function toUploadableFile({ uri, name, type, readBytes }) {
   const needsBytes =
     typeof uri === "string" &&
     (uri.startsWith("blob:") || uri.startsWith("data:")) &&
     typeof File !== "undefined";
-  if (!needsBytes) return { uri, name, type };
+  if (!needsBytes) {
+    const part = { uri, name, type };
+    if (typeof readBytes !== "function") return part;
+    let bytes;
+    try {
+      bytes = await readBytes(uri);
+    } catch (cause) {
+      const err = new Error(
+        `The selected photo (${name}) could not be read on this device. Please remove it and pick it again.`
+      );
+      err.kind = "local_uri";
+      err.causeMessage = cause?.message;
+      throw err;
+    }
+    if (!bytes || !bytes.byteLength) {
+      const err = new Error("The selected photo is empty. Please choose another photo.");
+      err.kind = "local_uri";
+      throw err;
+    }
+    // Non-enumerable so React Native's own fetch, which copies the part's
+    // fields across the native bridge, still sees plain {uri, name, type}.
+    Object.defineProperty(part, "bytes", { value: async () => bytes, enumerable: false });
+    return part;
+  }
   let blob;
   try {
     blob = await (await fetch(uri)).blob();
@@ -846,7 +871,7 @@ function safeUploadFilenameForLog(name) {
  */
 export async function uploadListingPhoto(
   listingId,
-  { uri, name, type, size, category, clientUploadId, replaceMediaId, verifyUri, retryDiagnostics = false }
+  { uri, name, type, size, category, clientUploadId, replaceMediaId, verifyUri, readBytes, retryDiagnostics = false }
 ) {
   const endpoint = `/owner/listings/${listingId}/photos`;
   let effectiveUri = uri;
@@ -857,7 +882,7 @@ export async function uploadListingPhoto(
     if (verified && typeof verified.size === "number") effectiveSize = verified.size;
   }
   const file = normalizeUploadFile({ name, type, size: effectiveSize, uri: effectiveUri });
-  const filePart = await toUploadableFile({ uri: effectiveUri, name: file.name, type: file.type });
+  const filePart = await toUploadableFile({ uri: effectiveUri, name: file.name, type: file.type, readBytes });
   const key = uploadKeyFor(clientUploadId);
   const safeFilename = safeUploadFilenameForLog(file.name);
 
@@ -923,6 +948,7 @@ export async function uploadListingPhoto(
         status: e?.status ?? 0,
         kind: e?.kind || "retry",
         message: e?.detail || e?.message || "Upload failed",
+        cause: e?.causeMessage || null,
         attempt,
         willRetry: canRetry,
       });

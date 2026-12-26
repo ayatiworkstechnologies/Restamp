@@ -17,7 +17,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -56,12 +56,12 @@ for (const f of ["owner.js", "listings.js"]) {
 }
 applyRoleImports(tmp, ["owner.js", "listings.js"]);
 
-const core = await import(join(tmp, "core.mjs"));
-const currentLoc = await import(join(tmp, "currentLocation.mjs"));
-const places = await import(join(tmp, "googlePlaces.mjs"));
-const owner = await import(join(tmp, "owner.js"));
-const listings = await import(join(tmp, "listings.js"));
-const client = await import(join(tmp, "client.js"));
+const core = await import(pathToFileURL(join(tmp, "core.mjs")).href);
+const currentLoc = await import(pathToFileURL(join(tmp, "currentLocation.mjs")).href);
+const places = await import(pathToFileURL(join(tmp, "googlePlaces.mjs")).href);
+const owner = await import(pathToFileURL(join(tmp, "owner.js")).href);
+const listings = await import(pathToFileURL(join(tmp, "listings.js")).href);
+const client = await import(pathToFileURL(join(tmp, "client.js")).href);
 
 const LOC = { latitude: 13.0418, longitude: 80.2341, googlePlaceId: "ChIJ-test", formattedAddress: "T. Nagar, Chennai" };
 
@@ -145,7 +145,7 @@ client.setAuthToken(null);
 const guest = await listings.fetchListingDetail(9);
 check("B1 guest uses public request (no Authorization)", calls.length === 1 && calls[0].auth === null, calls);
 check("B2 guest detail has no exact location", guest.exactLocation === null);
-check("B3 location never added to listing cards", !("exactLocation" in client) && !("latitude" in guest) && !("exactLocation" in (await import(join(tmp, "mappers.js"))).toUiProperty(detailBody(true))));
+check("B3 location never added to listing cards", !("exactLocation" in client) && !("latitude" in guest) && !("exactLocation" in (await import(pathToFileURL(join(tmp, "mappers.js")).href)).toUiProperty(detailBody(true))));
 calls.length = 0;
 respondWithPin = true;
 client.setAuthToken("tok-123");
@@ -204,11 +204,11 @@ check("P14 app no longer calls Google Places directly or reads a Places key",
 // --- 5. static wiring checks ----------------------------------------------------
 const screen = readFileSync(join(SRC, "features", "owner", "screens", "OwnerAddPropertyScreen.js"), "utf8");
 check("S1 fake pinned coordinates removed", !screen.includes("13.0850") && !screen.includes("80.2101") && !screen.includes("mapLocationSet"));
-check("S2 location is part of the draft snapshot", /propertyName, hasRera, reraNumber, propertyLocation, currentStep,\n  \}\);/.test(screen));
+check("S2 location is part of the draft snapshot", /propertyName, hasRera, reraNumber, propertyLocation, currentStep,\r?\n  \}\);/.test(screen));
 check("S3 draft restore normalizes location", screen.includes('key === "propertyLocation"') && screen.includes("normalizeLocation(d.propertyLocation)"));
 check("S4 new listings require the pin; edits of legacy listings do not",
   screen.includes("if (!isEditing && !isCompleteLocation(propertyLocation))"));
-check("S5 location sent with the property", /\n\s+propertyLocation,\n\s+price: rentAmount,/.test(screen));
+check("S5 location sent with the property", /\r?\n\s+propertyLocation,\r?\n\s+price: rentAmount,/.test(screen));
 check("S6 rejected legacy listing prompts for location before resubmit",
   screen.includes('fresh.verification_status === "REJECTED" && !locationFromListing(fresh)') && screen.includes("Location Needed to Resubmit"));
 check("S7 backend location 422s surfaced, not swallowed", (screen.match(/locationErrorMessage\(err\)/g) || []).length === 2);

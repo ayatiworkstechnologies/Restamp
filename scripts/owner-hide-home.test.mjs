@@ -150,20 +150,21 @@ function check(name, cond, extra) {
   );
 }
 
-// 7. Owner tabs & screens are preserved cleanly without Home tab
+// 7. Owner tabs & screens are preserved
 {
   const ownerNav = readSrc("features/owner/navigation/OwnerNavigator.js");
   const ownerProfile = readSrc("features/owner/screens/OwnerProfileScreen.js");
+  const ownerDashboard = readSrc("features/owner/screens/OwnerDashboardScreen.js");
   const appNav = readSrc("shared/navigation/AppNavigator.js");
   check(
-    "7. OwnerNavigator keeps Dashboard, Properties, Add, Leads, Profile while Owner Profile/AppNavigator keep Visits, Notifications & Plans",
+    "7. OwnerNavigator keeps Dashboard, Properties, Add, Leads, Profile while Owner Dashboard keeps Visits and Owner Profile/AppNavigator keep Notifications & Plans",
     ownerNav.includes('initialRouteName="Dashboard"') &&
       ownerNav.includes('<Tab.Screen name="Dashboard" component={OwnerDashboardScreen} />') &&
       ownerNav.includes('<Tab.Screen name="Properties" component={OwnerPropertiesScreen} />') &&
       ownerNav.includes('name="Add"') &&
       ownerNav.includes('<Tab.Screen name="Leads" component={OwnerLeadsScreen} />') &&
       ownerNav.includes('<Tab.Screen name="Profile" component={OwnerProfileScreen} />') &&
-      ownerProfile.includes("OwnerVisits") &&
+      ownerDashboard.includes('navigation.navigate("OwnerVisits")') &&
       ownerProfile.includes("Notifications") &&
       ownerProfile.includes("OwnerPlans") &&
       appNav.includes("OwnerPlans")
@@ -178,11 +179,12 @@ function check(name, cond, extra) {
   const homeScreenExists = fs.existsSync(path.join(SRC, "features/buyer/screens/HomeScreen.js"));
 
   check(
-    "8a. OwnerNavigator hides HomeLink/HomeScreen completely while preserving HomeScreen.js",
+    "8a. Owner Home tab shows the shared Home inside OwnerNavigator, without redirecting to MainTabs",
     homeScreenExists &&
       !ownerNav.includes("HomeLink") &&
-      !ownerNav.includes("HomeScreen") &&
-      !ownerNav.includes("HugeHome")
+      !ownerNav.includes("MainTabs") &&
+      readSrc("features/owner/screens/OwnerHomeScreen.js").includes('modeRole: "owner"') &&
+      ownerNav.includes('<Tab.Screen name="Home" component={OwnerHomeScreen} />')
   );
 
   check(
@@ -195,9 +197,16 @@ function check(name, cond, extra) {
   // Runtime test of enterOwnerFlow resetting root stack to OwnerNavigator without MainTabs
   const tmp = mkdtempSync(path.join(tmpdir(), "owner-hide-home-"));
   stageApiClient(tmp);
+  writeFileSync(path.join(tmp, "features.js"), readSrc("shared/constants/features.js"));
   copyFileSync(path.join(SRC, "shared/api/roleSwitchCore.js"), join(tmp, "roleSwitchCore.js"));
   copyFileSync(path.join(SRC, "features/buyer/api/buyerModeCore.js"), join(tmp, "buyerModeCore.js"));
-  copyFileSync(path.join(SRC, "features/auth/loginRouting.js"), join(tmp, "loginRouting.js"));
+  writeFileSync(
+    path.join(tmp, "loginRouting.js"),
+    readSrc("features/auth/loginRouting.js").replace(
+      /from "[^"]*constants\/features(\.js)?"/g,
+      'from "./features.js"'
+    )
+  );
   writeFileSync(
     path.join(tmp, "buyerMode.js"),
     readSrc("features/buyer/api/buyerMode.js")
@@ -211,6 +220,7 @@ function check(name, cond, extra) {
       .replace('from "react-native"', 'from "./rn.js"')
       .replace('from "../../features/buyer/api/buyerMode.js"', 'from "./buyerMode.js"')
       .replace('from "../../features/auth/loginRouting.js"', 'from "./loginRouting.js"')
+      .replace(/from "[^"]*constants\/features(\.js)?"/g, 'from "./features.js"')
   );
 
   const clientMod = await import(pathToFileURL(path.join(tmp, "client.js")).href);

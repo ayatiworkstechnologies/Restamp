@@ -17,7 +17,7 @@ import {
   Keyboard,
   BackHandler,
 } from "react-native";
-import { ScrollView, KeyboardAvoidingView } from "../../../shared/components/KeyboardSafe.js";
+import { ScrollView, KeyboardAvoidingView, hasKeyboardController } from "../../../shared/components/KeyboardSafe.js";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path, Rect, Defs, LinearGradient, Stop } from "react-native-svg";
 import {
@@ -60,8 +60,8 @@ import {
   resolvePostLoginDecision,
   routeTargetForRole,
 } from "../loginRouting.js";
-import RoleSelectionView from "../components/RoleSelectionView.js";
 import LocationCaptureView from "../../location/LocationCaptureView.js";
+import { createOtpVerificationGuard } from "../otpVerifyGuard.js";
 import { isLocationOnboardingSkipped, markLocationOnboardingSkipped } from "../../../shared/api/userLocation.js";
 import { AGENT_MODULE_ENABLED, AGENT_ROLE_VISIBLE } from "../../../shared/constants/features.js";
 import RestampLoginLogo from "../../../shared/components/RestampLoginLogo.js";
@@ -222,17 +222,20 @@ export default function LoginScreen({ navigation }) {
   const [detailsPhone, setDetailsPhone] = useState("");
   const [detailsPhoneFocused, setDetailsPhoneFocused] = useState(false);
   const [detailsPhoneTouched, setDetailsPhoneTouched] = useState(false);
-  // Intended journey for a brand-new user (one initial role selected in Step 3).
-  const [intendedRole, setIntendedRole] = useState("buyer");
-  // Returning users with multiple unlocked roles pick one in Step 4.
-  const [availableLoginRoles, setAvailableLoginRoles] = useState([]);
-  const [selectedLoginRole, setSelectedLoginRole] = useState("BUYER");
 
   // Timer for resend OTP
   const [timer, setTimer] = useState(30);
   const [canResend, setCanResend] = useState(false);
   const pendingRegTokenRef = useRef(null);
   const [busy, setBusy] = useState(false);
+  const [autoVerifyPending, setAutoVerifyPending] = useState(false);
+  const verifyingRef = useRef(false);
+  const resendingRef = useRef(false);
+  const [resendNotice, setResendNotice] = useState("");
+  const otpGuardRef = useRef(null);
+  if (!otpGuardRef.current) {
+    otpGuardRef.current = createOtpVerificationGuard();
+  }
   const duplicatePhonePopupOpenRef = useRef(false);
 
   // Backend code from the backend's fixed testing OTP (never used by email OTP).
@@ -250,7 +253,13 @@ export default function LoginScreen({ navigation }) {
     const hideEvt = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
     const onShow = () => {
       setKeyboardUp(true);
-      setTimeout(() => phoneScrollRef.current?.scrollToEnd?.({ animated: true }), 120);
+      // In native builds KeyboardAwareScrollView already scrolls the focused
+      // field into view. scrollToEnd there jumped into the scroll view's extra
+      // keyboard padding and left the form off screen, so only use it as the
+      // fallback (Expo Go / web).
+      if (!hasKeyboardController) {
+        setTimeout(() => phoneScrollRef.current?.scrollToEnd?.({ animated: true }), 120);
+      }
     };
     const onHide = () => setKeyboardUp(false);
     const a = Keyboard.addListener(showEvt, onShow);
@@ -280,7 +289,9 @@ export default function LoginScreen({ navigation }) {
 
   const loginSucceededRef = useRef(false);
   useEffect(() => {
+    const guard = otpGuardRef.current;
     return () => {
+      guard?.clearTimer(setAutoVerifyPending);
       if (!loginSucceededRef.current) {
         try {
           clearPendingAction();
@@ -306,6 +317,7 @@ export default function LoginScreen({ navigation }) {
     if (Platform.OS !== "android") return undefined;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (step === 2) {
+        otpGuardRef.current?.reset(setAutoVerifyPending);
         setStep(0);
         return true;
       }
@@ -439,8 +451,15 @@ export default function LoginScreen({ navigation }) {
       if (detail) return detail;
       return "Enter a valid email address.";
     }
-    if (e.status === 429 || e.kind === "retry_later")
+    if (e.status === 429 || e.kind === "retry_later") {
+      const detail = typeof e?.detail === "string" ? e.detail.trim() : "";
+      if (detail) return detail;
+      if (typeof e?.retryAfter === "number" && e.retryAfter > 0) {
+        const unit = e.retryAfter === 1 ? "second" : "seconds";
+        return `Too many OTP requests. Please wait ${e.retryAfter} ${unit} before trying again.`;
+      }
       return "Too many attempts. Please wait a while and try again.";
+    }
     if (e.kind === "timeout")
       return "The request timed out. Please check your connection and try again.";
     if (e.kind === "offline")
@@ -478,6 +497,8 @@ export default function LoginScreen({ navigation }) {
       await requestEmailOtp(targetEmail);
       setDevCode(null);
       setLoginEmail(targetEmail);
+      otpGuardRef.current?.reset(setAutoVerifyPending);
+      setResendNotice("");
       setOtp(["", "", "", "", "", ""]);
       setStep(2);
       setTimer(60);
@@ -485,80 +506,104 @@ export default function LoginScreen({ navigation }) {
       setFocusedOtpIndex(0);
     } catch (e) {
       setDevCode(null);
+      if (e?.status === 429 && typeof e?.retryAfter === "number" && e.retryAfter > 0) {
+        setTimer(e.retryAfter);
+        setCanResend(false);
+      }
       showAlert("Sign-in Failed", otpErrorMessage(e));
     } finally {
       setBusy(false);
     }
   };
 
-  // Direct OTP verify call
+  // Direct OTP verify call guarded synchronously so manual submit and delayed
+  // auto-verification can never dispatch two requests for the same code.
   const verifyCode = async (codeToVerify) => {
-    const code = codeToVerify || otp.join("");
-    if (code.length < 6 || busy) {
-      if (code.length < 6) {
-        showAlert(
-          "Incomplete Code",
-          "Please enter the 6-digit code we sent you."
-        );
-      }
-      return;
-    }
-    setBusy(true);
-    try {
-      const tokenResp = await verifyEmailOtp(loginEmail, code);
-      if (tokenResp?.requires_registration && tokenResp?.registration_token) {
-        pendingRegTokenRef.current = tokenResp.registration_token;
-        setFullName("");
-        setEmail(tokenResp.verified_email || loginEmail || "");
-        setDetailsPhone("");
-        setDetailsPhoneTouched(false);
-        setStep(3);
-        if (Platform.OS === "web" && typeof window !== "undefined") {
-          clearAuthEntryFromBrowserHistory(window);
-        }
-        return true;
-      }
-      pendingRegTokenRef.current = null;
-      const userObj = await loginWithToken(tokenResp.access_token, {
-        phone: "",
-        countryCode: selectedCountry.code,
-        refreshToken: tokenResp.refresh_token ?? null,
-        expiresIn: tokenResp.expires_in ?? null,
-      });
-      loginRoleRef.current = userObj?.role ?? null;
-      if (userObj && userObj.isProfileComplete) {
-        await enterAfterLogin(userObj);
-      } else {
-        setFullName([userObj?.firstName, userObj?.lastName].filter(Boolean).join(" "));
-        setEmail(loginEmail || userObj?.email || "");
-        setDetailsPhone("");
-        setDetailsPhoneTouched(false);
-        setStep(3);
-        if (Platform.OS === "web" && typeof window !== "undefined") {
-          clearAuthEntryFromBrowserHistory(window);
-        }
-      }
-      return true;
-    } catch (e) {
-      if (e && (e.status === 401 || e.kind === "login")) {
-        showAlert(
-          "Invalid Code",
-          "That code is incorrect or expired. Please try again."
-        );
-      } else {
-        showAlert("Verification Failed", otpErrorMessage(e));
-      }
+    const guard = otpGuardRef.current;
+    guard.clearTimer(setAutoVerifyPending);
+    if (verifyingRef.current || resendingRef.current || guard.isLocked()) {
       return false;
+    }
+    const code = codeToVerify || otp.join("");
+    if (code.length < 6) {
+      showAlert(
+        "Incomplete Code",
+        "Please enter the 6-digit code we sent you."
+      );
+      return false;
+    }
+    if (busy) {
+      return false;
+    }
+
+    verifyingRef.current = true;
+    try {
+      const outcome = await guard.runVerify(
+        async () => {
+          const tokenResp = await verifyEmailOtp(loginEmail, code);
+          if (tokenResp?.requires_registration && tokenResp?.registration_token) {
+            pendingRegTokenRef.current = tokenResp.registration_token;
+            setFullName("");
+            setEmail(tokenResp.verified_email || loginEmail || "");
+            setDetailsPhone("");
+            setDetailsPhoneTouched(false);
+            setStep(3);
+            if (Platform.OS === "web" && typeof window !== "undefined") {
+              clearAuthEntryFromBrowserHistory(window);
+            }
+            return true;
+          }
+          pendingRegTokenRef.current = null;
+          const userObj = await loginWithToken(tokenResp.access_token, {
+            phone: "",
+            countryCode: selectedCountry.code,
+            refreshToken: tokenResp.refresh_token ?? null,
+            expiresIn: tokenResp.expires_in ?? null,
+          });
+          loginRoleRef.current = userObj?.role ?? null;
+          if (userObj && userObj.isProfileComplete) {
+            await enterAfterLogin(userObj);
+          } else {
+            setFullName([userObj?.firstName, userObj?.lastName].filter(Boolean).join(" "));
+            setEmail(loginEmail || userObj?.email || "");
+            setDetailsPhone("");
+            setDetailsPhoneTouched(false);
+            setStep(3);
+            if (Platform.OS === "web" && typeof window !== "undefined") {
+              clearAuthEntryFromBrowserHistory(window);
+            }
+          }
+          return true;
+        },
+        {
+          onPendingChange: setAutoVerifyPending,
+          onBusyChange: setBusy,
+          onError: (e) => {
+            if (e && (e.status === 401 || e.kind === "login")) {
+              showAlert(
+                "Invalid Code",
+                "That code is incorrect or expired. Please try again."
+              );
+            } else {
+              showAlert("Verification Failed", otpErrorMessage(e));
+            }
+          },
+        }
+      );
+      return outcome.ok;
     } finally {
-      setBusy(false);
+      verifyingRef.current = false;
     }
   };
 
   const handleOtpSubmit = () => {
-    verifyCode(otp.join(""));
+    otpGuardRef.current?.clearTimer(setAutoVerifyPending);
+    void verifyCode(otp.join(""));
   };
 
   const handleOtpChange = (text, index) => {
+    otpGuardRef.current?.clearTimer(setAutoVerifyPending);
+    if (verifyingRef.current || otpGuardRef.current?.isLocked()) return;
     const cleanDigits = text.replace(/[^0-9]/g, "");
     if (cleanDigits.length > 1) {
       // Pasted multi-digit OTP
@@ -572,7 +617,12 @@ export default function LoginScreen({ navigation }) {
       otpInputRefs.current[nextIdx]?.focus();
       setFocusedOtpIndex(nextIdx);
       if (pasted.length === 6) {
-        setTimeout(() => verifyCode(pasted.join("")), 150);
+        const pastedCode = pasted.join("");
+        otpGuardRef.current.scheduleAutoVerify(
+          () => void verifyCode(pastedCode),
+          150,
+          setAutoVerifyPending
+        );
       }
       return;
     }
@@ -590,7 +640,11 @@ export default function LoginScreen({ navigation }) {
     // Auto verify if all 6 filled
     const fullCode = newOtp.join("");
     if (fullCode.length === 6 && cleanDigits) {
-      setTimeout(() => verifyCode(fullCode), 150);
+      otpGuardRef.current.scheduleAutoVerify(
+        () => void verifyCode(fullCode),
+        150,
+        setAutoVerifyPending
+      );
     }
   };
 
@@ -621,26 +675,41 @@ export default function LoginScreen({ navigation }) {
     setFocusedOtpIndex(nextIdx);
     otpInputRefs.current[nextIdx]?.focus();
     if (digits.length === 6) {
-      setTimeout(() => verifyCode(digits.join("")), 150);
+      const filledCode = digits.join("");
+      otpGuardRef.current.scheduleAutoVerify(
+        () => void verifyCode(filledCode),
+        150,
+        setAutoVerifyPending
+      );
     }
   };
 
   const handleResendOtp = async () => {
-    if (!canResend || busy) return;
+    if (!canResend || busy || verifyingRef.current || resendingRef.current) return;
+    otpGuardRef.current?.clearTimer(setAutoVerifyPending);
+    resendingRef.current = true;
     setBusy(true);
     try {
       await requestEmailOtp(loginEmail);
+      otpGuardRef.current?.reset(setAutoVerifyPending);
       setTimer(60);
       setCanResend(false);
       setDevCode(null);
       setOtp(["", "", "", "", "", ""]);
       setFocusedOtpIndex(0);
       otpInputRefs.current[0]?.focus();
-      showAlert("Code Sent", "A new verification code has been emailed to you.");
+      const notice = "New code sent. Please use the latest email; previous codes will no longer work.";
+      setResendNotice(notice);
+      showAlert("Code Sent", notice);
     } catch (e) {
       setDevCode(null);
+      if (e?.status === 429 && typeof e?.retryAfter === "number" && e.retryAfter > 0) {
+        setTimer(e.retryAfter);
+        setCanResend(false);
+      }
       showAlert("Resend Failed", otpErrorMessage(e));
     } finally {
+      resendingRef.current = false;
       setBusy(false);
     }
   };
@@ -670,7 +739,6 @@ export default function LoginScreen({ navigation }) {
     const parts = fullName.trim().split(/\s+/).filter(Boolean);
     const trimmedFirst = parts[0];
     const trimmedLast = parts.slice(1).join(" ");
-    const selectedRole = normalizeRoleCode(intendedRole) || "BUYER";
     setBusy(true);
     try {
       const updatedMe = await completeOnboarding({
@@ -678,7 +746,6 @@ export default function LoginScreen({ navigation }) {
         lastName: trimmedLast,
         email: check.normalizedEmail || null,
         phone: check.formattedPhone || null,
-        role: selectedRole,
         registrationToken: pendingRegTokenRef.current || undefined,
       });
       pendingRegTokenRef.current = null;
@@ -688,11 +755,12 @@ export default function LoginScreen({ navigation }) {
         // ignore
       }
       const entitled = Array.isArray(updatedMe?.available_roles) ? updatedMe.available_roles : [];
+      const initialRole = normalizeRoleCode(updatedMe?.role) || "BUYER";
       const continueAfterOnboarding = () => {
         if (entitled.length === 0) {
-          navigateToRoleApp(selectedRole, { isFirstEntry: true, entitledRoles: [] });
+          navigateToRoleApp("BUYER", { isFirstEntry: true, entitledRoles: [] });
         } else {
-          navigateToRoleApp(updatedMe?.role || selectedRole, {
+          navigateToRoleApp(initialRole, {
             isFirstEntry: false,
             entitledRoles: entitled,
           });
@@ -723,22 +791,6 @@ export default function LoginScreen({ navigation }) {
       } else {
         showAlert(outcome.title, outcome.message);
       }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRoleSelectSubmit = async () => {
-    if (!selectedLoginRole || busy) return;
-    setBusy(true);
-    try {
-      if (loginRoleRef.current !== selectedLoginRole) {
-        await setMyRole(selectedLoginRole);
-        await refreshMe();
-      }
-      navigateToRoleApp(selectedLoginRole);
-    } catch {
-      Alert.alert("Role Switch Failed", "Could not open the selected experience. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -873,9 +925,10 @@ export default function LoginScreen({ navigation }) {
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
               showsVerticalScrollIndicator={false}
+              bottomOffset={150}
             >
               {/* Hero photo fading into the page (hidden behind the keyboard) */}
-              <View style={[styles.gsHero, keyboardUp && styles.gsHeroCompact]}>
+              <View style={styles.gsHero}>
                 <Image source={GET_STARTED_IMAGE} style={styles.wcImage} resizeMode="cover" />
                 <Svg style={styles.wcFade} preserveAspectRatio="none" pointerEvents="none">
                   <Defs>
@@ -1003,6 +1056,8 @@ export default function LoginScreen({ navigation }) {
                 <Text
                   style={styles.lgInlineLink}
                   onPress={() => {
+                    otpGuardRef.current?.reset(setAutoVerifyPending);
+                    setResendNotice("");
                     setLoginEmailTouched(false);
                     setStep(0);
                   }}
@@ -1012,6 +1067,11 @@ export default function LoginScreen({ navigation }) {
               </Text>
 
               <Text style={[styles.lgLabel, { marginTop: 28 }]}>One-time code</Text>
+              {resendNotice ? (
+                <Text style={[styles.lgHelper, { marginTop: 0, marginBottom: 10, color: "#0F766E" }]}>
+                  {resendNotice}
+                </Text>
+              ) : null}
               <View style={[styles.otpDigitsRow, { marginTop: 0, paddingHorizontal: 0 }]}>
                 {otp.map((digit, idx) => {
                   const isFocused = focusedOtpIndex === idx;
@@ -1037,6 +1097,7 @@ export default function LoginScreen({ navigation }) {
                         selectionColor={COLORS.primary}
                         underlineColorAndroid="transparent"
                         autoFocus={idx === 0}
+                        editable={!busy && !autoVerifyPending}
                         accessibilityLabel={`Digit ${idx + 1}`}
                       />
                     </Pressable>
@@ -1077,14 +1138,15 @@ export default function LoginScreen({ navigation }) {
               <TouchableOpacity
                 style={[
                   styles.lgPrimaryBtn,
-                  (!isOtpComplete || busy) && styles.lgPrimaryBtnDisabled,
+                  (!isOtpComplete || busy || autoVerifyPending) && styles.lgPrimaryBtnDisabled,
                 ]}
                 onPress={handleOtpSubmit}
-                disabled={!isOtpComplete || busy}
+                disabled={!isOtpComplete || busy || autoVerifyPending}
                 activeOpacity={0.88}
+                accessibilityState={{ disabled: !isOtpComplete || busy || autoVerifyPending, busy: busy || autoVerifyPending }}
               >
                 <Text style={styles.lgPrimaryBtnText}>
-                  {busy ? "Verifying..." : "Verify and continue"}
+                  {busy || autoVerifyPending ? "Verifying..." : "Verify and continue"}
                 </Text>
               </TouchableOpacity>
               {!keyboardUp && (
@@ -1252,40 +1314,8 @@ export default function LoginScreen({ navigation }) {
                 </>
               )}
 
-              <Text style={[styles.lgLabel, { marginTop: 26 }]}>What brings you to RESTAMP?</Text>
-              {[
-                { key: "buyer", title: "Buyer", sub: "Find a property · free" },
-                { key: "owner", title: "Owner", sub: "List my property · needs Owner Plan" },
-                ...(DEALER_ENABLED && AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE
-                  ? [{ key: "agent", title: "Dealer", sub: "Broker properties · needs Dealer Plan, 1 area free" }]
-                  : []),
-                ...(DEALER_ENABLED
-                  ? [{ key: "dealer", title: "Dealer", sub: "Post and manage properties · needs Dealer Plan" }]
-                  : []),
-              ].map((r) => {
-                const on = intendedRole === r.key;
-                return (
-                  <TouchableOpacity
-                    key={r.key}
-                    style={[styles.lgRoleCard, on && styles.lgRoleCardOn]}
-                    onPress={() => setIntendedRole(r.key)}
-                    activeOpacity={0.85}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: on }}
-                  >
-                    <View style={[styles.lgRadio, on && styles.lgRadioOn]}>
-                      {on ? <View style={styles.lgRadioDot} /> : null}
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.lgRoleTitle}>{r.title}</Text>
-                      <Text style={styles.lgRoleSub}>{r.sub}</Text>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-
-              <Text style={styles.lgHelper}>
-                You can switch roles anytime from Home or Profile.
+              <Text style={[styles.lgHelper, { marginTop: 22 }]}>
+                Your account includes both Buyer and Owner access with Free Plans enabled. You&apos;ll start on the Buyer homepage and can switch anytime from Home.
               </Text>
             </ScrollView>
 
@@ -1304,23 +1334,6 @@ export default function LoginScreen({ navigation }) {
               </TouchableOpacity>
             </View>
           </KeyboardAvoidingView>
-        )}
-
-        {/* ======================================================== */}
-        {/* STEP 4: ROLE SELECTION (MULTI-ROLE RETURNING ACCOUNTS)   */}
-        {/* ======================================================== */}
-        {step === 4 && (
-          <RoleSelectionView
-            title="Choose how to continue"
-            subtitle="Select the RESTAMP experience you want to open."
-            roles={availableLoginRoles}
-            selectedRole={selectedLoginRole}
-            onSelectRole={setSelectedLoginRole}
-            onBack={null}
-            onContinue={handleRoleSelectSubmit}
-            busy={busy}
-            busyLabel="Opening..."
-          />
         )}
 
         {/* ======================================================== */}

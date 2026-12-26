@@ -16,7 +16,7 @@ import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
@@ -33,9 +33,7 @@ writeFileSync(
     .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
 );
 applyRoleImports(tmp, ["owner.js"]);
-const { fetchOwnerLeads, toOwnerLead, selectPropertyLeads, toOwnerProperty } = await import(
-  join(tmp, "owner.js")
-);
+const { fetchOwnerLeads, toOwnerLead, selectPropertyLeads, toOwnerProperty } = await import(pathToFileURL(join(tmp, "owner.js")).href);
 
 function src(rel) {
   return readFileSync(join(ROOT, "..", rel), "utf8");
@@ -232,7 +230,7 @@ check(
 
 // --- 4. P4 status persistence + stale-request protection ---
 {
-  const { updateOwnerLeadStatus } = await import(join(tmp, "owner.js"));
+  const { updateOwnerLeadStatus } = await import(pathToFileURL(join(tmp, "owner.js")).href);
 
   // Update contract: PATCH path, normalized vocab, reason forwarded.
   let patchUrl = null;
@@ -355,8 +353,8 @@ check(
       !profileSrc.includes("countText") &&
       !profileSrc.includes("activePropertiesCount") &&
       !profileSrc.includes("visitsCount") &&
-      profileSrc.includes("badgeRow") &&
-      profileSrc.includes('navigation.navigate("Leads")')
+      // Leads is reached from its own bottom tab (Profile no longer lists it).
+      src("src/features/owner/navigation/OwnerNavigator.js").includes('<Tab.Screen name="Leads" component={OwnerLeadsScreen} />')
   );
   const mapped = toOwnerProperty({
     listing_id: 42,

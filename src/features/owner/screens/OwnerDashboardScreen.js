@@ -59,7 +59,17 @@ export default function OwnerDashboardScreen({ navigation, route }) {
     Platform.OS === "android" ? (StatusBar.currentHeight || 28) : 0
   );
 
-  const { properties: localProperties, leads, subscription: ownerSubscription, dealerSubscription, ownerProfile } = useOwner();
+  const {
+    properties: localProperties,
+    leads,
+    subscription: ownerSubscription,
+    dealerSubscription,
+    ownerProfile,
+    ownerPlanStatus,
+    hasOwnerPlan,
+    remainingOwnerCredits,
+    refreshPlans,
+  } = useOwner();
   const subscription = isDealer ? dealerSubscription : ownerSubscription;
   const auth = useAuth();
   const authUser = auth?.user;
@@ -147,15 +157,17 @@ export default function OwnerDashboardScreen({ navigation, route }) {
     loadVisitsTotal();
     loadDealerPurchased();
     loadDealerDashboard();
+    if (!isDealer) refreshPlans?.();
     const unsubscribe = navigation.addListener("focus", () => {
       loadLiveListings();
       loadRecentLeads();
       loadVisitsTotal();
       loadDealerPurchased();
       loadDealerDashboard();
+      if (!isDealer) refreshPlans?.();
     });
     return unsubscribe;
-  }, [navigation, isDealer, loadLiveListings, loadRecentLeads, loadVisitsTotal, loadDealerDashboard, loadDealerPurchased, reloadPlanAndCoverage]);
+  }, [navigation, refreshPlans, isDealer, loadLiveListings, loadRecentLeads, loadVisitsTotal, loadDealerDashboard, loadDealerPurchased, reloadPlanAndCoverage]);
 
   // Invalidate in-flight lead & location fetches on unmount.
   useEffect(() => {
@@ -337,7 +349,7 @@ export default function OwnerDashboardScreen({ navigation, route }) {
                 {primaryProperty ? "Live" : "Start"}
               </Text>
             </View>
-            <ArrowRight size={18} color="#475569" style={{ marginLeft: 10 }} />
+            <ArrowRight size={18} color="#2563EB" style={{ marginLeft: 10 }} />
           </View>
         </TouchableOpacity>
 
@@ -554,46 +566,101 @@ export default function OwnerDashboardScreen({ navigation, route }) {
         )}
 
         {/* 6. OWNER PLAN & QUOTA (Owner only; Dealer shows its per-PIN locations card below) */}
-        {!isDealer && (
-        <View style={styles.minimalSection}>
-          <View style={styles.sectionHeader}>
-            <View style={{ flexDirection: "row", alignItems: "center" }}>
-              <ShieldCheck size={18} color="#16A34A" style={{ marginRight: 6 }} />
-              <Text style={styles.sectionTitle}>Owner Plan</Text>
-            </View>
-            <View style={styles.planStatusPill}>
-              <Text style={styles.planStatusText}>Active</Text>
-            </View>
-          </View>
+        {!isDealer && (() => {
+          const isPlanActive = Boolean(hasOwnerPlan);
+          const statusLabel =
+            ownerPlanStatus === "loading"
+              ? "Loading..."
+              : ownerPlanStatus === "error"
+              ? "Unavailable"
+              : isPlanActive
+              ? "Active"
+              : "Inactive";
+          const usedCount =
+            typeof subscription?.usedListings === "number" ? subscription.usedListings : 0;
+          const hasLimit =
+            typeof subscription?.listingLimit === "number" ||
+            subscription?.listingLimit === Infinity;
+          const remainingPosts =
+            typeof subscription?.listingsRemaining === "number"
+              ? Math.max(0, subscription.listingsRemaining)
+              : typeof remainingOwnerCredits === "number"
+              ? Math.max(0, remainingOwnerCredits)
+              : null;
+          return (
+            <View style={styles.minimalSection}>
+              <View style={styles.sectionHeader}>
+                <View style={{ flexDirection: "row", alignItems: "center" }}>
+                  <ShieldCheck size={18} color={isPlanActive ? "#16A34A" : "#64748B"} style={{ marginRight: 6 }} />
+                  <Text style={styles.sectionTitle}>Owner Plan</Text>
+                </View>
+                <View
+                  style={[
+                    styles.planStatusPill,
+                    !isPlanActive && { backgroundColor: "#F1F5F9" },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.planStatusText,
+                      !isPlanActive && { color: "#475569" },
+                    ]}
+                  >
+                    {statusLabel}
+                  </Text>
+                </View>
+              </View>
 
-          <View style={styles.minimalListCard}>
-            <View style={styles.planRowItem}>
-              <Text style={styles.planKey}>Current Plan</Text>
-              <Text style={styles.planVal}>{subscription?.hasPurchased ? subscription.planName || subscription.name : "No active plan"}</Text>
-            </View>
-            <View style={styles.planRowDivider} />
-            <View style={styles.planRowItem}>
-              <Text style={styles.planKey}>Validity</Text>
-              <Text style={styles.planVal}>{subscription?.validity || "—"}</Text>
-            </View>
-            <View style={styles.planRowDivider} />
-            <View style={styles.planRowItem}>
-              <Text style={styles.planKey}>Listing Quota</Text>
-              <Text style={styles.planVal}>
-                {activeCount} of {formatListingLimit(subscription?.listingLimit ?? 5)} used
-              </Text>
-            </View>
+              <View style={styles.minimalListCard}>
+                <View style={styles.planRowItem}>
+                  <Text style={styles.planKey}>Current Plan</Text>
+                  <Text style={styles.planVal}>
+                    {isPlanActive
+                      ? subscription.planName || subscription.name
+                      : ownerPlanStatus === "loading"
+                      ? "Loading..."
+                      : "No active plan"}
+                  </Text>
+                </View>
+                <View style={styles.planRowDivider} />
+                <View style={styles.planRowItem}>
+                  <Text style={styles.planKey}>Validity</Text>
+                  <Text style={styles.planVal}>{isPlanActive ? subscription?.validity || "—" : "—"}</Text>
+                </View>
+                <View style={styles.planRowDivider} />
+                <View style={styles.planRowItem}>
+                  <Text style={styles.planKey}>Listing Quota</Text>
+                  <Text style={styles.planVal}>
+                    {hasLimit
+                      ? `${usedCount} of ${formatListingLimit(subscription.listingLimit)} used`
+                      : ownerPlanStatus === "loading"
+                      ? "Loading..."
+                      : `${usedCount} used`}
+                  </Text>
+                </View>
+                <View style={styles.planRowDivider} />
+                <View style={styles.planRowItem}>
+                  <Text style={styles.planKey}>Remaining Posts</Text>
+                  <Text style={styles.planVal}>
+                    {subscription?.listingLimit === Infinity
+                      ? "Unlimited"
+                      : remainingPosts !== null
+                      ? `${remainingPosts} ${remainingPosts === 1 ? "Property Post" : "Property Posts"} Remaining`
+                      : "—"}
+                  </Text>
+                </View>
 
-            <TouchableOpacity
-              style={styles.managePlanBtn}
-              onPress={handleManagePlan}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.managePlanBtnText}>Manage Subscription</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-        )}
+                <TouchableOpacity
+                  style={styles.managePlanBtn}
+                  onPress={handleManagePlan}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.managePlanBtnText}>Manage Subscription</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          );
+        })()}
 
         {/* 6b. DEALER PLAN (Purchased PIN locations summary & navigation to details) */}
         {isDealer && (
@@ -698,11 +765,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     borderBottomWidth: 1,
     borderColor: "#EEF2F6",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 3,
     zIndex: 100,
   },
   header: {
@@ -822,7 +884,7 @@ const styles = StyleSheet.create({
 
   // 3. Feature Status Card: Primary Active Listing
   featureCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: COLORS.primaryLight,
     borderRadius: 16,
     paddingHorizontal: 16,
     paddingVertical: 14,
@@ -830,13 +892,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     marginBottom: 10,
-    borderWidth: 1,
-    borderColor: "#EEF2F6",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 2,
+    borderWidth: 1.5,
+    borderColor: COLORS.primaryBorder,
   },
   featureLeftCol: {
     flex: 1,
@@ -845,7 +902,7 @@ const styles = StyleSheet.create({
   featureCardSub: {
     fontSize: 11.5,
     fontWeight: "600",
-    color: "#64748B",
+    color: COLORS.primary,
     letterSpacing: 0.3,
     textTransform: "uppercase",
     marginBottom: 2,
@@ -893,12 +950,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 13,
     borderWidth: 1,
-    borderColor: "#EEF2F6",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 2,
+    borderColor: "#E2E8F0",
   },
   metricCardTop: {
     flexDirection: "row",
@@ -941,11 +993,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginTop: 14,
     marginBottom: 16,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 10,
-    elevation: 4,
   },
   addBannerLeft: {
     flexDirection: "row",
@@ -1043,12 +1090,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#EEF2F6",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 2,
+    borderColor: "#E2E8F0",
   },
   enquiryAvatarWrap: {
     width: 44,

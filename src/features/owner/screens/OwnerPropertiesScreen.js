@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -17,7 +18,6 @@ import {
   Search,
   SlidersHorizontal,
   Plus,
-  Building2,
   X,
   Filter,
   ArrowUpRight,
@@ -32,7 +32,7 @@ import { resetToLogin } from "../../../shared/navigation/navRef.js";
 import RestampLogo from "../../../shared/components/RestampLogo.js";
 import OwnerHeader from "../components/OwnerHeader.js";
 import OwnerPropertyCard from "../components/OwnerPropertyCard.js";
-import EmptyState from "../components/EmptyState.js";
+import PropertiesEmptyState from "../components/PropertiesEmptyState.js";
 import ConfirmationModal from "../components/ConfirmationModal.js";
 import PropertyDetailModal from "../../buyer/components/PropertyDetailModal.js";
 
@@ -632,25 +632,24 @@ export default function OwnerPropertiesScreen({ route, navigation, headerAccesso
             })}
           </ScrollView>
         </View>
-        {filteredProperties.length === 0 ? (
-          <EmptyState
-            icon={Building2}
-            title={
-              activeTab === "All"
-                ? "No Properties Yet"
-                : activeTab === "Draft"
-                  ? "No Saved Drafts Yet"
-                  : `No ${activeTab} Properties`
-            }
-            description={
-              activeTab === "All"
-                ? "Start by adding your first property to receive verified buyer enquiries."
-                : activeTab === "Draft"
-                  ? "Start a listing and tap Save Draft to resume it here later."
-                  : `You currently have zero properties under the ${activeTab} category.`
-            }
-            buttonTitle="Add Property"
-            onButtonPress={() => navigation.navigate("Add", freshAddParams())}
+        {filteredProperties.length === 0 && activeTab !== "Draft" && !liveProperties ? (
+          // Not loaded yet (or failed: the banner above says so) — never claim
+          // a tab is empty before the server has answered.
+          loadError ? null : (
+            <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 48 }} />
+          )
+        ) : filteredProperties.length === 0 ? (
+          <PropertiesEmptyState
+            tab={activeTab}
+            query={searchQuery}
+            counts={{
+              all: properties.length,
+              active: countForTab("Active"),
+              pending: countForTab("Pending"),
+            }}
+            onAdd={() => navigation.navigate("Add", freshAddParams())}
+            onShowTab={setActiveTab}
+            onClearSearch={() => setSearchQuery("")}
           />
         ) : (
           filteredProperties.map((prop) => (

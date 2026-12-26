@@ -118,8 +118,8 @@ check(
   // for the Dealer (backend BROKER) plans, so the Agent Plan tab needs BOTH flags; the Dealer
   // Plan tab is always listed.
   "A3 Menu's Agent Plan tab exists only when enabled AND the Agent role is visible, the Dealer tab is listed, and initialTab is validated against them",
-  menuSrc.includes('...(AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE ? [{ id: "agent", label: "Dealer Plan", icon: Briefcase }] : [])') &&
-    menuSrc.includes('{ id: "dealer", label: "Dealer Plan", icon: Building2 }') &&
+  menuSrc.includes('...(DEALER_ENABLED && AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE ? [{ id: "agent", label: "Dealer Plan", icon: Briefcase }] : [])') &&
+    menuSrc.includes('...(DEALER_ENABLED ? [{ id: "dealer", label: "Dealer Plan", icon: Building2 }] : [])') &&
     menuSrc.includes('VERTICAL_TABS.some((t) => t.id === requestedTab) ? requestedTab : "owner"')
 );
 const memberSrc = src("features/buyer/screens/ActiveMembershipsScreen.js");

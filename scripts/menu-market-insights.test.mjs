@@ -54,7 +54,7 @@ check(
 
 const paneAt = menuSrc.indexOf('activeVerticalTab === "insights"');
 const pane = paneAt >= 0 ? menuSrc.slice(paneAt, menuSrc.indexOf("<View style={{ height: 40 }} />", paneAt)) : "";
-check("I3 the insights pane still exists (design preserved)", pane.includes("Chennai Market Insights") && pane.includes("styles.insightBox"));
+check("I3 the insights pane still exists (design preserved)", /(Chennai|India) Market Insights/.test(pane) && pane.includes("styles.insightBox"));
 check("I4 it shows the neutral 'not available yet' state", pane.includes("Market insights are not available yet."));
 check(
   "I5 its only action is the honest Search shortcut",

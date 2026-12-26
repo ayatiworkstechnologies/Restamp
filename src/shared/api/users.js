@@ -313,6 +313,7 @@ export async function switchAccountRole({
     currentRole,
     availableRoles,
     visitedRoles: auth?.visitedRoles,
+    entitledRoles: availableRoles,
   });
   if (plan.action === "blocked") {
     Alert.alert("Role Unavailable", "This role is not available on your account.");

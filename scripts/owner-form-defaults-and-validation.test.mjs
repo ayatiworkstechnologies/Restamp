@@ -1,7 +1,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stageRoleDeps, applyRoleImports, stageApiClient } from "./lib/stageRoleDeps.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,7 +18,7 @@ writeFileSync(
     .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
 );
 applyRoleImports(tmp, ["owner.js"]);
-const { buildPayload, toEditForm } = await import(path.join(tmp, "owner.js"));
+const { buildPayload, toEditForm } = await import(pathToFileURL(path.join(tmp, "owner.js")).href);
 
 let failures = 0;
 function check(name, cond, extra) {

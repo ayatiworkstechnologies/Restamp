@@ -22,6 +22,8 @@ import { resolveRestoredHomePlan } from "../src/features/auth/session.js";
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const src = (rel) => readFileSync(join(ROOT, "..", "src", rel), "utf8");
 
+import { DEALER_ENABLED } from "../src/shared/constants/features.js";
+
 let failures = 0;
 function check(name, cond, extra) {
   if (cond) {
@@ -146,14 +148,18 @@ function check(name, cond, extra) {
 
   const s5 = resolveRoleEntryDestination("BROKER", {});
   check(
-    "4.5 First-time Dealer -> Dealer Plans",
-    s5.routeName === "RolePlans" && s5.params?.lockedTab === "dealer" && s5.isFirstEntry
+    "4.5 First-time Dealer -> Dealer Plans (or DealerUnavailable when DEALER_ENABLED=false)",
+    DEALER_ENABLED
+      ? s5.routeName === "RolePlans" && s5.params?.lockedTab === "dealer" && s5.isFirstEntry
+      : s5.routeName === "DealerNavigator" && s5.destination === "dealer_unavailable" && !s5.isFirstEntry
   );
 
   const s6 = resolveRoleEntryDestination("BROKER", { BROKER: true });
   check(
-    "4.6 Returning Dealer -> Dealer Dashboard",
-    s6.routeName === "DealerNavigator" && s6.params?.screen === "Dashboard" && !s6.isFirstEntry
+    "4.6 Returning Dealer -> Dealer Dashboard (or DealerUnavailable when DEALER_ENABLED=false)",
+    DEALER_ENABLED
+      ? s6.routeName === "DealerNavigator" && s6.params?.screen === "Dashboard" && !s6.isFirstEntry
+      : s6.routeName === "DealerNavigator" && s6.destination === "dealer_unavailable" && !s6.isFirstEntry
   );
 
   // Scenarios 7-10: switching into a role for the first time
@@ -174,9 +180,15 @@ function check(name, cond, extra) {
     availableRoles: ["BUYER", "OWNER", "BROKER"],
     visitedRoles: { BUYER: true },
   });
+  const d8 = resolveRoleEntryDestination("BROKER", { BUYER: true });
   check(
-    "4.8 Buyer -> first-time Dealer -> Dealer Plans",
-    s8.resetState.routes[0].name === "RolePlans" && s8.resetState.routes[0].params.lockedTab === "dealer"
+    "4.8 Buyer -> first-time Dealer -> Dealer Plans (or DealerUnavailable when DEALER_ENABLED=false)",
+    DEALER_ENABLED
+      ? s8.resetState.routes[0].name === "RolePlans" && s8.resetState.routes[0].params.lockedTab === "dealer"
+      : s8.action === "switch" &&
+          s8.resetState.routes[0].name === "DealerNavigator" &&
+          s8.resetState.routes[0].params === undefined &&
+          d8.destination === "dealer_unavailable"
   );
 
   const s9 = planRoleSwitchExecution({
@@ -185,9 +197,15 @@ function check(name, cond, extra) {
     availableRoles: ["BUYER", "OWNER", "BROKER"],
     visitedRoles: { OWNER: true },
   });
+  const d9 = resolveRoleEntryDestination("BROKER", { OWNER: true });
   check(
-    "4.9 Owner -> first-time Dealer -> Dealer Plans",
-    s9.resetState.routes[0].name === "RolePlans" && s9.resetState.routes[0].params.lockedTab === "dealer"
+    "4.9 Owner -> first-time Dealer -> Dealer Plans (or DealerUnavailable when DEALER_ENABLED=false)",
+    DEALER_ENABLED
+      ? s9.resetState.routes[0].name === "RolePlans" && s9.resetState.routes[0].params.lockedTab === "dealer"
+      : s9.action === "switch" &&
+          s9.resetState.routes[0].name === "DealerNavigator" &&
+          s9.resetState.routes[0].params === undefined &&
+          d9.destination === "dealer_unavailable"
   );
 
   const s10 = planRoleSwitchExecution({

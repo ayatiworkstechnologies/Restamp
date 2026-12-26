@@ -863,14 +863,14 @@ const styles = StyleSheet.create({
     borderRadius: 100,
     borderWidth: 1.5,
     borderColor: COLORS.primary,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: COLORS.primary,
     justifyContent: "center",
     alignItems: "center",
   },
   viewNumberBtnText: {
     fontSize: 12,
     fontWeight: "700",
-    color: COLORS.primary,
+    color: "#FFFFFF",
   },
   whatsAppCircleBtn: {
     width: 34,

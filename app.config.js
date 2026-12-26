@@ -113,7 +113,7 @@ module.exports = ({ config }) => {
     ...config,
     android: {
       ...(config.android || {}),
-      versionCode: 2,
+      versionCode: 3,
     },
     plugins,
   };

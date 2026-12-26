@@ -5,7 +5,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stageRoleDeps, applyRoleImports, stageApiClient } from "./lib/stageRoleDeps.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -34,7 +34,7 @@ const {
   MAX_AREA_SQFT,
   MAX_TOTAL_FLOORS,
   MAX_PRICE_RUPEES,
-} = await import(path.join(tmp, "owner.js"));
+} = await import(pathToFileURL(path.join(tmp, "owner.js")).href);
 
 let failures = 0;
 function check(name, cond, extra) {

@@ -256,6 +256,8 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
     addProperty,
     subscription,
     ownerProfile,
+    ownerPlanStatus,
+    refreshPlans,
   } = useOwner();
   const { user: authUser } = useAuth();
 
@@ -1538,6 +1540,7 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
           // the stored photo instead of saving a duplicate.
           clientUploadId: photo.id,
           replaceMediaId,
+          readBytes: nativeFs?.readBytesAsync,
           retryDiagnostics: isRetry,
         });
         if (saved && saved.url) {
@@ -1626,6 +1629,8 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       publishedProperty.coverPhoto = serverCover || serverGallery[0];
     }
     addProperty(publishedProperty);
+    // Refresh authoritative backend Owner posting allowance after publishing.
+    refreshPlans?.();
     // Publishing succeeded: the server draft (if any) is now redundant.
     // Delete is best-effort AFTER success — a delete failure never fails
     // the publish, and the draft is never removed before success.
@@ -1769,12 +1774,23 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
       return;
     }
 
-    // Check subscription active (Add mode only: edits and pending photo retries consume no new quota).
-    const isSubActive =
-      subscription?.active &&
-      (subscription?.usedListings || 0) < (subscription?.listingLimit || 5);
+    // Check subscription allowance when backend plan data is ready (Add mode only:
+    // edits and pending photo retries consume no new quota). Never fall back to a
+    // hardcoded limit of 5; let the backend enforce 402 if state is still loading/error.
+    const hasNumericLimit =
+      typeof subscription?.listingLimit === "number" && Number.isFinite(subscription.listingLimit);
+    const hasServerAllowanceExhausted =
+      ownerPlanStatus === "ready" &&
+      subscription?.active === true &&
+      ((typeof subscription?.listingsRemaining === "number" && subscription.listingsRemaining <= 0) ||
+        (hasNumericLimit && (subscription?.usedListings || 0) >= subscription.listingLimit));
+    const hasNoActivePlanLoaded =
+      ownerPlanStatus === "ready" && subscription?.hasPurchased === false && subscription?.listingLimit === 0;
 
-    if (!isSubActive && !shouldBypassSubscriptionGate({ isEditing, editingListingId, pendingListingId })) {
+    if (
+      (hasServerAllowanceExhausted || hasNoActivePlanLoaded) &&
+      !shouldBypassSubscriptionGate({ isEditing, editingListingId, pendingListingId })
+    ) {
       if (isRetryAttempt) retryLocalError("subscriptionGate", "Subscription gate triggered unexpectedly");
       setShowRenewModal(true);
       return;
@@ -1926,7 +1942,17 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
             setErrors((prev) => ({ ...prev, location: locationMessage }));
           } else if (err?.kind === "login" || err?.status === 401) {
             message = "Your session has expired. Please log in again, then try saving.";
-          } else if (err?.kind === "denied" || err?.status === 403) {
+          } else if (err?.status === 402) {
+        const errCode = err?.data?.code || err?.data?.detail?.code || "";
+        refreshPlans?.();
+        message =
+          errCode === "OWNER_PLAN_LIMIT"
+            ? "You have reached your property posting limit on your current Owner Plan. Upgrade to post more properties."
+            : errCode === "POSTER_PLAN_REQUIRED"
+            ? "An active Owner Plan is required to publish a property. Please check your Owner Plan and try again."
+            : rawDetail || "Your property posting allowance has been reached. Please upgrade your Owner Plan.";
+        setShowRenewModal(true);
+      } else if (err?.kind === "denied" || err?.status === 403) {
             message = "Your account does not have Owner access yet. Please re-enter Owner mode and try again.";
           } else if (err?.kind === "validation" || err?.status === 400 || err?.status === 422) {
             if (/state/i.test(rawDetail)) setErrors((prev) => ({ ...prev, state: rawDetail }));
@@ -2062,6 +2088,16 @@ export default function OwnerAddPropertyScreen({ route, navigation }) {
         setErrors((prev) => ({ ...prev, location: locationMessage }));
       } else if (err?.kind === "login" || err?.status === 401) {
         message = "Your session has expired. Please log in again, then try publishing.";
+      } else if (err?.status === 402) {
+        const errCode = err?.data?.code || err?.data?.detail?.code || "";
+        refreshPlans?.();
+        message =
+          errCode === "OWNER_PLAN_LIMIT"
+            ? "You have reached your property posting limit on your current Owner Plan. Upgrade to post more properties."
+            : errCode === "POSTER_PLAN_REQUIRED"
+            ? "An active Owner Plan is required to publish a property. Please check your Owner Plan and try again."
+            : rawDetail || "Your property posting allowance has been reached. Please upgrade your Owner Plan.";
+        setShowRenewModal(true);
       } else if (err?.kind === "denied" || err?.status === 403) {
         message = "Your account does not have Owner access yet. Please re-enter Owner mode and try again.";
       } else if (err?.kind === "validation" || err?.status === 400 || err?.status === 422) {

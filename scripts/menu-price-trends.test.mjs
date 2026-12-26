@@ -66,7 +66,7 @@ check(
 check(
   "T6 Owner Plan tab and its gating are unchanged",
   menuSrc.includes('{ id: "owner", label: "Owner Plan", icon: Crown }') &&
-    menuSrc.includes('...(AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE ? [{ id: "agent", label: "Dealer Plan", icon: Briefcase }] : [])')
+    menuSrc.includes('...(DEALER_ENABLED && AGENT_MODULE_ENABLED && AGENT_ROLE_VISIBLE ? [{ id: "agent", label: "Dealer Plan", icon: Briefcase }] : [])')
 );
 
 if (failures) {

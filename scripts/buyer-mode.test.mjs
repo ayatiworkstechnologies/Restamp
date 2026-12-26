@@ -28,7 +28,7 @@ import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src", "api");
@@ -39,7 +39,7 @@ const {
   isBuyerRole,
   isRoleGateError,
   normalizeRole,
-} = await import(join(ROOT, "..", "src", "features", "buyer", "api", "buyerModeCore.js"));
+} = await import(pathToFileURL(join(ROOT, "..", "src", "features", "buyer", "api", "buyerModeCore.js")).href);
 
 // --- Real client wiring (needs the tmp/extension harness) ----------------
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
@@ -64,12 +64,12 @@ for (const f of ["buyerMode.js", "enquiries.js", "visits.js", "contact.js", "sav
   );
 }
 applyRoleImports(tmp, ["visits.js"]);
-const client = await import(join(tmp, "client.js"));
-const buyerMode = await import(join(tmp, "buyerMode.js"));
-const enquiries = await import(join(tmp, "enquiries.js"));
-const visits = await import(join(tmp, "visits.js"));
-const contact = await import(join(tmp, "contact.js"));
-const saved = await import(join(tmp, "saved.js"));
+const client = await import(pathToFileURL(join(tmp, "client.js")).href);
+const buyerMode = await import(pathToFileURL(join(tmp, "buyerMode.js")).href);
+const enquiries = await import(pathToFileURL(join(tmp, "enquiries.js")).href);
+const visits = await import(pathToFileURL(join(tmp, "visits.js")).href);
+const contact = await import(pathToFileURL(join(tmp, "contact.js")).href);
+const saved = await import(pathToFileURL(join(tmp, "saved.js")).href);
 
 let failures = 0;
 function check(name, cond, extra) {

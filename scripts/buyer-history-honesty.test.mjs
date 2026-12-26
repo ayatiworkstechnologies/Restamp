@@ -18,7 +18,7 @@ import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
@@ -41,8 +41,8 @@ for (const f of ["saved.js", "enquiries.js", "buyerMode.js"]) {
       .replace(/from "[^"]*buyerModeCore(\.js)?"/g, 'from "./buyerModeCore.js"')
   );
 }
-const savedApi = await import(join(tmp, "saved.js"));
-const enquiriesApi = await import(join(tmp, "enquiries.js"));
+const savedApi = await import(pathToFileURL(join(tmp, "saved.js")).href);
+const enquiriesApi = await import(pathToFileURL(join(tmp, "enquiries.js")).href);
 
 function src(rel) {
   return readFileSync(join(ROOT, "..", rel), "utf8");

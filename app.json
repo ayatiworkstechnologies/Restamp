@@ -12,7 +12,7 @@
     ],
     "android": {
       "package": "com.restamp.app",
-      "versionCode": 2,
+      "versionCode": 3,
       "googleServicesFile": "./google-services.json",
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
@@ -40,6 +40,7 @@
     },
     "plugins": [
       "./plugins/withLocalHttpCleartext",
+      "./plugins/withOptionalHardware",
       [
         "expo-notifications",
         {

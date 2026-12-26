@@ -15,8 +15,10 @@ import {
   Linking,
   ActivityIndicator,
   StatusBar,
+  Keyboard,
+  ScrollView as PlainScrollView,
 } from "react-native";
-import { ScrollView } from "../../../shared/components/KeyboardSafe.js";
+import { ScrollView, KeyboardAvoidingView } from "../../../shared/components/KeyboardSafe.js";
 import {
   ArrowLeft,
   Heart,
@@ -181,6 +183,29 @@ function PropertyDetailModal({
   // In-flight guard for actions on the existing visit (confirm/cancel/...).
   const visitActionInFlight = useRef(false);
   const [isEnquiryModalOpen, setIsEnquiryModalOpen] = useState(false);
+
+  // While the keyboard is open the enquiry sheet sits above it, with the
+  // message field and Send button both visible.
+  const enquiryScrollRef = useRef(null);
+  const [enquiryKeyboardOpen, setEnquiryKeyboardOpen] = useState(false);
+  useEffect(() => {
+    if (!isEnquiryModalOpen) return undefined;
+    const ios = Platform.OS === "ios";
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () =>
+      setEnquiryKeyboardOpen(true)
+    );
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () =>
+      setEnquiryKeyboardOpen(false)
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+      setEnquiryKeyboardOpen(false);
+    };
+  }, [isEnquiryModalOpen]);
+  const keepEnquiryMessageInView = () => {
+    if (enquiryKeyboardOpen) enquiryScrollRef.current?.scrollToEnd({ animated: false });
+  };
   const [enquiryTopic, setEnquiryTopic] = useState("Interested in buying");
   const [enquiryMessage, setEnquiryMessage] = useState(
     "Hello, I am interested in this property. Please share further details."
@@ -1522,10 +1547,8 @@ function PropertyDetailModal({
         <View
           style={[
             styles.bottomBar,
-            {
-              paddingBottom: Math.max(insets.bottom, 12),
-              height: 72 + Math.max(insets.bottom, 0),
-            },
+            !ownerPreview && styles.bottomBarPill,
+            { bottom: Math.max(insets.bottom, 12) },
           ]}
         >
           {ownerPreview ? (
@@ -1844,7 +1867,7 @@ function PropertyDetailModal({
           animationType="slide"
           onRequestClose={() => setIsEnquiryModalOpen(false)}
         >
-          <View style={styles.enquiryModalOverlay}>
+          <KeyboardAvoidingView behavior="padding" style={styles.enquiryModalOverlay}>
             <TouchableOpacity
               style={styles.backdropPressable}
               activeOpacity={1}
@@ -1869,9 +1892,19 @@ function PropertyDetailModal({
                 </TouchableOpacity>
               </View>
 
-              <ScrollView
+              {/* Plain ScrollView: the KeyboardAvoidingView already makes room. */}
+              <PlainScrollView
+                ref={enquiryScrollRef}
+                style={styles.enquiryScrollView}
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={styles.enquiryModalScroll}
+                contentContainerStyle={[
+                  styles.enquiryModalScroll,
+                  enquiryKeyboardOpen && styles.enquiryModalScrollCompact,
+                ]}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                onLayout={keepEnquiryMessageInView}
+                onContentSizeChange={keepEnquiryMessageInView}
               >
                 {/* Property Preview Card */}
                 <View style={styles.enquiryPropertyCard}>
@@ -1952,16 +1985,16 @@ function PropertyDetailModal({
                 />
 
                 {/* Seller assurance badge */}
-                <View style={styles.enquiryAssuranceBox}>
+                <View style={[styles.enquiryAssuranceBox, enquiryKeyboardOpen && styles.enquiryHidden]}>
                   <Shield size={16} color="#16A34A" style={{ marginRight: 8 }} />
                   <Text style={styles.enquiryAssuranceText}>
                     Your enquiry goes directly to the verified seller. No spam guarantee.
                   </Text>
                 </View>
-              </ScrollView>
+              </PlainScrollView>
 
               {/* Submit CTA */}
-              <View style={styles.enquiryModalFooter}>
+              <View style={[styles.enquiryModalFooter, enquiryKeyboardOpen && styles.enquiryModalFooterCompact]}>
                 <TouchableOpacity
                   style={[
                     styles.enquirySubmitBtn,
@@ -1977,7 +2010,7 @@ function PropertyDetailModal({
                 </TouchableOpacity>
               </View>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
       </View>
     </Modal>
@@ -2823,15 +2856,19 @@ const styles = StyleSheet.create({
   ownerEditBtn: { flex: 1, borderRadius: 100 },
   bottomBar: {
     position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 76,
-    backgroundColor: "transparent",
+    left: 16,
+    right: 16,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
+  },
+  // One outlined pill around Site Visit, Enquire and Call.
+  bottomBarPill: {
+    padding: 6,
+    borderRadius: 100,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: "#FFFFFF",
   },
   bottomCallBtn: {
     width: 48,
@@ -2850,8 +2887,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     height: 48,
     borderRadius: 100,
-    borderWidth: 1.5,
-    borderColor: COLORS.primary,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     backgroundColor: "#FFFFFF",
     flexDirection: "row",
     alignItems: "center",
@@ -3189,6 +3226,10 @@ const styles = StyleSheet.create({
     borderTopColor: "#F1F5F9",
     backgroundColor: "#FFFFFF",
   },
+  enquiryModalFooterCompact: { paddingBottom: 12 },
+  enquiryModalScrollCompact: { paddingBottom: 4 },
+  enquiryScrollView: { flexGrow: 0, flexShrink: 1 },
+  enquiryHidden: { display: "none" },
   enquirySubmitBtn: {
     height: 50,
     borderRadius: 100,

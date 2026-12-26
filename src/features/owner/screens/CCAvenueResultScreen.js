@@ -179,7 +179,7 @@ export default function CCAvenueResultScreen({ route, navigation }) {
           const kind = inferKindFromStatus(res, effectiveMeta);
           await Promise.all([
             auth?.refreshMe?.().catch(() => {}),
-            kind === "owner" ? refreshPlans?.().catch(() => {}) : Promise.resolve(),
+            kind === "owner" ? Promise.resolve(refreshPlans?.()).catch(() => {}) : Promise.resolve(),
             kind === "buyer" ? refreshBuyerPurchaseState().catch(() => {}) : Promise.resolve(),
             kind === "dealer"
               ? Promise.all([
@@ -190,6 +190,15 @@ export default function CCAvenueResultScreen({ route, navigation }) {
           ]);
 
           if (!mountedRef.current || requestSeqRef.current !== reqId) return;
+          const buyerCreditsAfter =
+            kind === "buyer" && typeof res?.credits_granted === "number"
+              ? {
+                  creditsGranted: res.credits_granted,
+                  freeCredits: res.free_unlocks_remaining,
+                  purchasedCredits: res.credit_balance,
+                  totalCredits: res.total_credits_remaining,
+                }
+              : {};
           navigation.reset({
             index: 0,
             routes: [
@@ -205,6 +214,7 @@ export default function CCAvenueResultScreen({ route, navigation }) {
                     (kind === "dealer" ? "Dealer PIN Pack" : "Active Subscription"),
                   amountPaid: formatAmountFromStatus(res, effectiveMeta),
                   txnId: res?.transaction_id || res?.order_id || "—",
+                  ...buyerCreditsAfter,
                 },
               },
             ],

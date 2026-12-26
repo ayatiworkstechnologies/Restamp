@@ -15,7 +15,6 @@ import {
   ShieldCheck,
   MapPin,
   Building2,
-  Users,
   Crown,
   CreditCard,
   FileText,
@@ -31,7 +30,6 @@ import {
   Pencil,
   RotateCcw,
   Settings as SettingsIcon,
-  Wallet,
   Trash2,
 } from "../../../shared/components/HugeIcon.js";
 import COLORS from "../../../shared/constants/colors.js";
@@ -48,8 +46,6 @@ export default function AgentProfileScreen({ navigation }) {
     agentProfile,
     agentPlan,
     selectedLocalities,
-    localityProperties,
-    leads,
     hasActivePlan,
     isPlanExpired,
   } = useAgent();
@@ -214,65 +210,7 @@ export default function AgentProfileScreen({ navigation }) {
           </View>
         </View>
 
-        {/* 3. MY ACTIVITY */}
-        <View style={styles.menuGroup}>
-          <Text style={styles.groupHeading}>MY ACTIVITY</Text>
-
-          <TouchableOpacity
-            style={styles.menuRow}
-            onPress={() => navigation.navigate("Properties")}
-            activeOpacity={0.7}
-          >
-            <View style={styles.menuLeft}>
-              <Building2 size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>Available Properties</Text>
-            </View>
-            <View style={styles.badgeRow}>
-              <View style={styles.countBadge}>
-                <Text style={styles.countText}>{localityProperties.length}</Text>
-              </View>
-              <ChevronRight size={16} color="#94A3B8" />
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.menuRow}
-            onPress={() => navigation.navigate("Activity")}
-            activeOpacity={0.7}
-          >
-            <View style={styles.menuLeft}>
-              <Users size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>My Leads</Text>
-            </View>
-            <View style={styles.badgeRow}>
-              <View style={styles.countBadge}>
-                <Text style={styles.countText}>{leads.length}</Text>
-              </View>
-              <ChevronRight size={16} color="#94A3B8" />
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.menuRow, { borderBottomWidth: 0 }]}
-            onPress={() => navigation.navigate("AgentEarnings")}
-            activeOpacity={0.7}
-          >
-            <View style={styles.menuLeft}>
-              <Wallet size={18} color="#334155" style={styles.menuIcon} />
-              <Text style={styles.menuLabel}>Earnings & Commission</Text>
-            </View>
-            <View style={styles.badgeRow}>
-              <View style={[styles.countBadge, { backgroundColor: "#F0FDF4" }]}>
-                <Text style={[styles.countText, { color: "#16A34A" }]}>
-                  ₹2.4L
-                </Text>
-              </View>
-              <ChevronRight size={16} color="#94A3B8" />
-            </View>
-          </TouchableOpacity>
-        </View>
-
-        {/* 4. KYC / VERIFICATION */}
+        {/* 3. KYC / VERIFICATION */}
         <View style={styles.menuGroup}>
           <Text style={styles.groupHeading}>KYC / VERIFICATION</Text>
 
@@ -297,7 +235,7 @@ export default function AgentProfileScreen({ navigation }) {
           </TouchableOpacity>
         </View>
 
-        {/* 5. PAYMENTS */}
+        {/* 4. PAYMENTS */}
         <View style={styles.menuGroup}>
           <Text style={styles.groupHeading}>PAYMENTS</Text>
 
@@ -331,7 +269,7 @@ export default function AgentProfileScreen({ navigation }) {
           </TouchableOpacity>
         </View>
 
-        {/* 6. NOTIFICATIONS */}
+        {/* 5. NOTIFICATIONS */}
         <View style={styles.menuGroup}>
           <Text style={styles.groupHeading}>NOTIFICATIONS</Text>
 
@@ -350,7 +288,7 @@ export default function AgentProfileScreen({ navigation }) {
           </TouchableOpacity>
         </View>
 
-        {/* 7. HELP & SUPPORT */}
+        {/* 6. HELP & SUPPORT */}
         <View style={styles.menuGroup}>
           <Text style={styles.groupHeading}>HELP & SUPPORT</Text>
 
@@ -381,7 +319,7 @@ export default function AgentProfileScreen({ navigation }) {
           </TouchableOpacity>
         </View>
 
-        {/* 8. SETTINGS */}
+        {/* 7. SETTINGS */}
         <View style={styles.menuGroup}>
           <Text style={styles.groupHeading}>SETTINGS</Text>
 
@@ -422,7 +360,7 @@ export default function AgentProfileScreen({ navigation }) {
           </TouchableOpacity>
         </View>
 
-        {/* 9. LOGOUT */}
+        {/* 8. LOGOUT */}
         <View style={styles.menuGroup}>
           <TouchableOpacity
             style={[styles.menuRow, { borderBottomWidth: 0 }]}
@@ -749,17 +687,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-  },
-  countBadge: {
-    backgroundColor: "#F1F5F9",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  countText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#475569",
   },
   kycStatusText: {
     fontSize: 12,

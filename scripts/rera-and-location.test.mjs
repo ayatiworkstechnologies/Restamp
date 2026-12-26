@@ -4,7 +4,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stageRoleDeps, applyRoleImports, stageApiClient } from "./lib/stageRoleDeps.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -18,8 +18,8 @@ function check(name, cond, extra) {
   }
 }
 
-const rera = await import(join(SRC, "shared", "utils", "reraCore.js"));
-const cascade = await import(join(SRC, "features", "owner", "utils", "locationCascade.js"));
+const rera = await import(pathToFileURL(join(SRC, "shared", "utils", "reraCore.js")).href);
+const cascade = await import(pathToFileURL(join(SRC, "features", "owner", "utils", "locationCascade.js")).href);
 
 // --- RERA ------------------------------------------------------------------------
 check("R1 Yes -> No clears the number", rera.applyReraChoice("No", "P51700000001").reraNumber === "");
@@ -106,7 +106,7 @@ writeFileSync(
     .replace(/from "[^"]*mappers(\.js)?"/g, 'from "./mappers.js"')
 );
 applyRoleImports(tmp, ["owner.js"]);
-const owner = await import(join(tmp, "owner.js"));
+const owner = await import(pathToFileURL(join(tmp, "owner.js")).href);
 
 const base = {
   lookingTo: "Resale", category: "Residential", propertyType: "Apartment", bhk: "2 BHK",
@@ -150,7 +150,7 @@ check("O10 owner card maps photo_upload_pending",
 
 // --- upload sends the key; completion endpoint is called -------------------------
 {
-  const client = await import(join(tmp, "client.js"));
+  const client = await import(pathToFileURL(join(tmp, "client.js")).href);
   client.setAuthToken && client.setAuthToken("t");
   const seen = [];
   globalThis.fetch = async (url, init) => {

@@ -16,7 +16,7 @@ import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
@@ -38,10 +38,10 @@ for (const f of ["calls.js", "enquiries.js", "buyerMode.js", "buyerModeCore.js",
       .replace(/from "[^"]*buyerModeCore(\.js)?"/g, 'from "./buyerModeCore.js"')
   );
 }
-const client = await import(join(tmp, "client.js"));
-const buyerMode = await import(join(tmp, "buyerMode.js"));
-const { recordCallTap, fetchCallEvents, toUiCallEvent } = await import(join(tmp, "calls.js"));
-const { toUiEnquiry, fetchMyEnquiries } = await import(join(tmp, "enquiries.js"));
+const client = await import(pathToFileURL(join(tmp, "client.js")).href);
+const buyerMode = await import(pathToFileURL(join(tmp, "buyerMode.js")).href);
+const { recordCallTap, fetchCallEvents, toUiCallEvent } = await import(pathToFileURL(join(tmp, "calls.js")).href);
+const { toUiEnquiry, fetchMyEnquiries } = await import(pathToFileURL(join(tmp, "enquiries.js")).href);
 const read = (rel) => readFileSync(join(SRC, rel), "utf8");
 const savedSrc = read("features/buyer/screens/SavedScreen.js");
 const modalSrc = read("features/buyer/components/PropertyDetailModal.js");
@@ -199,7 +199,7 @@ const card = {
   check("W7 Messages: loading, error + retry, full thread on expand", savedSrc.includes("Loading messages…") && savedSrc.includes("Couldn't load messages") && savedSrc.includes("fetchEnquiryDetail(enquiryId)"));
   check("W8 message preview is the real text, not a literal placeholder", !savedSrc.includes('"{item.lastMessage}"') && savedSrc.includes("{`\"${item.lastMessage}\"`}"));
   check("W9 fetchMyEnquiries called with (page, pageSize), not an object", savedSrc.includes("fetchMyEnquiries(1, 50)") && !savedSrc.includes("fetchMyEnquiries({"));
-  check("W10 ActivityIndicator comes from react-native, not HugeIcon", /ActivityIndicator,\n\} from "react-native";/.test(savedSrc));
+  check("W10 ActivityIndicator comes from react-native, not HugeIcon", /ActivityIndicator,\r?\n\} from "react-native";/.test(savedSrc));
 
   // The phone icon reveals the number into a call popup; its "Call now"
   // dials through dialOwner, which records the tap right before tel:.

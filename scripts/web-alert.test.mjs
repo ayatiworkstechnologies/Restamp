@@ -5,12 +5,12 @@
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "web-alert-test-"));
 writeFileSync(join(tmp, "webAlert.mjs"), readFileSync(join(ROOT, "src", "shared", "utils", "webAlert.js"), "utf8"));
-const { createWebAlert, installWebAlert } = await import(join(tmp, "webAlert.mjs"));
+const { createWebAlert, installWebAlert } = await import(pathToFileURL(join(tmp, "webAlert.mjs")).href);
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -90,7 +90,7 @@ function harness(confirmAnswer) {
     (app.includes('import { installWebAlert } from "./src/utils/webAlert";') ||
       app.includes('import { installWebAlert } from "./src/shared/utils/webAlert";') ||
       app.includes('import { installWebAlert } from "./src/shared/utils/webAlert.js";')) &&
-      /if \(Platform\.OS === "web" && typeof window !== "undefined"\) \{\n  installWebAlert\(Alert, window\);/.test(app)
+      /if \(Platform\.OS === "web" && typeof window !== "undefined"\) \{\r?\n  installWebAlert\(Alert, window\);/.test(app)
   );
 }
 

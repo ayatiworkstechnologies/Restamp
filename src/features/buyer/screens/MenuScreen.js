@@ -253,12 +253,13 @@ export default function MenuScreen({ navigation, route }) {
   const { hasActivePlan, agentPlan, selectedLocalities: agentLocalities, isPlanExpired } = useAgent();
   const agentAllowance = planAllowance(agentPlan, agentLocalities, { hasActivePlan, isPlanExpired });
 
-  // Vertical tab: 'owner' | 'agent'. The agent dashboard links back here
-  // with initialTab "agent" to upgrade or renew.
-  // lockedTab: opened as the standalone Plans page from the Owner / Dealer /
-  // Agent side. Shows only that role's plans, no buyer tab rail.
+  // lockedTab: opened as the standalone Plans page from the Owner / Dealer side.
+  // Shows only that role's plans instead of the full rail.
   const lockedTab = route?.params?.lockedTab;
   const requestedTab = lockedTab || route?.params?.initialTab;
+  const railTabs = lockedTab
+    ? VERTICAL_TABS.filter((tab) => tab.id === lockedTab)
+    : VERTICAL_TABS.filter((tab) => tab.label !== "Dealer Plan" || tab.id === requestedTab);
   const [activeVerticalTab, setActiveVerticalTab] = useState(
     VERTICAL_TABS.some((t) => t.id === requestedTab) ? requestedTab : "owner"
   );
@@ -341,6 +342,7 @@ export default function MenuScreen({ navigation, route }) {
 
       const planPayload = {
         id: plan.id,
+        code: plan.code || plan.id,
         name: plan.name,
         price: plan.price,
         originalPrice: plan.originalPrice,
@@ -371,6 +373,7 @@ export default function MenuScreen({ navigation, route }) {
 
     // Agent flow: choose Chennai localities -> confirm -> payment -> dashboard.
     if (planRole === "Agent") {
+      if (!DEALER_ENABLED || !AGENT_MODULE_ENABLED) return;
       navigation.navigate("AgentLocationSelect", {
         plan: {
           id: plan.id,
@@ -477,7 +480,7 @@ export default function MenuScreen({ navigation, route }) {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.railContent}
           >
-            {VERTICAL_TABS.map((tab) => {
+            {railTabs.map((tab) => {
               const isActive = activeVerticalTab === tab.id;
               const Icon = tab.icon;
 
@@ -629,7 +632,10 @@ export default function MenuScreen({ navigation, route }) {
                   </View>
                   <TouchableOpacity
                     style={styles.ownerTestBtn}
-                    onPress={() => navigation.navigate("AgentLocationSelect", { trial: true })}
+                    onPress={() => {
+                      if (!DEALER_ENABLED || !AGENT_MODULE_ENABLED) return;
+                      navigation.navigate("AgentLocationSelect", { trial: true });
+                    }}
                     activeOpacity={0.85}
                   >
                     <Text style={styles.ownerTestBtnText}>Start</Text>

@@ -14,7 +14,7 @@ import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SHARED_API = join(ROOT, "..", "src", "shared", "api");
@@ -37,7 +37,7 @@ for (const [f, p] of Object.entries(file_sources)) {
   );
 }
 applyRoleImports(tmp, ["visits.js"]);
-const { parseApiDateTime, toUiVisit, toVisitPayload } = await import(join(tmp, "visits.js"));
+const { parseApiDateTime, toUiVisit, toVisitPayload } = await import(pathToFileURL(join(tmp, "visits.js")).href);
 const visitsSrc = readFileSync(join(SHARED_API, "visits.js"), "utf8");
 
 let failures = 0;

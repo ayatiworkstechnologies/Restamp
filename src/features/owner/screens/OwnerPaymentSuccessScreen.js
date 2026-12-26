@@ -22,7 +22,7 @@ export default function OwnerPaymentSuccessScreen({ route, navigation }) {
   const kind = route?.params?.kind || "owner";
   const isDealer = kind === "dealer";
   const isBuyer = kind === "buyer";
-  const isSimulated = route?.params?.simulated !== false;
+  const isSimulated = route?.params?.simulated === true;
   const toDealerPage = isDealer;
   const planName = route?.params?.planName || "Plan";
   const planValidity = route?.params?.planValidity || "30 Days";
@@ -70,10 +70,22 @@ export default function OwnerPaymentSuccessScreen({ route, navigation }) {
       clearTimeout(redirectTimerRef.current);
       redirectTimerRef.current = null;
     }
-    await ensureRole(auth, "BUYER").catch(() => {});
+    if (toDealerPage) {
+      await enterDealerFlow(navigation, auth, "Profile", undefined, { reset: true });
+      return;
+    }
+    if (isBuyer) {
+      await ensureRole(auth, "BUYER").catch(() => {});
+      navigation.reset({
+        index: 0,
+        routes: [{ name: "MainTabs", params: { screen: "Profile" } }],
+      });
+      return;
+    }
+    await ensureRole(auth, "OWNER").catch(() => {});
     navigation.reset({
       index: 0,
-      routes: [{ name: "MainTabs", params: { screen: "Profile" } }],
+      routes: [{ name: "OwnerNavigator", params: { screen: "Profile" } }],
     });
   };
 
@@ -112,10 +124,12 @@ export default function OwnerPaymentSuccessScreen({ route, navigation }) {
             Alert.alert(
               isBuyer ? "Buyer Plan" : isDealer ? "Dealer Plan" : "Owner Plan",
               isBuyer
-                ? "Your Buyer plan is active (test/manual activation; no real payment was processed) and your credits never expire."
+                ? isSimulated
+                  ? "Your Buyer plan is active and your credits never expire."
+                  : "Your CCAvenue payment was verified by the backend and your Buyer credits are active (never expire)."
                 : isSimulated
-                ? "This is a simulated in-app payment: your plan is active in the app, but no real money was charged and no tax invoice was issued."
-                : "Your Razorpay payment was verified by the backend and your Dealer PIN plan is active."
+                ? "Your plan is active in the app."
+                : "Your CCAvenue payment was verified by the backend and your plan is active."
             )
           }
       />
@@ -154,10 +168,14 @@ export default function OwnerPaymentSuccessScreen({ route, navigation }) {
             }
             note={
               isBuyer
-                ? "Activated via RESTAMP plan activation (no real payment processed). Contact credits never expire."
+                ? isSimulated
+                  ? "Contact credits never expire."
+                  : "Verified CCAvenue payment. Contact credits never expire."
                 : isSimulated
-                ? undefined
-                : "Verified Razorpay payment. Coverage is active for your selected PIN code areas."
+                ? "Payment receipt issued by RESTAMP."
+                : isDealer
+                ? "Verified CCAvenue payment. Coverage is active for your selected PIN code areas."
+                : "Verified CCAvenue payment. Your Owner Plan is active."
             }
           />
         </Animated.View>

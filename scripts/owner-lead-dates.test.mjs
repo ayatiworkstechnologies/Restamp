@@ -17,7 +17,7 @@ import { mkdtempSync, copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { stageRoleDeps, applyRoleImports , stageApiClient } from "./lib/stageRoleDeps.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
@@ -43,9 +43,9 @@ for (const [f, p] of Object.entries(file_sources)) {
 }
 copyFileSync(join(SRC, "features", "owner", "utils", "ownerProfile.js"), join(tmp, "ownerProfile.js"));
 applyRoleImports(tmp, ["owner.js"]);
-const { toOwnerLead, leadDateLabel, LEAD_DATE_UNAVAILABLE } = await import(join(tmp, "owner.js"));
-const { toUiEnquiry } = await import(join(tmp, "enquiries.js")); // may be undefined (see section 2)
-const { initialOwnerNameDraft, validateOwnerName, OWNER_NAME_MAX_LENGTH } = await import(join(tmp, "ownerProfile.js"));
+const { toOwnerLead, leadDateLabel, LEAD_DATE_UNAVAILABLE } = await import(pathToFileURL(join(tmp, "owner.js")).href);
+const { toUiEnquiry } = await import(pathToFileURL(join(tmp, "enquiries.js")).href); // may be undefined (see section 2)
+const { initialOwnerNameDraft, validateOwnerName, OWNER_NAME_MAX_LENGTH } = await import(pathToFileURL(join(tmp, "ownerProfile.js")).href);
 const src = (rel) => readFileSync(join(SRC, rel), "utf8");
 const leadsSrc = src("features/owner/screens/OwnerLeadsScreen.js");
 const detailSrc = src("features/owner/screens/OwnerLeadDetailScreen.js");
@@ -142,9 +142,12 @@ check(
 check(
   // EditProfileModal closes only after server save succeeds; errors stay visible.
   "P10 failures stay visible (no early success)",
-  editModalSrc.includes("onClose?.();\n    } catch (e) {") &&
-    editModalSrc.includes("formatProfileSaveError(e)") &&
-    editModalSrc.indexOf("submitProfileNameEdit") < editModalSrc.indexOf("onClose?.();\n    } catch (e) {")
+  (() => {
+    const closeCatch = editModalSrc.match(/onClose\?\.\(\);\r?\n    \} catch \(e\) \{/);
+    return Boolean(closeCatch) &&
+      editModalSrc.includes("formatProfileSaveError(e)") &&
+      editModalSrc.indexOf("submitProfileNameEdit") < closeCatch.index;
+  })()
 );
 
 if (failures) {

@@ -1,22 +1,17 @@
 /**
  * Owner (seller) and Dealer plans against the current backend.
  *
- * Owner and Dealer are MUTUALLY EXCLUSIVE account types on the backend
- * (users.poster_type; a second type is refused with 409 POSTER_TYPE_CONFLICT).
+ * Owner and Dealer subscriptions can coexist independently on the same account.
  *
  * Owner:
- *   GET  /subscriptions/me  -> subscriptions.OWNER.subscription
- *   POST /subscriptions/bypass { plan_code: RESTAMP_OWNER_* } (mode OWNER)
+ *   GET  /subscriptions/me           -> subscriptions.OWNER.{subscription, usage}
+ *   POST /subscriptions/free/activate { role: "OWNER", plan_code? }
+ *   POST /payments/cca-avenue/checkout { kind: "owner", code, return_url }
  *
  * Dealer (a BROKER plan with areas, priced per PIN code by admin config):
  *   GET  /broker/plan                -> { has_plan, plan_code, valid_until, localities[], ... }
  *   GET  /broker/pricing             -> { currency: "INR", items: [{ duration_days, price_per_pin_paise, ... }] }
- *   GET  /locations/agent-groups     -> areas a dealer can choose: the Agent
- *                                       Location Master, one per PIN code
- *   POST /subscriptions/bypass/dealer-pins -> TEMPORARY bypass purchase (when
- *                                       /payments/config says bypass_enabled)
- *   POST /payments/checkout          -> Razorpay order for RESTAMP_AGENT_PIN_30 / RESTAMP_AGENT_PIN_60
- *   POST /payments/verify            -> Verify signature & activate server subscription
+ *   GET  /locations/agent-groups     -> areas a dealer can choose
  */
 import { apiGetAuth } from "./client.js";
 import { fetchAgentLocationGroups } from "./dealerLocations.js";
@@ -56,6 +51,51 @@ const OWNER_IDS = Object.fromEntries(Object.entries(OWNER_CODES).map(([id, code]
 
 const days = (start, end) =>
   start && end ? Math.max(1, Math.round((new Date(end) - new Date(start)) / 86400000)) : null;
+
+/**
+ * Extract backend usage counts from /subscriptions/me -> subscriptions.OWNER.usage.
+ */
+export function parseOwnerUsageFromSubscriptions(me) {
+  const usage = me?.subscriptions?.OWNER?.usage;
+  if (!usage || typeof usage !== "object") return null;
+  const used = typeof usage.listings_used === "number" ? usage.listings_used : 0;
+  const rawLimit = usage.listing_limit;
+  const limit =
+    typeof rawLimit === "number" && rawLimit >= 0 ? rawLimit : rawLimit == null ? null : null;
+  const remaining =
+    typeof usage.listings_remaining === "number"
+      ? usage.listings_remaining
+      : limit == null
+      ? null
+      : Math.max(0, limit - used);
+  return { listings_used: used, listing_limit: limit, listings_remaining: remaining };
+}
+
+/**
+ * Convert an active BUYER subscription entry from /subscriptions/me -> Buyer plan object, or null.
+ */
+export function parseBuyerPlanFromSubscriptions(me) {
+  const buyerEntry = me?.subscriptions?.BUYER;
+  const sub = buyerEntry?.subscription;
+  if (!sub || sub.status !== "ACTIVE") return null;
+  if (sub.end_date) {
+    const endTs = Date.parse(String(sub.end_date));
+    if (Number.isFinite(endTs) && endTs <= Date.now()) return null;
+  }
+  const plan = sub.plan || {};
+  return {
+    active: true,
+    status: sub.status,
+    plan_code: plan.code || null,
+    plan_name: plan.name || null,
+    lead_limit: plan.lead_limit ?? null,
+    price_paise: typeof plan.price_paise === "number" ? plan.price_paise : null,
+    duration_days: plan.duration_days || days(sub.start_date, sub.end_date),
+    start_date: sub.start_date || null,
+    end_date: sub.end_date || null,
+    is_free: Boolean(plan.is_free || plan.price_paise === 0),
+  };
+}
 
 /**
  * Convert an active subscription entry from /subscriptions/me -> Owner plan object, or null.

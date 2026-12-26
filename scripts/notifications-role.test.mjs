@@ -27,10 +27,12 @@ const rewrite = (text) =>
     .replace(/from "[^"]*\/buyerMode\.js"/g, 'from "./buyerMode.js"')
     .replace(/from "[^"]*\/roleSwitchCore\.js"/g, 'from "./roleSwitchCore.js"')
     .replace(/from "[^"]*\/loginRouting\.js"/g, 'from "./loginRouting.js"')
+    .replace(/from "[^"]*\/constants\/features(\.js)?"/g, 'from "./features.js"')
     .replace(/from "\.\.\/api\/notifications\.js"/g, 'from "./notifications.js"')
     .replace(/from "react-native"/g, 'from "./rn-stub.js"');
 stageApiClient(tmp);
 put("rn-stub.js", "export const Alert = { alert() {} };\n");
+put("features.js", src("shared/constants/features.js"));
 put("buyerModeCore.js", rewrite(src("features/buyer/api/buyerModeCore.js")));
 put("buyerMode.js", rewrite(src("features/buyer/api/buyerMode.js")));
 put("roleSwitchCore.js", rewrite(src("shared/api/roleSwitchCore.js")));

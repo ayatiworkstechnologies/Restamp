@@ -50,7 +50,10 @@ check("A2 no real name -> null (the screen shows the fallback), never an agent/s
   oc.OWNER_NAME_FALLBACK === "Property Owner");
 const card = src("features/buyer/components/PropertySearchCard.js");
 check("A3 card + contact sheet show the owner's name, not a generic 'Seller'",
-  !card.includes('|| "Seller"') && card.includes("{state.ownerName || OWNER_NAME_FALLBACK}") &&
+  !card.includes('|| "Seller"') &&
+  card.includes("{state.ownerName ||") &&
+  card.includes("OWNER_NAME_FALLBACK") &&
+  card.includes('"Property Mediator"') &&
   card.includes("ownerName: ownerNameFor(viewedNumberProperty, contact)"));
 const modal = src("features/buyer/components/PropertyDetailModal.js");
 check("A4 detail owner section: live detail name, else this listing's reveal",
@@ -92,7 +95,7 @@ check("B9 older servers (phone only) still work; the old helper returns the phon
 
 const hook = card.slice(card.indexOf("export function useViewNumber"), card.indexOf("export function ViewNumberSheet"));
 check("B10 card Call/WhatsApp use the known number, else open View Number (no 'unavailable' dead end)",
-  hook.includes("const known = knownContact(property);") && (hook.match(/handleViewNumber\(property\);\n      return;/g) || []).length === 2 &&
+  hook.includes("const known = knownContact(property);") && (hook.match(/handleViewNumber\(property\);\r?\n      return;/g) || []).length === 2 &&
   hook.includes("const cached = getRevealedContact(backendId);"));
 check("B11 the sheet's Call Now / WhatsApp dial the listing's revealed contact",
   card.includes("state.handleCall(state.property);") && card.includes("state.handleWhatsApp(state.property);"));

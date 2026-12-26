@@ -5,13 +5,13 @@
 import { mkdtempSync, copyFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src");
 const tmp = mkdtempSync(join(tmpdir(), "property-detail-honesty-"));
 copyFileSync(join(SRC, "shared", "api", "mappers.js"), join(tmp, "mappers.mjs"));
-const { toUiProperty } = await import(join(tmp, "mappers.mjs"));
+const { toUiProperty } = await import(pathToFileURL(join(tmp, "mappers.mjs")).href);
 const modal = readFileSync(join(SRC, "features", "buyer", "components", "PropertyDetailModal.js"), "utf8");
 
 let failures = 0;
@@ -37,7 +37,7 @@ for (const s of invented) check(`I no invented ${JSON.stringify(s)}`, !modal.inc
 // --- 2. Real values or neutral placeholders -----------------------------------------
 check("P1 rating badge only for a real rating", modal.includes('const hasRating = typeof property.rating === "number" && property.rating > 0;') && modal.includes("{hasRating ? ("));
 check("P2 beds/baths/area each rendered only when present", modal.includes("{hasBeds ? (") && modal.includes("{hasBaths ? (") && modal.includes("{hasArea ? ("));
-check("P3 per-sqft only from a real price and a real area", modal.includes("property.rawPrice && sqftNum") && modal.includes(': null;\n  const statusText'));
+check("P3 per-sqft only from a real price and a real area", modal.includes("property.rawPrice && sqftNum") && /: null;\r?\n  const statusText/.test(modal));
 check("P4 readiness pill only from the listing's construction status", modal.includes("const statusText = property.constructionStatus || null;") && modal.includes("{statusText ? ("));
 check("P5 neutral description placeholder", modal.includes("The owner hasn't added a description yet."));
 check("P6 neutral highlights / amenities placeholders", modal.includes("No highlights have been added for this property yet.") && modal.includes("No amenities have been listed for this property yet."));

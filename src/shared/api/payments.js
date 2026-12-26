@@ -183,3 +183,47 @@ export async function verifyRazorpayPayment({
     razorpay_signature: String(razorpay_signature),
   });
 }
+
+function normalizePaymentRole(role) {
+  const upper = String(role || "").trim().toUpperCase();
+  if (upper === "BUYER") return "BUYER";
+  if (upper === "OWNER") return "OWNER";
+  if (upper === "DEALER" || upper === "BROKER" || upper === "AGENT") return "BROKER";
+  return null;
+}
+
+/**
+ * Fetch the authenticated user's real payment history from GET /payments/history.
+ * Pass `role` ("BUYER" | "OWNER" | "BROKER") for strictly isolated role history.
+ */
+export async function fetchPaymentHistory(role = null) {
+  const normRole = normalizePaymentRole(role);
+  const data = await apiGetAuth("/payments/history", normRole ? { role: normRole } : {});
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+/**
+ * Fetch immutable invoice details for one of the caller's SUCCESS payments.
+ */
+export async function fetchPaymentInvoice(paymentId, role = null) {
+  const id = Number(paymentId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error("Invalid payment id.");
+  }
+  const normRole = normalizePaymentRole(role);
+  return apiGetAuth(`/payments/${id}/invoice`, normRole ? { role: normRole } : {});
+}
+
+/**
+ * Build the backend invoice PDF download path (caller attaches Bearer token).
+ */
+export function buildPaymentInvoiceDownloadPath(paymentId, role = null) {
+  const id = Number(paymentId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error("Invalid payment id.");
+  }
+  const normRole = normalizePaymentRole(role);
+  return normRole
+    ? `/payments/${id}/invoice/download?role=${encodeURIComponent(normRole)}`
+    : `/payments/${id}/invoice/download`;
+}

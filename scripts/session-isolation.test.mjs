@@ -7,10 +7,10 @@
 // plus inspection.
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
-const session = await import(join(ROOT, "..", "src", "features", "auth", "session.js"));
+const session = await import(pathToFileURL(join(ROOT, "..", "src", "features", "auth", "session.js")).href);
 
 function src(rel) {
   return readFileSync(join(ROOT, "..", rel), "utf8");

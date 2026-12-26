@@ -15,13 +15,13 @@ import { stageApiClient } from "./lib/stageRoleDeps.mjs";
 import { mkdtempSync, copyFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "..", "src", "shared", "api");
 const tmp = mkdtempSync(join(tmpdir(), "identity-timeout-test-"));
 stageApiClient(tmp);
-const client = await import(join(tmp, "client.js"));
+const client = await import(pathToFileURL(join(tmp, "client.js")).href);
 
 function src(rel) {
   return readFileSync(join(ROOT, "..", rel), "utf8");

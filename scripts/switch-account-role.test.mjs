@@ -176,12 +176,12 @@ check(
 );
 
 check(
-  "2 & 7b. Shared RoleSelectionView & SwitchAccountScreen reuse post-login UI and copy cleanly",
+  "2 & 7b. SwitchAccountScreen uses RoleSelectionView while LoginScreen omits obsolete role picker",
   switchScreenSrc.includes('title="Switch Account"') &&
     switchScreenSrc.includes('subtitle="Which RESTAMP experience would you like to continue with?"') &&
     switchScreenSrc.includes("RoleSelectionView") &&
-    loginScreenSrc.includes("RoleSelectionView") &&
-    loginScreenSrc.includes('title="Choose how to continue"') &&
+    !loginScreenSrc.includes("What brings you to RESTAMP?") &&
+    !loginScreenSrc.includes('title="Choose how to continue"') &&
     ROLE_OPTION_META.BUYER.sub === "Browse listings, reveal contacts & manage favourites." &&
     ROLE_OPTION_META.OWNER.sub === "Post and manage your properties & enquiries." &&
     ROLE_OPTION_META.BROKER.sub === "Dealer dashboard, leads & location management." &&

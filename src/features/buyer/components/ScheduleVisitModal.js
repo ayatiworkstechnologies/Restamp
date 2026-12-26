@@ -8,8 +8,10 @@ import {
   TextInput,
   Platform,
   Dimensions,
+  Keyboard,
+  ScrollView as PlainScrollView,
 } from "react-native";
-import { ScrollView } from "../../../shared/components/KeyboardSafe.js";
+import { ScrollView, KeyboardAvoidingView } from "../../../shared/components/KeyboardSafe.js";
 import {
   ChevronLeft,
   ChevronRight,
@@ -121,6 +123,31 @@ function ScheduleVisitModal({
   );
 
   const dateScrollRef = useRef(null);
+  const detailsScrollRef = useRef(null);
+
+  // While the keyboard is open the sheet sits above it and the month/date
+  // rows are hidden, so the notes field and Confirm button both stay visible.
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    if (!visible) return undefined;
+    const ios = Platform.OS === "ios";
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () =>
+      setKeyboardOpen(true)
+    );
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () =>
+      setKeyboardOpen(false)
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+      setKeyboardOpen(false);
+    };
+  }, [visible]);
+
+  // The notes field is the last item, so the end of the list is the field.
+  const keepNotesInView = () => {
+    if (keyboardOpen) detailsScrollRef.current?.scrollToEnd({ animated: false });
+  };
 
   // Sync selected property if props update
   useEffect(() => {
@@ -219,7 +246,7 @@ function ScheduleVisitModal({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <View style={styles.modalOverlay}>
+      <KeyboardAvoidingView behavior="padding" style={styles.modalOverlay}>
         <TouchableOpacity
           style={styles.backdropPressable}
           activeOpacity={1}
@@ -244,7 +271,7 @@ function ScheduleVisitModal({
           </View>
 
           {/* MONTH NAVIGATION HEADER (Matches Reference Image) */}
-          <View style={styles.monthHeaderRow}>
+          <View style={[styles.monthHeaderRow, keyboardOpen && styles.hidden]}>
             <TouchableOpacity
               style={[
                 styles.navCircleBtn,
@@ -274,7 +301,7 @@ function ScheduleVisitModal({
           </View>
 
           {/* HORIZONTAL DATE SELECTOR STRIP (Matches Reference Image) */}
-          <View style={styles.dateStripWrapper}>
+          <View style={[styles.dateStripWrapper, keyboardOpen && styles.hidden]}>
             <ScrollView
               ref={dateScrollRef}
               horizontal
@@ -322,13 +349,20 @@ function ScheduleVisitModal({
           </View>
 
           {/* DIVIDER */}
-          <View style={styles.sectionDivider} />
+          <View style={[styles.sectionDivider, keyboardOpen && styles.hidden]} />
 
           {/* SCROLLABLE TIME SLOTS & DETAILS */}
-          <ScrollView
+          {/* Plain ScrollView: the KeyboardAvoidingView above already makes room,
+              so the keyboard-aware one would add the keyboard height twice. */}
+          <PlainScrollView
+            ref={detailsScrollRef}
             style={styles.modalScroll}
             contentContainerStyle={styles.modalScrollContent}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            onLayout={keepNotesInView}
+            onContentSizeChange={keepNotesInView}
           >
             {/* TIME SLOTS SECTIONS (Morning, Afternoon, Evening) */}
             {TIME_SECTIONS.map((section) => (
@@ -401,10 +435,10 @@ function ScheduleVisitModal({
                 numberOfLines={2}
               />
             </View>
-          </ScrollView>
+          </PlainScrollView>
 
           {/* BOTTOM CONFIRM ACTION */}
-          <View style={styles.modalFooter}>
+          <View style={[styles.modalFooter, keyboardOpen && styles.modalFooterCompact]}>
             <TouchableOpacity
               style={styles.confirmBtn}
               onPress={handleConfirm}
@@ -415,7 +449,7 @@ function ScheduleVisitModal({
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -429,6 +463,7 @@ const styles = StyleSheet.create({
   backdropPressable: {
     position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
   },
+  hidden: { display: "none" },
   modalContainer: {
     backgroundColor: "#FFFFFF",
     borderTopLeftRadius: 28,
@@ -691,6 +726,7 @@ const styles = StyleSheet.create({
     borderColor: "#F1F5F9",
     backgroundColor: "#FFFFFF",
   },
+  modalFooterCompact: { paddingBottom: 12 },
   confirmBtn: {
     backgroundColor: "#2563EB",
     borderRadius: 10,
